@@ -25,7 +25,7 @@ read naturally. Never force them into an API.
 |---|---|
 | calyx | the host, prebuilt or built per app |
 | bud | an app |
-| stem | the JS backend thread; its folder and `$backend` stubs keep plain names |
+| stem | the JS backend thread, which runs SvelteKit's server code; its folder (`_server/`) keeps a plain name |
 | graft | a native plugin; in code it stays `Plugin` and `.plugin()` |
 | seed | a starter template |
 | bloom | the packaged app that `--bundle` produces |
@@ -96,7 +96,9 @@ at the size when a change adds crates or features.
   `web.js` (the web platform's globals for every app: `fetch.js` with
   `form-data.js`, `url.js`, `text.js`, `abort.js`, web-streams-polyfill and
   formdata-node), `async-context.js` (`AsyncLocalStorage`), `fs.js`, `dialog.js`, `clipboard.js`,
-  `shell.js`, `window.js` (desktop APIs; public names are camelCase),
+  `shell.js`, `window.js`, `app.js` (desktop APIs; public names are camelCase),
+  `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
+  the stem's `__sb`),
   `dom.js` (the opt-in DOM layer for web component libraries), `lru.js`
   (the caches keyed by text, selectors, links and URLs, each with a limit:
   an app runs for days). Runs in QuickJS: no Node code belongs here.
@@ -141,7 +143,9 @@ at the size when a change adds crates or features.
   manifest, icon), `bundle.rs` (macOS `.app`), `bytecode.rs` (modules
   compiled to `.qbc`: the header, and when the loader may use one), `net.rs` (resource loading:
   data: URLs and the app directory only), `updater.rs` (self-update and the
-  build side of it), `api/` (desktop APIs and their permission checks), `js.rs` (the engine: `js/quickjs.rs`,
+  build side of it), `api/` (desktop APIs and their permission checks), `stem.rs` (the stem:
+  SvelteKit's server code on its own thread, its channel, the responses it streams),
+  `js.rs` (the engine: `js/quickjs.rs`,
   or `js/v8_engine.rs` with `--features engine-v8`), `ops.rs` (apply batches), `scroll.rs` (scroll ops and reports),
   `document.rs` (`SvelteDocument`), `timers.rs`, `window.rs`, `screenshot.rs`,
   `testing.rs`, `hud.rs` (the performance overlay).
@@ -151,6 +155,9 @@ at the size when a change adds crates or features.
   `examples/bind-rest/` — `bind:` through `{...rest}` with Svelte imported
   before Sepal (`tests/bind_rest.rs`).
   `examples/router-dom-probe/` — SvelteKit's router and Bits UI together.
+  `examples/stem/` — a page and a hand-built `_server/index.js`, built by a
+  second Vite config (`vite.server.config.ts`): the fixture of `tests/stem.rs`,
+  not a pattern for apps. Only SvelteKit apps have a stem.
   `examples/tracker/` — the benchmark app, a SvelteKit app (docs/tracker-plan.md,
   `compare/`). `examples/quakes/` — a SvelteKit app made
   with `pnpm create sepal`: live USGS feeds over `fetch`,
@@ -162,7 +169,9 @@ at the size when a change adds crates or features.
 0. **Host calls only queue.** `__sb_host.call` (used by `host_call()` in JS)
    pushes a request and returns; the host starts the work at the end of the
    turn, on a thread, and answers through `__sb.resolve` on a later turn. It
-   must never do work, or touch the document, inside the call itself.
+   must never do work, or touch the document, inside the call itself. The
+   stem's calls are the same, answered on its channel; the ones that need
+   the window run in the document's turn (`MainCall`).
 1. **Writes are batched.** Renderer methods only append integers to the op
    buffer. Nothing calls into Rust while Svelte renders. The host pulls one
    batch per turn with `__sb.take()`.
@@ -212,7 +221,9 @@ at the size when a change adds crates or features.
    `the_overlay_wakes_the_loop_only_while_shown` guards that. And two seconds
    after the last frame presented, one wake-up lets the renderer drop the kept
    frame and the depth buffer (`window.rs`, `IDLE_RELEASE`): once per burst of
-   frames, never again until something draws.
+   frames, never again until something draws. The stem's thread obeys it
+   too: it blocks on its channel, at most until its next timer
+   (`the_stem_sleeps_until_something_arrives`).
 8. **`apply_batch` must never panic.** Batches come from app code. Unknown
    nodes and opcodes are logged and skipped. Blitz indexes node storage
    directly (`doc.nodes[id]`), so check `get_node(id).is_some()` first.
@@ -460,8 +471,39 @@ at the size when a change adds crates or features.
   waits on a host call.
 - **Server code stops a SvelteKit build** (`server_files` in
   `adapter.js`): `+page.server.*`, `+layout.server.*`, `+server.*`,
-  `hooks.server.*`, `*.remote.*`. They need the backend thread; the check
-  comes out when it lands.
+  `hooks.server.*`, `*.remote.*`. The stem is there now (`stem.rs`); the
+  check comes out when the adapter writes `_server/` (backend PR C).
+- **SvelteKit's own files decide what runs on the stem** (Shivam, 29 Nov
+  2026): those five kinds, and nothing else; everything else runs in the
+  page. There are no `*.backend.ts` files, and apps without SvelteKit have
+  no stem.
+- **There is no cookie jar.** `Set-Cookie` from the stem is dropped
+  (`http::stem_response`), so `event.cookies` lasts one request. A jar
+  comes when an app needs one.
+- **`_server/` does not exist for the page.** `AppFolder` has two views:
+  the page's, everything but `_server/` (a 404, like a missing file), and
+  the stem's (`server_code()`), `_server/` and nothing else. `calyx
+  --compile` reads each module through the view of the runtime that will
+  load it (`Folders` in `js/quickjs.rs`); through the page's, it found no
+  server code to compile.
+- **A bundle's imports run before its own code.** So `node:async_hooks`
+  is the host's (`stem.rs` includes `async-context.js` and serves it as
+  that module), not something `sepal/stem` sets up: the server bundle's
+  `import { AsyncLocalStorage } from 'node:async_hooks'` is hoisted above
+  everything `sepal/stem` does.
+- **Build server code for Node's conditions, not `webworker`.** With
+  `ssr.target: 'webworker'`, Vite takes formdata-node's browser entry,
+  which re-exports the browser's `FormData` and `Blob`; the stem has none,
+  and every request with a body failed on `instanceof undefined`.
+- **Requests to the stem are sent at the end of the turn that made them**
+  (`http::to_stem`, from `Api::call`), not from the thread that waits for
+  the answer. That keeps them in the order of the page's calls, after any
+  storage change made before them (`storage.change`, `Message::Storage`).
+  Nothing shares a store with the stem yet; that order is the rule for
+  when one does (`localStorage`, `document.cookie`).
+- **The stem runs on real time, headless too.** Tests wait for it in real
+  time while the page's virtual time moves in steps (`run` in
+  `tests/stem.rs`); a `doc.wait` alone moves no clock the stem reads.
 - **Resolve condition.** Svelte's custom-renderer build is selected with the
   `svelte-custom-renderer` export condition (set in `vite.js`). Without it
   `svelte/renderer` resolves to a stub that throws.
@@ -518,10 +560,13 @@ at the size when a change adds crates or features.
   from `http(s)://` stops the build (`vite/page.js`, for `sepal()` and the
   adapter alike), and the host refuses it as well. `fetch` to the app's own
   origin is answered from the folder too, without `permissions.http`, and
-  never reaches the network.
+  never reaches the network: a `GET` or `HEAD` of a file, and, in an app
+  with `server: true`, everything else by the stem.
 - **Desktop APIs are default-deny.** A new one needs: a permission in
   `api::Permissions`, the check in the host (never in JS), a refusal message
   built with `denied()`, and a line in the "refused without permission" test.
+  `app.quit` is the exception, and needs none: an app can always end
+  itself, and one running in the background has no other way to.
 - **Host calls that need the window are held during startup** until the
   window polls the document (`SvelteDocument::for_window`, `needs_window`):
   window controls, dialogs and the clipboard. Before that there is no window
