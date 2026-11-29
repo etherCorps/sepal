@@ -29,6 +29,15 @@ import { compile_bytecode, dev_window, kit, load_config, manifest } from './app.
 import { element_bindings } from './bindings.js';
 import { head } from './head.js';
 import { check_css, check_page } from './page.js';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * formdata-node's own classes, whatever the resolve conditions. With
+ * `browser` (the DOM layer, and every SvelteKit app) it resolves to a file
+ * that re-exports the browser's `FormData`, `Blob` and `File`, which the
+ * engine does not have: web.js installed `undefined` for all three.
+ */
+const FORMDATA = { find: /^formdata-node$/, replacement: fileURLToPath(import.meta.resolve('formdata-node')) };
 
 /** A SvelteKit app's vite.config.ts, for the messages that point to it. */
 export const KIT_SETUP = `import { sveltekit } from '@sveltejs/kit/vite';
@@ -191,7 +200,8 @@ export function sepal(inline = {}) {
 					resolve: {
 						// Svelte's client build with custom renderer support, and
 						// `browser`: SvelteKit's apps always have the DOM layer.
-						conditions: ['svelte-custom-renderer', 'browser', 'svelte', 'module', 'import', 'default']
+						conditions: ['svelte-custom-renderer', 'browser', 'svelte', 'module', 'import', 'default'],
+						alias: [FORMDATA]
 					}
 				};
 			}
@@ -215,7 +225,7 @@ export function sepal(inline = {}) {
 					// decide whether there is a DOM to work with.
 					conditions: ['svelte-custom-renderer', ...(options.dom ? ['browser'] : []), 'svelte', 'module', 'import', 'default'],
 					// The name SvelteKit 2 projects use for `src/lib`.
-					alias: { $lib: join(project, 'src/lib') }
+					alias: [{ find: '$lib', replacement: join(project, 'src/lib') }, FORMDATA]
 				},
 				build: {
 					target: 'es2022',

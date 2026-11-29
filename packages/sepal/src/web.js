@@ -10,13 +10,15 @@
 //     TransformStream and the
 //     queuing strategies
 //   Blob, File, FormData             formdata-node (MIT)
+//   btoa, atob                       base64.js (V8 has neither; QuickJS-ng both)
 //
 // `Event` and `EventTarget` are not here: the DOM layer has its own, which
 // know about the renderer's events.
 
 import { Blob, File, FormData } from 'formdata-node';
 import { ByteLengthQueuingStrategy, CountQueuingStrategy, ReadableStream, TransformStream, WritableStream } from 'web-streams-polyfill';
-import { AbortController, AbortSignal } from './abort.js';
+import { AbortController, AbortSignal, abort_error } from './abort.js';
+import { decode, encode } from './base64.js';
 import { fetch, Headers, Request, Response } from './fetch.js';
 import { TextDecoder, TextEncoder } from './text.js';
 import { URL, URLSearchParams } from './url.js';
@@ -43,6 +45,30 @@ const classes = {
 };
 for (const [name, value] of Object.entries(classes)) {
 	if (typeof (/** @type {any} */ (globalThis)[name]) !== 'function') /** @type {any} */ (globalThis)[name] = value;
+}
+
+// QuickJS-ng has `btoa` and `atob`; a bare V8 isolate has neither, and
+// libraries take them for granted (SvelteKit encodes remote functions'
+// arguments with them).
+if (typeof (/** @type {any} */ (globalThis).btoa) !== 'function') {
+	/** @type {any} */ (globalThis).btoa = (/** @type {string} */ text) => {
+		text = String(text);
+		const bytes = new Uint8Array(text.length);
+		for (let i = 0; i < text.length; i++) {
+			const code = text.charCodeAt(i);
+			if (code > 255) throw abort_error('btoa: the string has characters outside Latin-1', 'InvalidCharacterError');
+			bytes[i] = code;
+		}
+		return encode(bytes);
+	};
+}
+if (typeof (/** @type {any} */ (globalThis).atob) !== 'function') {
+	/** @type {any} */ (globalThis).atob = (/** @type {string} */ text) => {
+		const bytes = decode(String(text).replace(/[\t\n\f\r ]/g, ''));
+		let out = '';
+		for (let i = 0; i < bytes.length; i += 8192) out += String.fromCharCode(...bytes.subarray(i, i + 8192));
+		return out;
+	};
 }
 
 export { URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal, fetch, Headers, Request, Response, ReadableStream, WritableStream, TransformStream, Blob, File, FormData };
