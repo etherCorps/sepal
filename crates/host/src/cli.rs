@@ -62,7 +62,7 @@ pub(crate) fn run(
             .and_then(Path::parent)
             .map(Path::to_owned);
         let permissions = app.manifest.permissions.clone();
-        return with_plugins(hooks, &permissions, || window(app, None));
+        return with_plugins(hooks, &permissions, Box::new(|| window(app, None)));
     }
 
     if let [flag] = args
@@ -104,7 +104,7 @@ pub(crate) fn run(
     app.dev = watch;
     let permissions = app.manifest.permissions.clone();
 
-    with_plugins(hooks, &permissions, || match shot {
+    let body = move || match shot {
         Some(out) => {
             let size = rest.first().and_then(|size| parse_size(size));
             screenshot(out, &app, size.unwrap_or(app.manifest.size()))
@@ -119,7 +119,8 @@ pub(crate) fn run(
             };
             window(app, watch.then(|| Box::new(reload) as _))
         }
-    })
+    };
+    with_plugins(hooks, &permissions, Box::new(body))
 }
 
 /// `--compile <dist>`: the app's modules to bytecode, with this binary, so

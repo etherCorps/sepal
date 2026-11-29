@@ -216,6 +216,10 @@ impl Plugin {
     }
 }
 
+fn namespace_taken(command: &str, plugin: &str) -> String {
+    format!("the app's command {command} is in the plugin {plugin}'s namespace")
+}
+
 /// A plugin's setup and teardown, kept for `run`.
 pub(crate) struct Hooks {
     name: &'static str,
@@ -224,11 +228,12 @@ pub(crate) struct Hooks {
 }
 
 /// Run `body` between the plugins' setups and their teardowns. A setup that
-/// fails stops there; the plugins set up before it are torn down.
+/// fails stops there; the plugins set up before it are torn down. `body` is
+/// boxed so that the host has one copy of this, not one per mode.
 pub(crate) fn with_plugins(
     hooks: Vec<Hooks>,
     permissions: &Permissions,
-    body: impl FnOnce() -> Result<(), String>,
+    body: Box<dyn FnOnce() -> Result<(), String> + '_>,
 ) -> Result<(), String> {
     let mut teardowns = Vec::new();
     let mut failed = None;
@@ -287,6 +292,13 @@ impl App {
         } else if self.commands.plugins.contains(&name) {
             self.errors.push(format!("two plugins are named {name}"));
         }
+        // App commands added before the plugin; `own_command` checks the
+        // ones added after it.
+        for (command, registered) in &self.commands.commands {
+            if registered.plugin.is_none() && command.split('.').next() == Some(name) {
+                self.errors.push(namespace_taken(command, name));
+            }
+        }
         self.commands.plugins.push(name);
         for (command, run) in plugin.commands {
             self.insert(command, run);
@@ -313,53 +325,47 @@ impl App {
         }
     }
 
-    /// The app's own command, on a worker thread. Needs no permission.
-    pub fn command<T: DeserializeOwned, U: Serialize>(
-        mut self,
-        name: &str,
-        run: impl Fn(&Call, T) -> Result<U, String> + Send + Sync + 'static,
-    ) -> Self {
+    fn own_command(mut self, name: &str, run: Run, main_thread: bool) -> Self {
+        let first = name.split('.').next().unwrap_or("");
+        if self.commands.plugins.contains(&first) {
+            self.errors.push(namespace_taken(name, first));
+        }
         let command = Command {
-            run: erase(name, run),
-            main_thread: false,
+            run,
+            main_thread,
             plugin: None,
         };
         self.insert(name.to_owned(), command);
         self
+    }
+
+    /// The app's own command, on a worker thread. Needs no permission.
+    pub fn command<T: DeserializeOwned, U: Serialize>(
+        self,
+        name: &str,
+        run: impl Fn(&Call, T) -> Result<U, String> + Send + Sync + 'static,
+    ) -> Self {
+        self.own_command(name, erase(name, run), false)
     }
 
     /// The app's own command, on the main thread, in the document's turn:
     /// for what needs the window or AppKit. Keep it quick: the page waits.
     pub fn main_thread_command<T: DeserializeOwned, U: Serialize>(
-        mut self,
+        self,
         name: &str,
         run: impl Fn(&Call, T) -> Result<U, String> + Send + Sync + 'static,
     ) -> Self {
-        let command = Command {
-            run: erase(name, run),
-            main_thread: true,
-            plugin: None,
-        };
-        self.insert(name.to_owned(), command);
-        self
+        self.own_command(name, erase(name, run), true)
     }
 
-    /// What was registered, or every mistake in it.
+    /// What was registered, or every mistake in it. They are found as they
+    /// are registered, so that a host that registers nothing (calyx) has no
+    /// code for them.
     fn check(&self) -> Result<(), String> {
-        let mut errors = self.errors.clone();
-        for (name, command) in &self.commands.commands {
-            let first = name.split('.').next().unwrap_or("");
-            if command.plugin.is_none() && self.commands.plugins.contains(&first) {
-                errors.push(format!(
-                    "the app's command {name} is in the plugin {first}'s namespace"
-                ));
-            }
+        match self.errors.is_empty() {
+            true => Ok(()),
+            false => Err(self.errors.join("\n")),
         }
-        if errors.is_empty() {
-            return Ok(());
-        }
-        errors.sort();
-        Err(errors.join("\n"))
     }
 
     /// Load an app folder the way `run` does: with these commands, claiming
