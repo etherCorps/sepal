@@ -1,9 +1,11 @@
 """Async context and the web module (backend PR A), against main, at 1,000 issues.
 
-    python3 compare/results/make_backend_a_report.py [session] > compare/results/backend-a.md
+    python3 compare/results/make_backend_a_report.py > compare/results/backend-a.md
 
-One interleaved session (default be-1), Stage Manager off, under `caffeinate -di`,
-warm-up and aborted runs left out:
+Two interleaved sessions with the same two builds, Stage Manager off, under
+`caffeinate -di`, warm-up and aborted runs left out: be-2 for start-up
+(scenarios 1 and 2, 1 warm-up and 5 runs) and be-1 for idle (scenario 3,
+1 warm-up and 3 runs; its start-up runs are in the notes):
   main      Sepal on main at 960a41c                                                build blitzb
   branch    Sepal on backend at 9e55cb6: the value carried through promise jobs      build blitzc
             (QuickJS patch 2), AsyncLocalStorage, the web module (web.js) in every
@@ -18,12 +20,15 @@ import sys
 from pathlib import Path
 
 RESULTS = Path(__file__).parent
-SESSION = sys.argv[1] if len(sys.argv) > 1 else 'be-1'
+SESSION = 'be-2'
+IDLE_SESSION = 'be-1'
 COLS = [('main', 'blitzb'), ('branch', 'blitzc')]
 HELP = ('WebKit', 'com.apple.WebKit')
 MB = 1024 * 1024
 
-RUNS = [json.loads(line) for line in (RESULTS / 'raw' / SESSION / 'runs.jsonl').open()]
+RUNS = [json.loads(line) for line in (RESULTS / 'raw' / SESSION / 'runs.jsonl').open()] + [
+    {**r, 'scenario': 3} for r in (json.loads(line) for line in (RESULTS / 'raw' / IDLE_SESSION / 'runs.jsonl').open()) if r['scenario'] == 3
+]
 
 
 def runs(build, n):
@@ -152,7 +157,7 @@ def yes_count(scenario):
     return text
 
 print(__doc__.split('\n\n')[0].strip('"'), '\n')
-print(f'Session `{SESSION}`, interleaved, 1 warm-up and 3 runs per build and scenario, Stage Manager off, '
+print(f'Sessions `{SESSION}` (start-up, 1 warm-up and 5 runs) and `{IDLE_SESSION}` (idle, 1 warm-up and 3 runs), interleaved, Stage Manager off, '
       'no screen recording. M4 Pro, macOS 27.0.1, 5K display at 75 Hz. Times are from `exec` of the app.\n')
 
 STARTUP = [
@@ -182,22 +187,26 @@ table('Idle, 20 s (scenario 3)', [3], [
 
 print("""### Notes
 
-- **Idle is the same**: no frames, 33 against 34 wake-ups in 20 s, CPU 8.8
-  against 11.7 ms, RAM the same.
-- **Start-up is 5 ms later to the issues and 11-12 ms later to the first
-  frame.** The page starts as fast (27-28 ms) and the first JavaScript runs
-  at the same time, so loading the web module's bytecode is not it (~0.4 ms
-  measured on its own). The first difference is the shell's first redraw,
-  after the window is made: 162 against 157 ms (medians over both
-  scenarios), everything after it moving with it. Both builds have the same
-  one slow turn after the first paint (12-14 ms, the rows drawn). Not traced
-  further; the bigger heap the web module brings (one more automatic
-  collection while the app starts) is the likeliest cause, and making the
-  streams and FormData load on first use would be the fix to try.
-- **RAM** 5 s after load is 3 MB lower in scenarios 1 and 2 and the same
+- **Start-up does not change.** In `be-2` the branch is within the ranges
+  of main everywhere, and to the first frame either ahead or within 1 ms
+  (-5.7 ms on a first launch, +0.7 warm). The page starts as fast; loading
+  the web module's bytecode costs ~0.4 ms on its own.
+- **`be-1` had shown start-up 5 ms later to the issues and 11-12 ms later to
+  the first frame** (3 runs a scenario). That did not come back: not in
+  `be-2`, and not in 5 alternating launches of each build straight from
+  the bundled binary with probes, where the branch was as fast as main at
+  every step to the first frame (first frame presented 216.5 against
+  219.2 ms, medians).
+- **Collections while the app starts**, from those probes: 7 automatic ones
+  before the issues mount on both builds, the threshold growing by half
+  each time. The branch's heap is larger at each step (5.12 MB against 4.39
+  at the sixth), so its seventh (7.66 MB, 1.4-1.6 ms) lands after the page
+  has started, between the fixture's `read` and `parsed`, where main's
+  (6.58 MB) ran while the page started. 0.5 ms more in all.
+- **Idle is the same** (`be-1`): no frames, 33 against 34 wake-ups in 20 s,
+  CPU 8.8 against 11.7 ms, RAM the same.
+- **RAM** 5 s after load is 3-4 MB lower in scenarios 1 and 2 and the same
   idle: within what a launch varies (one drawable is 15 MB).
-- **The first frame had the issues** in 2 of 3 first launches on the branch
-  against 3 of 3, and 3 of 3 on both warm.
 
 ### Sizes
 

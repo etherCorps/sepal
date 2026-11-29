@@ -187,9 +187,8 @@ parameters, streams), with `clone()`, `Response.json`, `redirect` and
 each cookie apart, and headers iterate in name order.
 
 The app's JavaScript grows by up to 90 KB (the counter; the Tracker by
-77 KB), the host by 17 KB. Start-up was 5 ms later to the Tracker's
-issues and its first frame 11-12 ms later in the measured session; idle
-does not change (`compare/results/backend-a.md`).
+77 KB), the host by 17 KB. Start-up and idle do not change
+(`compare/results/backend-a.md`).
 
 Underneath, for SvelteKit's server code later: a value that follows the
 code through `await`, promise callbacks, microtasks, timers and host

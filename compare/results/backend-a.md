@@ -1,46 +1,46 @@
 Async context and the web module (backend PR A), against main, at 1,000 issues. 
 
-Session `be-1`, interleaved, 1 warm-up and 3 runs per build and scenario, Stage Manager off, no screen recording. M4 Pro, macOS 27.0.1, 5K display at 75 Hz. Times are from `exec` of the app.
+Sessions `be-2` (start-up, 1 warm-up and 5 runs) and `be-1` (idle, 1 warm-up and 3 runs), interleaved, Stage Manager off, no screen recording. M4 Pro, macOS 27.0.1, 5K display at 75 Hz. Times are from `exec` of the app.
 
 ### Start-up: first launch after quit (scenario 1)
 
 | | main | branch | branch − main |
 |---|---:|---:|---:|
-| the page started (host trace), ms | 28.2<br><sub>27.5–28.8</sub> | 27.3<br><sub>27.3–27.7</sub> | -0.9 |
-| first JavaScript (`start` mark), ms | 70.0<br><sub>68.3–72.0</sub> | 69.0<br><sub>68.9–72.9</sub> | -1.0 |
-| window on screen, ms | 204.5<br><sub>197.6–205.9</sub> | 219.9<br><sub>203.1–224.6</sub> | +15.4 |
-| first frame presented, ms | 204.8<br><sub>202.3–206.9</sub> | 217.3<br><sub>215.0–219.6</sub> | +12.5 |
-| fixture read (`read` mark), ms | 163.0<br><sub>160.7–165.5</sub> | 167.3<br><sub>161.3–171.2</sub> | +4.3 |
-| fixture read, after the first frame presented, ms | -41.7<br><sub>-41.9–-41.4</sub> | -48.1<br><sub>-48.5–-47.7</sub> | -6.4 |
-| issues on the page (`mounted` mark), ms | 171.8<br><sub>169.3–173.8</sub> | 177.2<br><sub>171.5–181.6</sub> | +5.4 |
-| first frame after `mounted`, ms | 209.7<br><sub>207.9–212.4</sub> | 225.1<br><sub>221.8–229.5</sub> | +15.4 |
-| first key press answered (`j`), ms | 322.2<br><sub>320.2–335.5</sub> | 344.2<br><sub>324.2–352.3</sub> | +22.0 |
-| RAM 5 s after load, MB | 123.9<br><sub>120.5–124.4</sub> | 120.9<br><sub>120.8–121.1</sub> | -3.0 |
-| CPU time, launch to settled, ms | 365<br><sub>362–367</sub> | 362<br><sub>357–371</sub> | -4 |
+| the page started (host trace), ms | 29.8<br><sub>29.4–29.9</sub> | 29.2<br><sub>28.8–29.5</sub> | -0.6 |
+| first JavaScript (`start` mark), ms | 66.6<br><sub>65.0–67.4</sub> | 65.9<br><sub>65.7–67.5</sub> | -0.7 |
+| window on screen, ms | 214.5<br><sub>210.5–231.6</sub> | 214.1<br><sub>205.5–226.6</sub> | -0.4 |
+| first frame presented, ms | 219.7<br><sub>208.8–224.2</sub> | 213.9<br><sub>201.6–223.9</sub> | -5.7 |
+| fixture read (`read` mark), ms | 171.6<br><sub>165.0–176.6</sub> | 162.5<br><sub>160.7–172.4</sub> | -9.1 |
+| fixture read, after the first frame presented, ms | -47.3<br><sub>-51.5–-42.4</sub> | -48.9<br><sub>-51.4–-40.6</sub> | -1.5 |
+| issues on the page (`mounted` mark), ms | 180.2<br><sub>173.5–185.3</sub> | 172.2<br><sub>170.5–182.2</sub> | -8.0 |
+| first frame after `mounted`, ms | 219.6<br><sub>192.8–224.0</sub> | 207.1<br><sub>196.5–222.0</sub> | -12.5 |
+| first key press answered (`j`), ms | 342.3<br><sub>329.1–363.1</sub> | 343.4<br><sub>332.3–350.9</sub> | +1.2 |
+| RAM 5 s after load, MB | 124.3<br><sub>120.0–125.3</sub> | 121.4<br><sub>120.5–126.3</sub> | -2.9 |
+| CPU time, launch to settled, ms | 356<br><sub>355–360</sub> | 355<br><sub>349–358</sub> | -1 |
 
-<sub>Runs: main: 3, branch: 3.</sub>
+<sub>Runs: main: 5, branch: 5.</sub>
 
-The first frame presented had the issues in it: main 3 of 3, branch 2 of 3.
+The first frame presented had the issues in it: main 5 of 5, branch 4 of 5.
 
 ### Start-up: warm start (scenario 2)
 
 | | main | branch | branch − main |
 |---|---:|---:|---:|
-| the page started (host trace), ms | 27.5<br><sub>27.3–28.7</sub> | 27.6<br><sub>27.0–28.0</sub> | +0.1 |
-| first JavaScript (`start` mark), ms | 55.2<br><sub>50.6–55.9</sub> | 53.5<br><sub>52.7–55.2</sub> | -1.6 |
-| window on screen, ms | 203.3<br><sub>199.5–205.1</sub> | 207.2<br><sub>198.7–207.3</sub> | +3.9 |
-| first frame presented, ms | 196.5<br><sub>193.5–204.3</sub> | 207.9<br><sub>200.8–208.4</sub> | +11.4 |
-| fixture read (`read` mark), ms | 151.8<br><sub>149.3–154.5</sub> | 156.0<br><sub>147.7–163.2</sub> | +4.2 |
-| fixture read, after the first frame presented, ms | -47.3<br><sub>-52.5–-39.0</sub> | -52.4<br><sub>-53.1–-44.7</sub> | -5.2 |
-| issues on the page (`mounted` mark), ms | 160.4<br><sub>157.7–163.5</sub> | 165.9<br><sub>157.5–173.4</sub> | +5.5 |
-| first frame after `mounted`, ms | 199.0<br><sub>177.5–209.0</sub> | 215.4<br><sub>213.1–222.9</sub> | +16.5 |
-| first key press answered (`j`), ms | 329.7<br><sub>314.6–332.5</sub> | 329.3<br><sub>322.8–331.1</sub> | -0.4 |
-| RAM 5 s after load, MB | 124.2<br><sub>124.2–124.3</sub> | 121.0<br><sub>120.3–124.6</sub> | -3.3 |
-| CPU time, launch to settled, ms | 347<br><sub>345–360</sub> | 347<br><sub>345–351</sub> | -0 |
+| the page started (host trace), ms | 28.2<br><sub>27.8–28.8</sub> | 27.5<br><sub>27.4–28.1</sub> | -0.7 |
+| first JavaScript (`start` mark), ms | 56.8<br><sub>53.8–60.4</sub> | 59.7<br><sub>54.4–60.5</sub> | +2.9 |
+| window on screen, ms | 207.5<br><sub>205.9–213.0</sub> | 208.0<br><sub>188.1–210.4</sub> | +0.6 |
+| first frame presented, ms | 203.5<br><sub>198.5–211.4</sub> | 204.3<br><sub>198.2–208.2</sub> | +0.7 |
+| fixture read (`read` mark), ms | 160.4<br><sub>158.0–162.6</sub> | 157.0<br><sub>154.2–161.4</sub> | -3.4 |
+| fixture read, after the first frame presented, ms | -44.0<br><sub>-50.2–-40.5</sub> | -44.0<br><sub>-51.2–-42.9</sub> | -0.0 |
+| issues on the page (`mounted` mark), ms | 168.9<br><sub>166.6–171.1</sub> | 166.7<br><sub>163.9–171.2</sub> | -2.2 |
+| first frame after `mounted`, ms | 208.9<br><sub>187.3–224.4</sub> | 209.6<br><sub>182.8–211.0</sub> | +0.7 |
+| first key press answered (`j`), ms | 334.9<br><sub>331.0–337.9</sub> | 330.4<br><sub>305.3–336.6</sub> | -4.4 |
+| RAM 5 s after load, MB | 124.4<br><sub>120.1–124.6</sub> | 120.7<br><sub>120.0–124.6</sub> | -3.7 |
+| CPU time, launch to settled, ms | 347<br><sub>343–349</sub> | 346<br><sub>338–347</sub> | -1 |
 
-<sub>Runs: main: 3, branch: 3.</sub>
+<sub>Runs: main: 5, branch: 5.</sub>
 
-The first frame presented had the issues in it: main 3 of 3, branch 3 of 3.
+The first frame presented had the issues in it: main 5 of 5, branch 5 of 5.
 
 ### Idle, 20 s (scenario 3)
 
@@ -57,22 +57,26 @@ The first frame presented had the issues in it: main 3 of 3, branch 3 of 3.
 
 ### Notes
 
-- **Idle is the same**: no frames, 33 against 34 wake-ups in 20 s, CPU 8.8
-  against 11.7 ms, RAM the same.
-- **Start-up is 5 ms later to the issues and 11-12 ms later to the first
-  frame.** The page starts as fast (27-28 ms) and the first JavaScript runs
-  at the same time, so loading the web module's bytecode is not it (~0.4 ms
-  measured on its own). The first difference is the shell's first redraw,
-  after the window is made: 162 against 157 ms (medians over both
-  scenarios), everything after it moving with it. Both builds have the same
-  one slow turn after the first paint (12-14 ms, the rows drawn). Not traced
-  further; the bigger heap the web module brings (one more automatic
-  collection while the app starts) is the likeliest cause, and making the
-  streams and FormData load on first use would be the fix to try.
-- **RAM** 5 s after load is 3 MB lower in scenarios 1 and 2 and the same
+- **Start-up does not change.** In `be-2` the branch is within the ranges
+  of main everywhere, and to the first frame either ahead or within 1 ms
+  (-5.7 ms on a first launch, +0.7 warm). The page starts as fast; loading
+  the web module's bytecode costs ~0.4 ms on its own.
+- **`be-1` had shown start-up 5 ms later to the issues and 11-12 ms later to
+  the first frame** (3 runs a scenario). That did not come back: not in
+  `be-2`, and not in 5 alternating launches of each build straight from
+  the bundled binary with probes, where the branch was as fast as main at
+  every step to the first frame (first frame presented 216.5 against
+  219.2 ms, medians).
+- **Collections while the app starts**, from those probes: 7 automatic ones
+  before the issues mount on both builds, the threshold growing by half
+  each time. The branch's heap is larger at each step (5.12 MB against 4.39
+  at the sixth), so its seventh (7.66 MB, 1.4-1.6 ms) lands after the page
+  has started, between the fixture's `read` and `parsed`, where main's
+  (6.58 MB) ran while the page started. 0.5 ms more in all.
+- **Idle is the same** (`be-1`): no frames, 33 against 34 wake-ups in 20 s,
+  CPU 8.8 against 11.7 ms, RAM the same.
+- **RAM** 5 s after load is 3-4 MB lower in scenarios 1 and 2 and the same
   idle: within what a launch varies (one drawable is 15 MB).
-- **The first frame had the issues** in 2 of 3 first launches on the branch
-  against 3 of 3, and 3 of 3 on both warm.
 
 ### Sizes
 
