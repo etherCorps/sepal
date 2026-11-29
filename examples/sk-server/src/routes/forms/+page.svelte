@@ -1,0 +1,15 @@
+<script lang="ts">
+	import { superForm } from 'sveltekit-superforms';
+
+	let { data } = $props();
+	let state = $state('…');
+	try {
+		const { form } = superForm(data.form);
+		(globalThis as any).__superform = form;
+		state = 'superForm made';
+	} catch (error) {
+		state = `superForm failed: ${error}`;
+	}
+</script>
+
+<p id="superform">{state}</p>

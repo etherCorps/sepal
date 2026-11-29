@@ -258,6 +258,21 @@ fn run(
             },
         };
         status.wakes.fetch_add(1, Ordering::SeqCst);
+        // sk-server-spike: each wake-up and what caused it.
+        if crate::document::trace_enabled() {
+            let why = match &message {
+                None => "a timer".to_owned(),
+                Some(Message::Request(request)) => format!("a request, {} {}", request.method, request.url),
+                Some(Message::Answer(id, _)) => format!("the answer to call {id}"),
+                Some(Message::Storage(_)) => "a storage change".to_owned(),
+                Some(Message::Cancel(id)) => format!("a cancel of response {id}"),
+                Some(Message::Stop) => "stop".to_owned(),
+            };
+            let wall = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_micros());
+            eprintln!("[trace] stem {wall} woke for {why}");
+        }
         match message {
             // A timer is due.
             None => {}

@@ -9,7 +9,7 @@ export default defineConfig({
 	plugins: [
 		sveltekit(
 			withSepal({
-				adapter: adapter(),
+				adapter: adapter({ out: process.env.SK_OUT ?? 'dist' }),
 				experimental: { remoteFunctions: true },
 				// Svelte compiles a component for the server with `customRenderer`
 				// as an empty function, imports and all: SvelteKit then never sees

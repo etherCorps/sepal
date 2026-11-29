@@ -24,7 +24,15 @@ use sepal::{SvelteDocument, app::App};
 fn main() {
     let mut args = std::env::args().skip(1);
     let app = App::from_dir(std::path::Path::new(&args.next().unwrap())).unwrap();
-    let mut doc = SvelteDocument::for_app(&app).unwrap();
+    // sk-server-spike: `SEPAL_DRIVE_CLOCK=real` makes the document a window's
+    // would be (real time, `performance.now()` in fractions of a ms), for
+    // timing round trips with `woken:`.
+    let real_clock = std::env::var("SEPAL_DRIVE_CLOCK").is_ok_and(|clock| clock == "real");
+    let mut doc = if real_clock {
+        SvelteDocument::for_window(&app).unwrap()
+    } else {
+        SvelteDocument::for_app(&app).unwrap()
+    };
     let mut args = args.peekable();
     let size = args
         .peek()
@@ -115,6 +123,29 @@ fn main() {
             "time" => {
                 doc.wait(rest.parse().unwrap());
                 println!("  time {rest}")
+            }
+            // sk-server-spike: real time passes, and a turn runs as soon as the
+            // host wakes the document, as the window's event loop does.
+            "woken" => {
+                use blitz_dom::Document;
+                struct Signal(std::sync::Mutex<std::sync::mpsc::Sender<()>>);
+                impl std::task::Wake for Signal {
+                    fn wake(self: std::sync::Arc<Self>) {
+                        let _ = self.0.lock().unwrap().send(());
+                    }
+                }
+                let (wake, woken) = std::sync::mpsc::channel();
+                let waker = std::task::Waker::from(std::sync::Arc::new(Signal(
+                    std::sync::Mutex::new(wake),
+                )));
+                doc.poll(Some(std::task::Context::from_waker(&waker)));
+                let until = std::time::Instant::now()
+                    + std::time::Duration::from_secs_f64(rest.parse().unwrap());
+                while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+                    let _ = woken.recv_timeout(left);
+                    doc.settle();
+                }
+                println!("  woken {rest}")
             }
             "real" => {
                 // Virtual time stands still; host work (a request over the

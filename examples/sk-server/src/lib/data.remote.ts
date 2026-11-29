@@ -18,6 +18,9 @@ export const addOne = command('unchecked', async (by: number) => {
 	return count;
 });
 
+/** A command and nothing else: no query to refresh. */
+export const ping = command('unchecked', (text: string) => text);
+
 export const ticks = query.live(async function* () {
 	let n = 0;
 	while (true) {
@@ -25,6 +28,17 @@ export const ticks = query.live(async function* () {
 		await new Promise((done) => setTimeout(done, 1000));
 	}
 });
+
+// An open stream with nothing to say: what idling with a live query costs.
+let published: (() => void) | null = null;
+export const news = query.live(async function* () {
+	let n = 0;
+	while (true) {
+		yield `news ${n++}`;
+		await new Promise<void>((done) => (published = done));
+	}
+});
+export const publish = command(() => published?.());
 
 export const whoAmI = query(async () => {
 	const { getRequestEvent } = await import('$app/server');

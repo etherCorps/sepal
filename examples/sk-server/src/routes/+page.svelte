@@ -1,14 +1,24 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { addOne, echo, getCount, getItems, ticks, whoAmI } from '#lib/data.remote.ts';
+	import { addOne, echo, getCount, getItems, news, ping, ticks, whoAmI } from '#lib/data.remote.ts';
 
 	let { data, form } = $props();
 	let count = $state<number | string>('…');
+	// Built with VITE_LIVE=1, the page keeps a live query open (the idle measurement).
+	const live = import.meta.env.VITE_LIVE ? news() : null;
 
 	// For the spike's drive scripts: the remote functions, callable from `eval:`.
-	(globalThis as any).__spike = { addOne, echo, getCount, getItems, ticks, whoAmI };
+	(globalThis as any).__spike = { addOne, echo, getCount, getItems, ping, ticks, whoAmI };
 
-	getCount().then((value) => (count = value), (error) => (count = String(error)));
+	// The page's first remote call, timed: SvelteKit's first request on the stem.
+	const began = performance.now();
+	getCount().then(
+		(value) => {
+			(globalThis as any).__first_call = performance.now() - began;
+			count = value;
+		},
+		(error) => (count = String(error))
+	);
 </script>
 
 <main>
@@ -19,4 +29,5 @@
 		<button id="send">Send</button>
 	</form>
 	<p id="action">{form?.got ?? ''}</p>
+	{#if live}<p id="news">{live.current ?? '…'}</p>{/if}
 </main>
