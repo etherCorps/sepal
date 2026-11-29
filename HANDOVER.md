@@ -579,7 +579,11 @@ stock crates, and the guard stopped it. It would have failed anyway: the
 host calls APIs only the patched copies have. Given the five patches as
 cargo config instead (`--config 'patch.crates-io.blitz-dom.path="…"'`, or a
 `.cargo/config.toml` in CI), `cargo package` passes, guard included: that
-is how `cargo publish` should run, with no `--no-verify`. Also for step 7:
+is how `cargo publish` should run, with no `--no-verify`. Give it a
+`--target-dir` of its own: the verify build shares the workspace's, with the
+same hash for the build script, and the workspace's build went on running
+the packaged copy's build script (from before an edit) until
+`cargo clean -p sepal`. Also for step 7:
 the stem (PR #18) compiles `packages/sepal/src/async-context.js` in with
 `include_str!`, a file outside the crate, which `cargo package` cannot
 include; it needs a copy inside the crate first.
