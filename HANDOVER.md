@@ -833,6 +833,55 @@ commands (questions 1 to 3).
    handle yet: they reach AppKit themselves, and a handle comes when a
    plugin needs one.
 
+**Answers (Shivam, 29 Nov):** 1. no key for an app's own commands; 2. sync
+only for now; 3. `&Call` with `from_stem()` and `permission()`, as above.
+Yes to the `AppDir` rename and to the unknown-key rule, with three
+changes: every load inside `run()` claims the plugins' keys (the launch
+from inside a bundle and `--bundle` included); teardowns run on the
+updater's relaunch too; the unknown-key error says a plugin's key needs a
+`native/` build that adds the plugin.
+
+**Done (29 Nov, branch `host-library`).** As designed, with these
+differences:
+- **Every load in `run()` claims the plugins' keys:** `AppDir::load(dir,
+  commands)` in `cli.rs` for the window, `--watch` and its reloads,
+  `--screenshot`, the launch from inside a bundle, and both reads of
+  `--bundle` (`bundle_macos` takes the commands). Only tests use
+  `AppDir::from_dir`, which claims none.
+- **The commands travel on `AppDir`** (`commands: Arc<Commands>`), so
+  `window::run`, the dev reload and the document's constructors needed no
+  new parameters.
+- **`App::load(dir)`** instead of `App::document(dir)`: it returns the
+  `AppDir`, so a test can change the manifest before it makes the
+  document.
+- **The updater's relaunch ends like `app.quit()`:** `updater.install`
+  installs, starts the new version (`open -n`) and then calls the same
+  quit hook, so the event loop ends, the stem stops and the teardowns
+  run. Only without an event loop (headless) does it still
+  `process::exit(0)`. Not run end to end here: that needs a signed update
+  of a bundle, as before.
+- **Found, not fixed:** stopping a stem within milliseconds of its start
+  aborts the process in `JS_FreeRuntime` (CLAUDE.md, "Stopping a stem
+  …"). It is on main too: two documents with server code in one test,
+  the second dropped at once, abort the same way without this branch.
+  The new tests let each stem answer before its document goes.
+
+**Size:** the release host (`--profile dist`, darwin-arm64) is 18,950,096
+bytes, 16 more than main at `a3c8d56` (18,950,080). In code it is about
+6.8 KB more (`__text` +5,064 bytes, the rest unwind tables and strings),
+which still fits in the same 16 KB page of `__TEXT`; on Linux, with 4 KB
+pages, expect the file to grow by about that much. The first build was
++16,544 bytes (`__text` +12,040): the registration checks ran in `run()`,
+with a sort, and `with_plugins` was generic, inlined once for each mode.
+Now each check runs when something is registered, so calyx, which
+registers nothing, has no code for them, and `with_plugins` takes a boxed
+body.
+
+**Tests:** `tests/commands.rs`, 10 tests: those in the design, plus a
+bundle that grants a plugin's key and the load a bundled launch does, the
+setups and teardowns around `--screenshot`, and a host with no commands. `pnpm test` passes (193 host tests), and so does the V8
+suite (185).
+
 #### 3. Events from Rust to JS
 
 - Add `emit(name, json)`, callable from any thread. It delivers to JS listeners

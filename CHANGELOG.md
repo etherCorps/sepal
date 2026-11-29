@@ -36,6 +36,16 @@ To move an app without SvelteKit:
 
 Also:
 
+- **An unknown permission key now stops the app at launch.** A key the
+  host does not read used to be ignored, so a typo (`clipbaord: true`)
+  quietly meant "not allowed"; now it is an error naming the key, as a
+  value of the wrong type already was. If the key is a plugin's, the app
+  needs a `native/` build that adds the plugin.
+- **`invoke(name, args)` from `sepal/native`** calls a command written in
+  Rust, from the page or the stem: the app's own, or a plugin's, gated by
+  the plugin's permission key. They come from an app's own host,
+  `sepal::App::new().plugin(…).command(…).run()`; the prebuilt calyx has
+  none, and the CLI builds an app's own host in a later release.
 - **The `sepal` crate refuses to build without Sepal's patched crates.**
   Built against the stock `blitz-dom`, `anyrender_vello_hybrid`,
   `vello_gpu`, `wgpu-hal` or `rquickjs-sys` from crates.io, it would lose
