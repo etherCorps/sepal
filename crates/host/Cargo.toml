@@ -16,6 +16,11 @@ blitz-traits = "=0.3.0-beta.4"
 blitz-html = "=0.3.0-beta.4"
 html5ever = "0.40.1"
 rquickjs = { version = "0.14", features = ["array-buffer", "loader"] }
+# Not used in the code. Sepal's patched crates that the host only reaches
+# through others are direct dependencies too, so that build.rs sees each
+# one's marker: a `links` crate's metadata reaches its direct dependents
+# only. The versions the tree already has, with no features of their own.
+rquickjs-sys = { version = "=0.14.0", default-features = false }
 # A second engine, behind the `engine-v8` feature. See `src/js/v8.rs`.
 v8 = { version = "152", optional = true }
 keyboard-types = "0.8"
@@ -40,6 +45,9 @@ rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 # window
 blitz-shell = { version = "=0.3.0-beta.4", optional = true }
 anyrender_vello_hybrid = { version = "0.11", optional = true }
+# For build.rs, as rquickjs-sys above.
+vello_gpu = { version = "=0.3.0", optional = true, default-features = false }
+wgpu-hal = { version = "=30.0.2", optional = true, default-features = false }
 # Same pin as blitz-shell. Needed directly for window attributes and to wrap
 # the application handler.
 winit = { version = "=0.31.0-beta.3", optional = true }
@@ -79,6 +87,8 @@ default = ["window"]
 window = [
     "dep:blitz-shell",
     "dep:anyrender_vello_hybrid",
+    "dep:vello_gpu",
+    "dep:wgpu-hal",
     # blitz-shell takes blitz-paint without features; without this the window
     # draws no inline SVG and no scrollbars (only `screenshot` builds did).
     "dep:blitz-paint",

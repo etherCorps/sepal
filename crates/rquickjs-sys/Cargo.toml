@@ -14,7 +14,11 @@ edition = "2021"
 name = "rquickjs-sys"
 version = "0.14.0"
 authors = ["Mees Delzenne <mees.delzenne@gmail.com>"]
+# sepal patch: the marker (PATCH.md, "The marker"): a build script and a
+# `links` key, so that the `sepal` crate's build script can tell this copy
+# from the stock one.
 build = "build.rs"
+links = "sepal-rquickjs-sys"
 autolib = false
 autobins = false
 autoexamples = false

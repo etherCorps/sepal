@@ -15,7 +15,11 @@ rust-version = "1.87"
 name = "wgpu-hal"
 version = "30.0.2"
 authors = ["gfx-rs developers"]
+# sepal patch: the marker (PATCH.md, "The marker"): a build script and a
+# `links` key, so that the `sepal` crate's build script can tell this copy
+# from the stock one.
 build = "build.rs"
+links = "sepal-wgpu-hal"
 autolib = false
 autobins = false
 autoexamples = false

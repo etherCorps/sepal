@@ -82,6 +82,24 @@ unchanged elsewhere. Empty command buffers turned out cheap; it is kept for
 the CPU it saves and because change 9 of anyrender_vello_hybrid was measured
 on top of it.
 
+## The marker
+
+A `sepal patch` of its own, not counted among the changes above. `build.rs`, upstream's, prints one more line:
+`cargo:patched=3`, the number of changes listed above. `Cargo.toml`
+gives the crate that build script and `links = "sepal-wgpu-hal"`, so the line
+reaches the `sepal` crate's build script as `DEP_SEPAL_WGPU_HAL_PATCHED`.
+`crates/host/build.rs` (`PATCHED`) checks it: a build against the stock
+crate from crates.io, which has neither, or against another release's
+copy, with another number, stops there and names the `[patch.crates-io]`
+line to add. Without it, an app's own build (`native/`, which has to carry
+the patch lines itself) would quietly compile against the stock crate and
+lose every change above.
+
+**It changes with the patches.** When a change is added here or dropped,
+or the crate is upgraded with Blitz and the changes carried over, set the
+number in this crate's `build.rs` and in `crates/host/build.rs` to the new
+count, in the same commit.
+
 ## Updating
 
 Do not edit anything else here, and do not run `cargo fmt` on the crate (the

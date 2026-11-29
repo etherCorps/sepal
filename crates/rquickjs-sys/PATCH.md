@@ -95,6 +95,24 @@ JavaScript as `__sb_host.continuation()` and `__sb_host.set_continuation(value)`
 `crates/host/tests/continuation.rs` has a test for each rule above, on both
 engines (the `FinalizationRegistry` one on QuickJS only).
 
+## The marker
+
+A `sepal patch` of its own, not counted among the changes above. `build.rs`, upstream's, prints one more line:
+`cargo:patched=2`, the number of changes listed above. `Cargo.toml`
+gives the crate that build script and `links = "sepal-rquickjs-sys"`, so the line
+reaches the `sepal` crate's build script as `DEP_SEPAL_RQUICKJS_SYS_PATCHED`.
+`crates/host/build.rs` (`PATCHED`) checks it: a build against the stock
+crate from crates.io, which has neither, or against another release's
+copy, with another number, stops there and names the `[patch.crates-io]`
+line to add. Without it, an app's own build (`native/`, which has to carry
+the patch lines itself) would quietly compile against the stock crate and
+lose every change above.
+
+**It changes with the patches.** When a change is added here or dropped,
+or the crate is upgraded with Blitz and the changes carried over, set the
+number in this crate's `build.rs` and in `crates/host/build.rs` to the new
+count, in the same commit.
+
 ## Editing it
 
 `build.rs` copies `quickjs/` to `OUT_DIR` and compiles it there, and only
