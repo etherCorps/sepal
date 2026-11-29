@@ -464,6 +464,30 @@ importers:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)
 
+  examples/sk-server:
+    devDependencies:
+      '@sveltejs/kit':
+        specifier: ^3.0.1
+        version: 3.4.0(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.59.1)(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0)))(svelte@5.59.1)(typescript@6.0.3)(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0))
+      '@sveltejs/vite-plugin-svelte':
+        specifier: ^7.3.1
+        version: 7.3.1(svelte@5.59.1)(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0))
+      sepal:
+        specifier: workspace:*
+        version: link:../../packages/sepal
+      svelte:
+        specifier: ^5.59.1
+        version: 5.59.1
+      svelte-check:
+        specifier: ^4.7.8
+        version: 4.7.8(picomatch@4.0.7)(svelte@5.59.1)(typescript@6.0.3)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite:
+        specifier: ^8.3.8
+        version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)
+
   examples/stem:
     dependencies:
       sepal:

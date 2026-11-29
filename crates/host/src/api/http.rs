@@ -187,7 +187,12 @@ pub(super) fn to_stem(api: &Arc<Api>, args: &Value) -> Option<Result<Work, Strin
         Ok(body) => body,
         Err(error) => return Some(Err(error)),
     };
-    let headers = request_headers(args);
+    let mut headers = request_headers(args);
+    // sk-server-spike: as a browser does, the page's requests say where they
+    // come from. SvelteKit refuses a remote call other than GET without it.
+    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("origin")) {
+        headers.push(("origin".into(), ORIGIN.trim_end_matches('/').into()));
+    }
     let id = api.next_request.fetch_add(1, Ordering::Relaxed);
     let (reply, replies) = std::sync::mpsc::channel();
     let request = Request {

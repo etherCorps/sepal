@@ -19,6 +19,7 @@
 
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { build } from 'vite';
 import { compile_bytecode, kit, manifest } from './app.js';
 import { check_css, check_page } from './page.js';
 import { kit_setup_problems } from './vite.js';
@@ -54,13 +55,7 @@ export function problems(config, root) {
 		found.push('add `sepal()` from `sepal/vite` to the plugins in vite.config.ts, after `sveltekit()`: it builds the app for the Sepal renderer, and the adapter needs it.');
 	}
 	found.push(...kit_setup_problems(config));
-	const src = resolve(root, config.files?.src ?? 'src');
-	const server = server_files(src).map((file) => relative(root, join(src, file)).replaceAll('\\', '/'));
-	if (server.length > 0) {
-		found.push(
-			`remove ${server.join(', ')}: ${server.length === 1 ? 'it is' : 'they are'} server code, which would run in the app's backend thread, and Sepal does not have one yet. Use +page.ts and +layout.ts (\`load\` runs in the app) until then.`
-		);
-	}
+	// sk-server-spike: server files are written to _server/ for the stem instead.
 	return found;
 }
 
@@ -106,7 +101,9 @@ export default function adapter({ out = 'dist' } = {}) {
 
 			const assets = resolve(root, builder.config.files?.assets ?? 'static');
 			const written = manifest(session.options, root, existsSync(assets) ? assets : '');
-			if (written) writeFileSync(join(to, 'app.json'), written.json);
+			const server = server_files(resolve(root, builder.config.files?.src ?? 'src')).length > 0;
+			if (server) await write_server(builder, to);
+			if (written) writeFileSync(join(to, 'app.json'), server ? written.json.replace(/\n}\n$/, ',\n\t"server": true\n}\n') : written.json);
 			if (written?.icon) cpSync(written.icon, join(to, 'icon.png'));
 			const compiled = compile_bytecode(to, (message) => builder.log.warn(message));
 			if (compiled) builder.log.minor(compiled);
@@ -114,4 +111,64 @@ export default function adapter({ out = 'dist' } = {}) {
 			session.written(to);
 		}
 	};
+}
+
+/**
+ * sk-server-spike: the entry the stem runs, around the server instance
+ * SvelteKit's `generateServerInstance` writes. Bundled with `sepal/stem`.
+ */
+const ENTRY = `import { serve } from 'sepal/stem';
+
+// After sepal/stem has installed the web platform's globals: SvelteKit's
+// modules use TextEncoder and friends while they load.
+const { server } = await import('./instance.js');
+
+// SvelteKit's \`read\` (\`$app/server\`): a file of the app, as a stream.
+function read(file) {
+	const reader = fetch(new URL(file, 'http://app.localhost/')).then((response) => response.body.getReader());
+	return new ReadableStream({
+		async pull(controller) {
+			const { value, done } = await (await reader).read();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		}
+	});
+}
+
+const ready = server.init({ env: {}, read }).then(
+	() => console.error('MARK kit-ready ' + Date.now() / 1000),
+	(error) => console.error('[stem] SvelteKit did not start:', error)
+);
+serve(async (request) => {
+	await ready;
+	return server.respond(request, { getClientAddress: () => '127.0.0.1' });
+});
+`;
+
+/**
+ * sk-server-spike: SvelteKit's server build into \`_server/kit\`, its server
+ * instance as \`_server/instance.js\`, and the entry bundled as
+ * \`_server/index.js\`.
+ * @param {import('@sveltejs/kit').Builder} builder
+ * @param {string} to
+ */
+async function write_server(builder, to) {
+	const dir = join(to, '_server');
+	builder.writeServer(join(dir, 'kit'));
+	builder.generateServerInstance(join(dir, 'instance.js'), { serverDirectory: join(dir, 'kit') });
+	const entry = join(dir, 'entry.source.js');
+	writeFileSync(entry, ENTRY);
+	await build({
+		configFile: false,
+		logLevel: 'warn',
+		build: {
+			ssr: entry,
+			outDir: dir,
+			emptyOutDir: false,
+			target: 'es2023',
+			rolldownOptions: { external: ['./instance.js', 'node:async_hooks'], output: { entryFileNames: 'index.js' } }
+		},
+		ssr: { noExternal: true, external: ['node:async_hooks'] }
+	});
+	rmSync(entry);
 }

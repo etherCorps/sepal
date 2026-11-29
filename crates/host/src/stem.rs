@@ -226,6 +226,18 @@ fn run(
     if let Err(error) = js.run_module(ENTRY, None) {
         eprintln!("[stem] the server code did not start: {error}");
     }
+    // sk-server-spike: a module that throws while it runs only rejects its
+    // promise, which nothing reports before `__sb` exists. Ask again.
+    if js.eval_string("typeof globalThis.__sb?.request").as_deref() != Ok("function") {
+        let _ = js.eval(&format!(
+            "globalThis.__why = 'pending'; import('{ENTRY}').then(() => (__why = 'loaded'), (e) => (__why = String(e) + '\\n' + (e && e.stack)))"
+        ));
+        js.run_jobs();
+        eprintln!(
+            "[stem] the server code did not start: {}",
+            js.eval_string("String(globalThis.__why)").unwrap_or_default()
+        );
+    }
 
     let mut pending: HashMap<u64, Pending> = HashMap::new();
     handle_calls(&js, api, main, me, &mut pending);
