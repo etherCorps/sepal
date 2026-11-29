@@ -762,6 +762,7 @@ permissions: {
 | `readText`, `writeText` | `sepal/clipboard` | `clipboard` |
 | `open(linkOrPath)` | `sepal/shell` | `open` |
 | `setTitle`, `minimize`, `maximize`, `unmaximize`, `isMaximized`, `setDecorations`, `startDragging`, `close` | `sepal/window` | `window` |
+| `quit()` | `sepal/app` | none |
 
 ```ts
 import { writeTextFile, readTextFile } from 'sepal/fs';
@@ -813,6 +814,59 @@ What to know:
 
 `examples/desktop` has a button for each.
 
+## Server code: the stem
+
+An app can have server code that runs inside it: on a second engine, on a
+thread of its own (the stem). The build puts it in `_server/` and says
+`server: true` in `app.json`; the stem starts at launch and runs
+`_server/index.js`, which hands `serve()` from `sepal/stem` a handler that
+takes a `Request` and returns a `Response`.
+
+**`serve()` is experimental.** What puts an app's code on the stem is not
+decided: SvelteKit's own server (remote functions, server loads and
+actions, endpoints, `hooks.server`), or functions of Sepal's own. Both are
+to be tried further, and `serve()` may change shape with the choice. Until
+then a SvelteKit build with server files stops, saying they are not
+supported yet, and no build writes `_server/` for you. (`examples/stem` is
+the tests' fixture: a page and a hand-built `_server/`.)
+
+- **What reaches it:** every request the page makes to its own origin that
+  is not a `GET` or `HEAD` of a file in the app folder: other methods,
+  paths with no file, `_server/` itself, which the page can neither load
+  nor fetch.
+- **Responses stream:** the page reads each chunk as the handler's body
+  gives it, and the handler's body is read only as fast as the page reads:
+  at most 256 KB is on its way at a time. In a `text/event-stream`, a chunk
+  that is only comments between events (`: keep-alive`) is dropped by the
+  host, so a stream kept open does not wake the page.
+- **When it fails:** a handler that throws gives the page a 500, and the
+  next request is served as usual. Server code that throws while it loads
+  makes every request to the stem fail with what it threw; the page and its
+  files go on. Requests carry `Origin: http://app.localhost`, as a browser's
+  do.
+- **No sockets, no ports:** a request reaches the stem as an in-process
+  message in the shape of a `Request`, and its answer comes back in the
+  shape of a `Response`.
+- **No cookie jar yet:** `Set-Cookie` from the server code is ignored (and,
+  as in a browser, hidden from JavaScript). A cookie set in a request
+  (`event.cookies`) lasts for that request.
+- **What it can do:** what the page can, under the same `permissions`, and
+  nothing else. It has the web platform's classes (`fetch`, streams, `URL`,
+  `FormData`), `console`, timers, and `AsyncLocalStorage` from
+  `node:async_hooks`; no DOM and no other Node builtin. It loads modules
+  only from `_server/`. Window, dialog and clipboard calls run on the main
+  thread, as the page's do.
+- **When it runs:** while nothing arrives, its thread sleeps, waking only
+  for its own timers. It stops when the last window closes, even in the
+  middle of a script: its JavaScript is interrupted, and closing the
+  window waits for it at most half a second. With
+  `background: true` in `app` in `sepal.config.ts`, the app keeps running
+  with no window, the server code with it, until it calls `quit()` from
+  `sepal/app`.
+- **It is not secret.** Everything in `_server/` ships inside the app, as
+  readable as the page's code. Do not put secrets in server code or in the
+  environment it is built with.
+
 ## TypeScript
 
 The examples are TypeScript: `src/main.ts`, `<script lang="ts">` and
@@ -845,6 +899,8 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/web.js              the web platform's globals for every app: fetch.js, url.js, text.js, abort.js, streams, FormData
   src/fetch.js            fetch, Request, Response, Headers (form-data.js: multipart bodies)
   src/async-context.js    AsyncLocalStorage, on the value the host carries through promise jobs
+  src/stem.js             sepal/stem: serve(), what server code runs on
+  src/app.js              sepal/app: quit()
   src/fs.js, dialog.js, clipboard.js, shell.js, window.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
@@ -877,6 +933,7 @@ crates/host/              the `sepal` crate; its binary is calyx
   src/net.rs              loads data: URLs and files from the app directory
   src/updater.rs          self-update: feed, download, signature, install; and the build side
   src/api/                desktop APIs and the permission checks: http, fs, dialog, open
+  src/stem.rs             the stem: server code on its own thread, and the responses it streams
   src/timers.rs           wakes the event loop for JS timers
   src/window.rs           window + GPU renderer (blitz-shell, Vello Hybrid)
   src/screenshot.rs       CPU rendering to PNG, no display needed
@@ -891,6 +948,7 @@ crates/host/              the `sepal` crate; its binary is calyx
   tests/tracker/          the Tracker, a SvelteKit app, screen by screen
   tests/updater.rs        updates against a local server, tampering, the JS API
   tests/desktop.rs        desktop APIs from JS: fetch, files, permissions
+  tests/stem.rs           server code: routing, streams, permissions, sleep, lifetime (examples/stem)
 crates/blitz-dom/         blitz-dom 0.3.0-beta.4 with nine changes (see PATCH.md)
 crates/anyrender_vello_hybrid/   the window's renderer, 0.11.0, with two (see PATCH.md)
 examples/counter/         Svelte 5 + Tailwind 4 + TypeScript example
@@ -898,6 +956,7 @@ examples/shadcn/          shadcn-svelte components, and a probe for the ones tha
 examples/sveltekit/       a SvelteKit app: links, goto, load, back
 examples/tracker/         the Tracker, a SvelteKit app with shadcn-svelte (the benchmark app)
 examples/quakes/          live earthquake feeds on a map, a SvelteKit app made from the starter
+examples/stem/            the stem's tests' fixture: a page and a hand-built _server/
 ```
 
 ## How it works

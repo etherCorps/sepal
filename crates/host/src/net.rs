@@ -47,11 +47,19 @@ impl std::fmt::Display for Refused {
     }
 }
 
+/// The folder of the app's server code, inside the app folder. Only the stem
+/// loads from it; to the page it does not exist.
+pub const SERVER_DIR: &str = "_server";
+
 /// The app folder, canonical. Every file an app loads by URL comes through here.
 pub struct AppFolder {
     root: Option<PathBuf>,
     /// Files read so far, for the startup trace.
     read: AtomicUsize,
+    /// This is the stem's view of the folder: `_server/` and nothing else.
+    /// The page's view is everything but `_server/`, which can hold values
+    /// the server code was built with.
+    server: bool,
 }
 
 impl AppFolder {
@@ -59,6 +67,16 @@ impl AppFolder {
         Self {
             root: dir.and_then(|dir| dir.canonicalize().ok()),
             read: AtomicUsize::new(0),
+            server: false,
+        }
+    }
+
+    /// The same folder as the stem sees it: only `_server/`.
+    pub fn server_code(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            read: AtomicUsize::new(0),
+            server: true,
         }
     }
 
@@ -96,6 +114,16 @@ impl AppFolder {
         })?;
         if !path.starts_with(root) {
             return Err(Refused::Other("outside the app folder".into()));
+        }
+        let in_server = path.starts_with(root.join(SERVER_DIR));
+        if self.server && !in_server {
+            return Err(Refused::Other(format!(
+                "server code loads only from {SERVER_DIR}/"
+            )));
+        }
+        // To the page, as if it were not there: a 404, like any missing file.
+        if !self.server && in_server {
+            return Err(Refused::Missing);
         }
         // A directory is its index.html, as on a web server.
         let path = if path.is_dir() {

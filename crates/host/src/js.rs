@@ -18,12 +18,12 @@ use std::time::Duration;
 #[cfg(not(feature = "engine-v8"))]
 mod quickjs;
 #[cfg(not(feature = "engine-v8"))]
-pub use quickjs::{JsEngine, compile_folder, engine};
+pub use quickjs::{Interrupt, JsEngine, compile_folder, engine};
 
 #[cfg(feature = "engine-v8")]
 mod v8_engine;
 #[cfg(feature = "engine-v8")]
-pub use v8_engine::{JsEngine, compile_folder, engine};
+pub use v8_engine::{Interrupt, JsEngine, compile_folder, engine};
 
 /// One turn's worth of tree mutations. See `packages/sepal/src/protocol.js`.
 pub struct Batch {
@@ -113,6 +113,16 @@ pub struct Compiled {
 /// `svelte` means the app was not bundled.
 pub(crate) fn resolve_module(base: &str, specifier: &str) -> Result<String, String> {
     use blitz_traits::net::Url;
+
+    // The one Node builtin, and only the stem's loader has it (`stem.rs`).
+    if specifier == crate::stem::ASYNC_HOOKS {
+        return Ok(specifier.to_owned());
+    }
+    if specifier.starts_with("node:") {
+        return Err(format!(
+            "cannot import {specifier}: there is no Node here; server code has node:async_hooks and nothing else"
+        ));
+    }
 
     let relative = ["/", "./", "../"]
         .iter()

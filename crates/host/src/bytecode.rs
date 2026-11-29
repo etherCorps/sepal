@@ -202,7 +202,8 @@ pub enum Unfit {
 /// in `dev`, its contents too. A shipped app's `.js` and `.qbc` are written
 /// by the same build.
 pub fn lookup(folder: &AppFolder, url: &str, dev: bool) -> Result<Option<Vec<u8>>, Unfit> {
-    let Ok(module) = Url::parse(url) else {
+    // `node:async_hooks`, which the host provides, has no file.
+    let Some(module) = Url::parse(url).ok().filter(crate::net::in_app) else {
         return Ok(None);
     };
     let file = |reason: String| Unfit::File(format!("{}{SUFFIX} {reason}", module.path()));

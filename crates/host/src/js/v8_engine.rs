@@ -56,6 +56,7 @@ pub struct JsEngine {
     isolate: RefCell<v8::OwnedIsolate>,
     host: Rc<Host>,
     watchdog: Arc<Watchdog>,
+    stopped: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Stops a script that does not return. V8 can only be interrupted from
@@ -124,6 +125,27 @@ fn start_v8() {
         v8::V8::initialize_platform(platform);
         v8::V8::initialize();
     });
+}
+
+/// Stops an engine's JavaScript from another thread: what runs now is
+/// terminated, and so is whatever runs after. For a thread that has to stop
+/// now, busy or not.
+#[derive(Clone)]
+pub struct Interrupt {
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    isolate: v8::IsolateHandle,
+}
+
+impl Interrupt {
+    pub fn interrupt(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.isolate.terminate_execution();
+    }
+
+    pub fn interrupted(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 impl JsEngine {
@@ -204,7 +226,16 @@ impl JsEngine {
             isolate: RefCell::new(isolate),
             host,
             watchdog,
+            stopped: Arc::default(),
         })
+    }
+
+    /// A handle that stops this engine's JavaScript from another thread.
+    pub fn interrupt(&self) -> Interrupt {
+        Interrupt {
+            stopped: self.stopped.clone(),
+            isolate: self.isolate.borrow_mut().thread_safe_handle(),
+        }
     }
 
     /// Run `work` inside the engine. Every call into JavaScript goes through
@@ -221,7 +252,9 @@ impl JsEngine {
             let context = v8::Local::new(scope, &self.context);
             let scope = &mut v8::ContextScope::new(scope, context);
             let result = work(scope);
-            if scope.is_execution_terminating() {
+            if self.stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                // Stopped on purpose (`Interrupt`): terminated it stays.
+            } else if scope.is_execution_terminating() {
                 scope.cancel_terminate_execution();
                 eprintln!(
                     "[js error] a script ran for {:?} without returning and was stopped; the app may be in a broken state",
@@ -395,6 +428,19 @@ impl JsEngine {
             entry(scope, "answering a host call", "resolve", &args);
         });
         self.run_jobs();
+    }
+
+    /// Call `__sb[name](payload)`, a string, and run the jobs it queued: how
+    /// the stem hears of a request, a cancelled response or a storage change.
+    /// `false` when there is no such function, or it threw.
+    pub fn deliver(&self, name: &str, payload: &str) -> bool {
+        let delivered = self.enter(|scope| {
+            v8::scope!(let scope, scope);
+            let args = [string(scope, payload).into()];
+            entry(scope, &format!("delivering {name}"), name, &args).is_some()
+        });
+        self.run_jobs();
+        delivered
     }
 
     /// Run the timers that are due.

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rquickjs::context::EvalOptions;
@@ -35,6 +36,8 @@ const SCRIPT_STACK: usize = 4 * 1024 * 1024;
 pub struct JsEngine {
     runtime: Runtime,
     context: Context,
+    /// Set from another thread to stop the engine's JavaScript ([`Interrupt`]).
+    stopped: Arc<AtomicBool>,
     calls: Rc<RefCell<Vec<HostCall>>>,
     /// When the host last handed control to JavaScript. Read by the watchdog.
     entered: Rc<Cell<Instant>>,
@@ -43,6 +46,22 @@ pub struct JsEngine {
     /// The time JS sees, in milliseconds, once the host has taken the clock
     /// over (`set_time`). Until then it is the real time since the start.
     time: Rc<Cell<Option<f64>>>,
+}
+
+/// Stops an engine's JavaScript from another thread: what runs now ends
+/// with an error it cannot catch, within a few thousand operations, and so
+/// does whatever runs after. For a thread that has to stop now, busy or not.
+#[derive(Clone)]
+pub struct Interrupt(Arc<AtomicBool>);
+
+impl Interrupt {
+    pub fn interrupt(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn interrupted(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 impl JsEngine {
@@ -55,9 +74,14 @@ impl JsEngine {
         runtime.set_max_stack_size(SCRIPT_STACK);
         let entered = Rc::new(Cell::new(Instant::now()));
         let since = entered.clone();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stopping = stopped.clone();
         // The engine calls this every few thousand operations while a script
         // runs. Returning `true` stops the script with an error it cannot catch.
         runtime.set_interrupt_handler(Some(Box::new(move || {
+            if stopping.load(Ordering::Relaxed) {
+                return true;
+            }
             if since.get().elapsed() < limit {
                 return false;
             }
@@ -137,11 +161,17 @@ impl JsEngine {
         Ok(Self {
             runtime,
             context,
+            stopped,
             calls,
             entered,
             rejected,
             time,
         })
+    }
+
+    /// A handle that stops this engine's JavaScript from another thread.
+    pub fn interrupt(&self) -> Interrupt {
+        Interrupt(self.stopped.clone())
     }
 
     /// Every call into JavaScript goes through here, so the watchdog times
@@ -355,6 +385,22 @@ impl JsEngine {
         self.run_jobs();
     }
 
+    /// Call `__sb[name](payload)`, a string, and run the jobs it queued: how
+    /// the stem hears of a request, a cancelled response or a storage change.
+    /// `false` when there is no such function, or it threw.
+    pub fn deliver(&self, name: &str, payload: &str) -> bool {
+        let outcome = self.enter().with(|ctx| -> rquickjs::Result<()> {
+            let receive: Function = entry(&ctx)?.get(name)?;
+            receive.call((payload,))
+        });
+        let delivered = outcome.is_ok();
+        if let Err(error) = outcome {
+            self.report(&format!("delivering {name}"), error);
+        }
+        self.run_jobs();
+        delivered
+    }
+
     /// Run the timers that are due.
     pub fn run_timers(&self) {
         // One timer at a time, with the microtasks it queued run before the
@@ -559,7 +605,7 @@ pub fn compile_folder(dir: &Path) -> Result<Compiled, String> {
     let root = dir
         .canonicalize()
         .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let folder = Arc::new(AppFolder::new(Some(&root)));
+    let folder = Folders::new(&root);
     let mut done = Compiled::default();
     let mut needed = BTreeSet::new();
     for file in bytecode::modules(&root)? {
@@ -590,10 +636,10 @@ pub fn compile_folder(dir: &Path) -> Result<Compiled, String> {
             if written.borrow().contains(url) {
                 continue;
             }
-            let outcome = folder.module(url).and_then(|source| {
+            let outcome = folder.of(url).module(url).and_then(|source| {
                 let module = Module::declare(ctx.clone(), url.as_str(), source.clone())
                     .map_err(|error| caught(&ctx, error))?;
-                write_compiled(&folder, url, &source, &module)
+                write_compiled(folder.of(url), url, &source, &module)
             });
             match outcome {
                 Ok(()) => {
@@ -609,7 +655,7 @@ pub fn compile_folder(dir: &Path) -> Result<Compiled, String> {
             continue;
         }
         // Bytecode from before, if the folder had any, is older than the module.
-        if let Ok(file) = compiled_path(&folder, &url) {
+        if let Ok(file) = compiled_path(folder.of(&url), &url) {
             let _ = std::fs::remove_file(file);
         }
         let path = url
@@ -656,8 +702,35 @@ fn write_compiled(
 
 /// The loader `compile_folder` compiles with: every import from source,
 /// and the bytecode of the needed ones written as they are compiled.
+/// The app folder as the page sees it, and its server code (`_server/`) as
+/// the stem does: the compiler reads each module as the runtime that loads
+/// it will.
+#[derive(Clone)]
+struct Folders {
+    page: Arc<AppFolder>,
+    server: Arc<AppFolder>,
+}
+
+impl Folders {
+    fn new(root: &Path) -> Self {
+        let page = AppFolder::new(Some(root));
+        let server = Arc::new(page.server_code());
+        Self {
+            page: Arc::new(page),
+            server,
+        }
+    }
+
+    fn of(&self, url: &str) -> &AppFolder {
+        let server = url
+            .strip_prefix(crate::net::ORIGIN)
+            .is_some_and(|path| path.starts_with(&format!("{}/", crate::net::SERVER_DIR)));
+        if server { &self.server } else { &self.page }
+    }
+}
+
 struct Compiler {
-    folder: Arc<AppFolder>,
+    folder: Folders,
     needed: BTreeSet<String>,
     written: Rc<RefCell<BTreeSet<String>>>,
     failures: Rc<RefCell<Vec<(String, String)>>>,
@@ -670,13 +743,18 @@ impl Loader for Compiler {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
+        // The host's, and compiled at each launch: it is not in the folder.
+        if name == crate::stem::ASYNC_HOOKS {
+            return Module::declare(ctx.clone(), name, crate::stem::ASYNC_HOOKS_MODULE);
+        }
         let source = self
             .folder
+            .of(name)
             .module(name)
             .map_err(|message| Exception::throw_message(ctx, &message))?;
         let module = Module::declare(ctx.clone(), name, source.clone())?;
         if self.needed.contains(name) && !self.written.borrow().contains(name) {
-            match write_compiled(&self.folder, name, &source, &module) {
+            match write_compiled(self.folder.of(name), name, &source, &module) {
                 Ok(()) => {
                     self.written.borrow_mut().insert(name.to_owned());
                 }

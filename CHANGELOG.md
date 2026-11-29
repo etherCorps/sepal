@@ -172,6 +172,50 @@ first frame 21-23 ms sooner, and that frame now has the issues in it
 (`compare/results/startup-parallel.md`). Idle and memory do not change;
 the host is 33 KB larger.
 
+### The stem: a thread for an app's server code (experimental)
+
+The host can now run an app's server code inside the app: `_server/index.js`,
+on a second JavaScript engine on its own thread (the stem), started at
+launch when `app.json` says `server: true`. The module hands `serve()` from
+`sepal/stem` a handler that takes a `Request` and returns a `Response`.
+**`serve()` is experimental:** what puts an app's code there (SvelteKit's
+own server, or functions of Sepal's own) is not decided, and its shape may
+change with that. No build writes `_server/` yet, and a SvelteKit build
+with server files still stops, now saying they are not supported yet.
+
+- **Routing is one rule:** a `GET` or `HEAD` of a file in the app folder
+  is answered from the folder, as before; in an app with server code,
+  every other request to its origin goes to the stem, with
+  `Origin: http://app.localhost` as a browser would send it. The page can
+  neither load nor fetch `_server/`.
+- **In-process, in `Request` and `Response` shape:** no sockets, no ports.
+  Responses stream to the page chunk by chunk, and the server code's body
+  is read only as fast as the page reads it (at most 256 KB on its way).
+  In a `text/event-stream`, keep-alive comments between events are
+  dropped, so an open stream does not wake the page; cancelling
+  `response.body` cancels the stream at its source.
+- **Failures stay contained:** a handler that throws gives the page a 500;
+  server code that throws while it loads makes every request fail with
+  what it threw, and the app goes on.
+- **One manifest:** the server code may do what the app's `permissions`
+  allow the page, nothing more, and has the web platform's classes,
+  `console`, timers and `AsyncLocalStorage` (`node:async_hooks`), and no
+  other Node builtin. Its thread sleeps until something arrives or one of
+  its timers is due.
+- **Lifetime:** the stem stops when the last window closes; a script still
+  running is interrupted, and the window waits for it at most half a
+  second. `background: true` in `app` keeps the app and its server code
+  running with no window, until `quit()` from the new `sepal/app` (which
+  needs no permission).
+- **No cookie jar yet:** `Set-Cookie` from the server code is ignored, and
+  hidden from the page's JavaScript.
+- Cancelling `response.body` now tells the host to let the body go, for
+  every `fetch`.
+
+An app with server code starts as fast as one without and idles the same,
+with no wake-ups from the stem; it takes 1.2 MB more RAM. The host grows by
+149 KB (`compare/results/stem.md`).
+
 ### The Fetch API in full, streams and FormData, in every app
 
 Every app now has the web platform's classes that are not ECMAScript, not
