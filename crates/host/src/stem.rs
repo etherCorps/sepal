@@ -162,6 +162,10 @@ pub struct Stem {
     status: Arc<Status>,
     /// Stops its JavaScript, once the thread has made its engine.
     interrupt: Arc<Mutex<Option<Interrupt>>>,
+    /// Set by `stop` before it looks for the interrupt. A `stop` that comes
+    /// before the thread has stored it finds nothing to interrupt; the
+    /// thread then sees this, once it has, and runs nothing.
+    stopping: Arc<AtomicBool>,
     /// Closed when the thread ends.
     ended: Mutex<Option<Receiver<()>>>,
 }
@@ -182,6 +186,8 @@ impl Stem {
         let seen = status.clone();
         let interrupt = Arc::new(Mutex::new(None));
         let slot = interrupt.clone();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let told = stopping.clone();
         let (ending, ended) = mpsc::channel::<()>();
         // As much stack as the UI thread: the engine takes 4 MB of it for scripts.
         let thread = std::thread::Builder::new()
@@ -189,7 +195,7 @@ impl Stem {
             .stack_size(8 << 20)
             .spawn(move || {
                 let _ending = ending;
-                run(server, &api, &main, &me, &inbox, &seen, &slot, dev);
+                run(server, &api, &main, &me, &inbox, &seen, (&slot, &told), dev);
                 seen.running.store(false, Ordering::SeqCst);
             })
             .map_err(|e| format!("cannot start the server code: {e}"))?;
@@ -198,6 +204,7 @@ impl Stem {
             thread: Mutex::new(Some(thread)),
             status,
             interrupt,
+            stopping,
             ended: Mutex::new(Some(ended)),
         }))
     }
@@ -214,6 +221,9 @@ impl Stem {
     /// doing, and the caller waits for it at most [`STOP_WAIT`]: the main
     /// thread never waits on a busy stem.
     pub fn stop(&self) {
+        // Before the interrupt is looked for: either this finds it, or the
+        // thread, storing it later, finds this (both SeqCst).
+        self.stopping.store(true, Ordering::SeqCst);
         if let Some(interrupt) = &*self.interrupt.lock().unwrap() {
             interrupt.interrupt();
         }
@@ -279,7 +289,7 @@ fn run(
     me: &Sender<Message>,
     inbox: &Receiver<Message>,
     status: &Status,
-    slot: &Mutex<Option<Interrupt>>,
+    (slot, stopping): (&Mutex<Option<Interrupt>>, &AtomicBool),
     dev: bool,
 ) {
     let js = match JsEngine::new() {
@@ -291,6 +301,11 @@ fn run(
     };
     let interrupt = js.interrupt();
     *slot.lock().unwrap() = Some(interrupt.clone());
+    // Stopped before the interrupt was there to find (`Stem::stop`): the
+    // entry, which may never return, does not run at all.
+    if stopping.load(Ordering::SeqCst) {
+        return;
+    }
     let folder = Arc::new(folder);
     let modules = folder.clone();
     js.set_modules(

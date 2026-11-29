@@ -389,6 +389,43 @@ fn stopping_interrupts_a_handler_that_never_returns() {
 }
 
 #[test]
+fn stopping_right_after_start_interrupts_an_entry_that_never_returns() {
+    let app = fixture("spin-at-load", |_| {});
+    let dir = app.dir.clone().unwrap();
+    fs::write(dir.join("_server/index.js"), "for (;;);").unwrap();
+    let _ = fs::remove_file(dir.join("_server/index.js.qbc"));
+    let bound = Duration::from_millis(250);
+
+    // Stopped at once, most often before the thread has made its engine and
+    // stored its interrupt: the entry must not run unstopped.
+    let folder = sepal::net::AppFolder::new(Some(&dir));
+    for _ in 0..10 {
+        let api = Arc::new(sepal::api::Api::new(Default::default(), None));
+        let (calls, _main_calls) = std::sync::mpsc::channel();
+        let main = sepal::stem::MainThread {
+            calls,
+            waker: Arc::default(),
+        };
+        let stem = sepal::stem::Stem::start(&folder, api, main, false).unwrap();
+        let status = stem.status();
+        let stopping = Instant::now();
+        drop(stem);
+        let took = stopping.elapsed();
+        assert!(took < bound, "stopping took {took:?}");
+        assert!(!status.running());
+    }
+
+    // And as the window stops it, once the page is up and the entry spins.
+    let doc = open(&App::from_dir(&dir).unwrap());
+    let status = doc.stem().unwrap().status();
+    let stopping = Instant::now();
+    drop(doc);
+    let took = stopping.elapsed();
+    assert!(took < bound, "stopping took {took:?}");
+    assert!(!status.running());
+}
+
+#[test]
 fn an_entry_that_throws_while_it_loads_leaves_the_app_running() {
     let app = fixture("broken-entry", |_| {});
     let dir = app.dir.clone().unwrap();
