@@ -925,7 +925,7 @@ fn the_web_platform_classes_run_in_the_engine() {
         &mut doc,
         "Promise.resolve(['URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder', 'AbortController',
           'AbortSignal', 'fetch', 'Headers', 'Request', 'Response', 'ReadableStream', 'WritableStream',
-          'TransformStream', 'Blob', 'File', 'FormData'].filter((name) => typeof globalThis[name] !== 'function'))",
+          'TransformStream', 'Blob', 'File', 'FormData', 'btoa', 'atob'].filter((name) => typeof globalThis[name] !== 'function'))",
     );
     assert_eq!(globals, "[]", "missing globals");
 
@@ -947,7 +947,10 @@ fn the_web_platform_classes_run_in_the_engine() {
             const controller = new AbortController();
             controller.abort();
             const aborted = await fetch('/index.html', { signal: controller.signal }).then(() => 'resolved', (e) => e.name);
-            return { from_stream, name: back.get('name'), file: [file.name, file.type, await file.text()], json, both, aborted };
+            // The engine's own on QuickJS-ng; web.js's on V8.
+            const latin1 = String.fromCharCode(...Array.from({ length: 256 }, (_, i) => i));
+            const base64 = [btoa('hello'), atob('aGVs bG8='), atob(btoa(latin1)) === latin1, (() => { try { btoa('€'); return 'accepted'; } catch (e) { return e.name; } })()];
+            return { from_stream, name: back.get('name'), file: [file.name, file.type, await file.text()], json, both, aborted, base64 };
         })()",
     );
     let classes: Value = serde_json::from_str(&classes).unwrap();
@@ -957,6 +960,10 @@ fn the_web_platform_classes_run_in_the_engine() {
     assert_eq!(classes["json"], json!({ "ok": 1 }));
     assert_eq!(classes["both"], json!(["twice", "twice"]));
     assert_eq!(classes["aborted"], "AbortError");
+    assert_eq!(
+        classes["base64"],
+        json!(["aGVsbG8=", "hello", true, "InvalidCharacterError"])
+    );
 
     // `/drip` sends "first" and holds " later" back until `/release` is
     // asked for: a host that read the whole body before `fetch` resolved

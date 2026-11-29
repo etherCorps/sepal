@@ -19,6 +19,25 @@ fn load() -> SvelteDocument {
     doc
 }
 
+/// What `web.js` gives a page that resolves packages with the `browser`
+/// condition: formdata-node's own `FormData`, `Blob` and `File`, not the
+/// browser's, which the engine does not have.
+const FORM_CLASSES: &str = "JSON.stringify({
+    missing: ['FormData', 'Blob', 'File'].filter((name) => typeof globalThis[name] !== 'function'),
+    file: (() => { try { return new File(['x'], 'a.txt') instanceof File && new File(['x'], 'a.txt') instanceof Blob; } catch (e) { return String(e); } })(),
+    in_form: (() => { try { const form = new FormData(); form.append('f', new File(['x'], 'a.txt')); return form.get('f') instanceof File; } catch (e) { return String(e); } })()
+})";
+
+/// `dom: true` resolves with the `browser` condition too.
+#[test]
+fn a_dom_page_has_formdata_blob_and_file() {
+    let doc = load();
+    assert_eq!(
+        doc.js().eval_string(FORM_CLASSES).unwrap(),
+        r#"{"missing":[],"file":true,"in_form":true}"#
+    );
+}
+
 fn text(doc: &SvelteDocument, selector: &str) -> String {
     doc.text(doc.query(selector).unwrap())
 }

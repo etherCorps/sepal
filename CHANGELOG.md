@@ -184,7 +184,14 @@ over the body as it comes in. `Request` and `Response` read and take every
 kind of body (strings, bytes, `Blob`s, `FormData` with files, form
 parameters, streams), with `clone()`, `Response.json`, `redirect` and
 `error`; `AbortSignal` stops a request; `Headers.getSetCookie()` keeps
-each cookie apart, and headers iterate in name order.
+each cookie apart, and headers iterate in name order. `btoa` and `atob`
+too, on V8, which has neither (QuickJS-ng has both).
+
+- **`FormData`, `Blob` and `File` are there in SvelteKit apps and
+  `dom: true` apps too.** They resolve packages with the `browser`
+  condition, and formdata-node's browser entry re-exports the browser's
+  classes, which the engine does not have: those apps got `undefined` for
+  all three. `sepal()` now always takes formdata-node's own.
 
 The app's JavaScript grows by up to 90 KB (the counter; the Tracker by
 77 KB), the host by 17 KB. Start-up and idle do not change
