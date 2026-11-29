@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 /** @type {{ name: string, args: any }[]} */
 const calls = [];
 /** Body chunks the stand-in hands out for `http.read`, per response id. @type {Map<number, string[]>} */
-const chunks = new Map([[8, ['aGVs', 'bG8g', 'd29ybGQ=']]]);
+const chunks = new Map([[8, ['aGVs', 'bG8g', 'd29ybGQ=']], [9, ['aGVs', 'bG8g']]]);
 /** @type {any} */ (globalThis).__sb_host = {
 	call(/** @type {number} */ id, /** @type {string} */ name, /** @type {string} */ args) {
 		const parsed = JSON.parse(args);
@@ -13,7 +13,8 @@ const chunks = new Map([[8, ['aGVs', 'bG8g', 'd29ybGQ=']]]);
 		let answer;
 		if (name === 'http.fetch') {
 			const streamed = parsed.url.endsWith('/stream');
-			answer = { id: streamed ? 8 : 7, status: 201, status_text: 'Created', url: parsed.url, redirected: false, headers: [['Content-Type', 'application/json'], ['Set-Cookie', 'a=1'], ['Set-Cookie', 'b=2']] };
+			const cancelled = parsed.url.endsWith('/cancelled');
+			answer = { id: cancelled ? 9 : streamed ? 8 : 7, status: 201, status_text: 'Created', url: parsed.url, redirected: false, headers: [['Content-Type', 'application/json'], ['Set-Cookie', 'a=1'], ['Set-Cookie', 'b=2']] };
 		} else if (name === 'http.read') {
 			const left = chunks.get(parsed.id) ?? [];
 			const chunk = left.shift();
@@ -86,6 +87,13 @@ for (;;) {
 }
 assert.deepEqual(parts, ['hel', 'lo ', 'world']);
 assert.deepEqual(calls.filter((call) => call.name === 'http.read').map((call) => call.args), [{ id: 8 }, { id: 8 }, { id: 8 }, { id: 8 }]);
+
+// Cancelled after a chunk: the host is told to let the body go, and nothing more is read.
+const cancelled = (await fetch('https://api.example.com/cancelled')).body.getReader();
+assert.equal(new TextDecoder().decode((await cancelled.read()).value), 'hel');
+await cancelled.cancel();
+assert.deepEqual(calls.filter((call) => call.args.id === 9).map((call) => call.name), ['http.read', 'http.cancel']);
+assert.equal((await cancelled.read()).done, true);
 
 // Bytes, Blobs and URLSearchParams as request bodies, sent as base64 or text.
 await fetch('https://api.example.com/items', { method: 'POST', body: new Uint8Array([1, 2, 255]) });

@@ -114,6 +114,16 @@ pub struct Compiled {
 pub(crate) fn resolve_module(base: &str, specifier: &str) -> Result<String, String> {
     use blitz_traits::net::Url;
 
+    // The one Node builtin, and only the stem's loader has it (`stem.rs`).
+    if specifier == crate::stem::ASYNC_HOOKS {
+        return Ok(specifier.to_owned());
+    }
+    if specifier.starts_with("node:") {
+        return Err(format!(
+            "cannot import {specifier}: there is no Node here; server code has node:async_hooks and nothing else"
+        ));
+    }
+
     let relative = ["/", "./", "../"]
         .iter()
         .any(|start| specifier.starts_with(start));

@@ -65,6 +65,14 @@
       "types": "./types/window.d.ts",
       "default": "./src/window.js"
     },
+    "./app": {
+      "types": "./types/app.d.ts",
+      "default": "./src/app.js"
+    },
+    "./stem": {
+      "types": "./types/stem.d.ts",
+      "default": "./src/stem.js"
+    },
     "./dom": {
       "types": "./types/dom.d.ts",
       "default": "./src/dom.js"

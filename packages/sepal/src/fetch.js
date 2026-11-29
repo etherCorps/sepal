@@ -159,6 +159,7 @@ function source_stream(source, signal) {
 
 /** A response body the host still has, read a chunk at a time as it arrives. @param {number} id @param {AbortSignal | null} signal */
 function host_stream(id, signal) {
+	let cancelled = false;
 	return new ReadableStream({
 		/** @param {import('web-streams-polyfill').ReadableStreamDefaultController<Uint8Array>} controller */
 		async pull(controller) {
@@ -167,9 +168,19 @@ function host_stream(id, signal) {
 				return;
 			}
 			const { chunk, done } = await host_call('http.read', { id });
+			if (cancelled) return;
 			if (signal?.aborted) controller.error(signal.reason);
 			else if (done) controller.close();
 			else controller.enqueue(decode(chunk));
+		},
+		// The host lets go of the body, and a server still making it stops
+		// (a stream from the app's server code), even while a read waits.
+		cancel() {
+			cancelled = true;
+			return host_call('http.cancel', { id }).then(
+				() => {},
+				() => {}
+			);
 		}
 	});
 }

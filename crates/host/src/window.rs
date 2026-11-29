@@ -34,6 +34,10 @@ use winit::window::{WindowAttributes, WindowId};
 
 use crate::SvelteDocument;
 use crate::app::App;
+use crate::stem::Stem;
+
+/// `app.quit()`, on its way to the event loop.
+struct Quit;
 
 /// How long after the last frame the renderer lets go of the kept frame and the
 /// depth buffer (`VelloHybridWindowRenderer::release_if_idle`).
@@ -187,6 +191,11 @@ pub fn run(app: App, reload: Option<Reload>) -> Result<(), String> {
     }
     let (proxy, receiver) = BlitzShellProxy::new(event_loop.create_proxy());
     let shell_proxy = proxy.clone();
+    let background = manifest.background;
+    adopt(&doc, &proxy);
+    // Kept past the last window, until `app.quit()`. Otherwise the document
+    // has the only handle, and closing the window stops the stem.
+    let stem = if background { doc.stem() } else { None };
 
     let (width, height) = manifest.size();
     let min_size = manifest.min_size();
@@ -236,8 +245,16 @@ pub fn run(app: App, reload: Option<Reload>) -> Result<(), String> {
             }),
             proxy: shell_proxy,
             before_first_paint: false,
+            background,
+            stem,
         })
         .map_err(|e| e.to_string())
+}
+
+/// What a document needs from the event loop: `app.quit()`.
+fn adopt(doc: &SvelteDocument, proxy: &BlitzShellProxy) {
+    let proxy = proxy.clone();
+    doc.on_quit(move || proxy.send_event(BlitzShellEvent::embedder_event(Quit)));
 }
 
 /// `BlitzApplication`, plus what it has no hook for: work that has to wait
@@ -263,6 +280,10 @@ struct Host {
     proxy: BlitzShellProxy,
     /// The window exists and blitz-shell has not painted it yet.
     before_first_paint: bool,
+    /// `background: true`: the app keeps running with no window, until it quits.
+    background: bool,
+    /// The stem, kept by the app running in the background.
+    stem: Option<Arc<Stem>>,
 }
 
 /// Wakes the event loop to poll the window's document: what blitz-shell's
@@ -434,6 +455,24 @@ impl Host {
         true
     }
 
+    /// A window closed, by the user or the app. The last one quits the app,
+    /// unless it runs in the background, with its stem.
+    fn close_window(&mut self, event_loop: &dyn ActiveEventLoop, window_id: WindowId) {
+        // Dropped before leaving the loop, as blitz-shell does (winit#4135).
+        // With it goes the document, and the stem unless it is kept here.
+        drop(self.application.windows.remove(&window_id));
+        if self.application.windows.is_empty() && self.stem.is_none() {
+            event_loop.exit();
+        }
+    }
+
+    /// `app.quit()`: the window, then the stem, then the loop.
+    fn quit(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.application.windows.clear();
+        self.stem = None;
+        event_loop.exit();
+    }
+
     /// Replace the document with a freshly loaded one. The window, its size and
     /// the viewport scroll position stay; component state starts over.
     fn reload(&mut self) {
@@ -442,6 +481,10 @@ impl Host {
         let doc = load().and_then(|app| SvelteDocument::for_window(&app));
         match doc {
             Ok(mut doc) => {
+                adopt(&doc, &self.proxy);
+                if self.background {
+                    self.stem = doc.stem();
+                }
                 if let Some(view) = self.application.windows.values_mut().next() {
                     // The overlay stays up across a reload.
                     if view.downcast_doc_mut::<SvelteDocument>().hud_shown() {
@@ -525,6 +568,11 @@ impl ApplicationHandler for Host {
                 if key.state.is_pressed() && !key.repeat {
                     self.toggle_hud();
                 }
+                return;
+            }
+            // blitz-shell quits on the last one; an app in the background does not.
+            WindowEvent::CloseRequested => {
+                self.close_window(event_loop, window_id);
                 return;
             }
             _ => {}
@@ -639,7 +687,18 @@ impl ApplicationHandler for Host {
                 view.poll();
             }
         }
-        self.application.proxy_wake_up(event_loop);
+        // blitz-shell's own `proxy_wake_up`, with closing and quitting ours.
+        while let Ok(event) = self.application.event_queue.try_recv() {
+            match event {
+                BlitzShellEvent::CloseWindow { window_id } => {
+                    self.close_window(event_loop, window_id)
+                }
+                BlitzShellEvent::Embedder(event) if event.is::<Quit>() => {
+                    return self.quit(event_loop);
+                }
+                event => self.application.handle_blitz_shell_event(event_loop, event),
+            }
+        }
         if let Some(trace) = &mut self.trace {
             // Polls the document, and updates the accessibility tree when it changed.
             trace.report("poll", began, false);

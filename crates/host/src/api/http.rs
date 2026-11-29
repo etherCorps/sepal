@@ -9,9 +9,17 @@
 //! resolves with the status and headers as soon as they arrive, and the body
 //! stays here, unread, until JavaScript asks for it: all of it, as text or as
 //! bytes (`http.body`), or a chunk at a time as it comes in (`http.read`,
-//! for `response.body`).
+//! for `response.body`), until it is done or cancelled (`http.cancel`).
+//!
+//! An app with server code (`server: true`) has its origin answered by the
+//! stem too: a `GET` or `HEAD` of a file in the app folder is still the
+//! file, and everything else goes to the stem (`stem.rs`), which also gets
+//! the cookies of the origin's jar (`cookies.rs`).
 
 use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use base64::Engine;
@@ -19,8 +27,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use blitz_traits::net::Url;
 use serde_json::{Value, json};
 
-use super::{Api, Scope, denied};
+use super::{Api, Scope, Work, denied};
 use crate::net::{ORIGIN, in_app};
+use crate::stem::{Message, Reply, Request};
 
 /// Enough for any API response; a download of this size should not go
 /// through JSON and base64 anyway.
@@ -103,11 +112,13 @@ pub(super) fn call(api: &Api, action: &str, args: &Value) -> Result<String, Stri
         "fetch" => fetch(api, args),
         "body" => body(api, args),
         "read" => read(api, args),
+        "cancel" => cancel(api, args),
         _ => Err(format!("this host has no call named http.{action}")),
     }
 }
 
-fn fetch(api: &Api, args: &Value) -> Result<String, String> {
+/// What a `fetch` asks for: the URL, resolved against the page, and the method.
+fn target(args: &Value) -> Result<(Url, String), String> {
     let requested = args["url"].as_str().ok_or("fetch needs a URL")?;
     // Relative to the page the app is on, as in a browser.
     let page = args["base"]
@@ -115,24 +126,30 @@ fn fetch(api: &Api, args: &Value) -> Result<String, String> {
         .and_then(|base| Url::parse(base).ok())
         .filter(in_app)
         .unwrap_or_else(|| Url::parse(ORIGIN).expect("the app's origin is a URL"));
-    let mut url = page
+    let url = page
         .join(requested)
         .map_err(|e| format!("{requested}: {e}"))?;
-    let mut method = args["method"]
+    let method = args["method"]
         .as_str()
         .unwrap_or("GET")
         .to_ascii_uppercase();
-    if in_app(&url) {
-        return Ok(app_file(api, &url, &method));
-    }
-    let mut body = match (&args["body"], &args["body_base64"]) {
-        (Value::String(text), _) => text.clone().into_bytes(),
-        (_, Value::String(encoded)) => BASE64
-            .decode(encoded)
-            .map_err(|_| "the request body is not valid base64")?,
-        _ => Vec::new(),
-    };
-    let headers: Vec<(String, String)> = args["headers"]
+    Ok((url, method))
+}
+
+fn request_body(args: &Value) -> Result<Option<Vec<u8>>, String> {
+    Ok(match (&args["body"], &args["body_base64"]) {
+        (Value::String(text), _) => Some(text.clone().into_bytes()),
+        (_, Value::String(encoded)) => Some(
+            BASE64
+                .decode(encoded)
+                .map_err(|_| "the request body is not valid base64")?,
+        ),
+        _ => None,
+    })
+}
+
+fn request_headers(args: &Value) -> Vec<(String, String)> {
+    args["headers"]
         .as_array()
         .map(|pairs| {
             pairs
@@ -142,7 +159,167 @@ fn fetch(api: &Api, args: &Value) -> Result<String, String> {
                 })
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// A `fetch` the stem answers, if this one is: sent to it now, at the end
+/// of the turn that made it, rather than from the thread that waits for
+/// the answer. The stem then gets the page's requests in the order they
+/// were made, and after any storage change made before them.
+pub(super) fn to_stem(api: &Arc<Api>, args: &Value) -> Option<Result<Work, String>> {
+    let stem = api.stem.get()?;
+    let (mut url, method) = match target(args) {
+        Ok(target) => target,
+        Err(error) => return Some(Err(error)),
+    };
+    // Never sent, as in a browser.
+    url.set_fragment(None);
+    let file = matches!(method.as_str(), "GET" | "HEAD")
+        && api
+            .folder
+            .as_ref()
+            .is_some_and(|folder| folder.file(&url).is_ok());
+    if !in_app(&url) || file {
+        return None;
+    }
+    let body = match request_body(args) {
+        Ok(body) => body,
+        Err(error) => return Some(Err(error)),
+    };
+    // The jar's, never the app's own: a page cannot set `Cookie`.
+    let mut headers: Vec<(String, String)> = request_headers(args)
+        .into_iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("cookie"))
+        .collect();
+    if let Some(cookies) = api.with_cookies(|jar| jar.header(url.path())) {
+        headers.push(("cookie".into(), cookies));
+    }
+    let id = api.next_request.fetch_add(1, Ordering::Relaxed);
+    let (reply, replies) = std::sync::mpsc::channel();
+    let request = Request {
+        id,
+        method,
+        url: url.to_string(),
+        headers,
+        body,
+        reply,
+    };
+    if stem.send(Message::Request(request)).is_err() {
+        return Some(Err("the app's server code has stopped".into()));
+    }
+    let (api, stem) = (api.clone(), stem.clone());
+    Some(Ok(Box::new(move || {
+        stem_response(&api, &url, id, replies, stem)
+    })))
+}
+
+/// Wait for the head of the stem's response, and keep its body to be read
+/// as it comes.
+fn stem_response(
+    api: &Api,
+    url: &Url,
+    id: u64,
+    replies: Receiver<Reply>,
+    stem: Sender<Message>,
+) -> Result<String, String> {
+    let stopped = "the app's server code stopped before it answered";
+    let (status, headers) = match replies.recv().map_err(|_| stopped)? {
+        Reply::Head {
+            status, headers, ..
+        } => (status, headers),
+        Reply::Fail(message) => return Err(message),
+        Reply::Data(_) | Reply::End => return Err("the server code answered without a head".into()),
+    };
+    // Into the jar, and not to JavaScript, as in a browser.
+    let mut shown = Vec::new();
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("set-cookie") {
+            api.with_cookies(|jar| jar.store(&value, url.path()));
+        } else {
+            shown.push([name, value]);
+        }
+    }
+    let body = StemBody {
+        replies,
+        chunk: Vec::new(),
+        at: 0,
+        finished: false,
+        stem: stem.clone(),
+        id,
+    };
+    let cancel = Box::new(move || {
+        let _ = stem.send(Message::Cancel(id));
+    });
+    Ok(respond(
+        api,
+        status,
+        url,
+        false,
+        shown,
+        Box::new(body),
+        Some(cancel),
+    ))
+}
+
+/// A body the stem is still sending.
+struct StemBody {
+    replies: Receiver<Reply>,
+    chunk: Vec<u8>,
+    at: usize,
+    finished: bool,
+    stem: Sender<Message>,
+    id: u64,
+}
+
+impl Read for StemBody {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.at == self.chunk.len() {
+            if self.finished {
+                return Ok(0);
+            }
+            match self.replies.recv() {
+                Ok(Reply::Data(chunk)) => {
+                    self.chunk = chunk;
+                    self.at = 0;
+                }
+                Ok(Reply::End) => self.finished = true,
+                Ok(Reply::Head { .. }) => {}
+                Ok(Reply::Fail(message)) => {
+                    self.finished = true;
+                    return Err(std::io::Error::other(message));
+                }
+                Err(_) => {
+                    self.finished = true;
+                    return Err(std::io::Error::other(
+                        "the app's server code stopped before the response ended",
+                    ));
+                }
+            }
+        }
+        let count = out.len().min(self.chunk.len() - self.at);
+        out[..count].copy_from_slice(&self.chunk[self.at..self.at + count]);
+        self.at += count;
+        Ok(count)
+    }
+}
+
+impl Drop for StemBody {
+    /// Unread to the end: the stem can stop making it.
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.stem.send(Message::Cancel(self.id));
+        }
+    }
+}
+
+fn fetch(api: &Api, args: &Value) -> Result<String, String> {
+    let (mut url, mut method) = target(args)?;
+    let requested = args["url"].as_str().unwrap_or_default();
+    if in_app(&url) {
+        return Ok(app_file(api, &url, &method));
+    }
+    let mut body = request_body(args)?.unwrap_or_default();
+    let headers = request_headers(args);
 
     // Redirects are followed here, not by the client, so that every hop is
     // checked: an allowed server must not be able to send the app elsewhere.
@@ -221,6 +398,7 @@ fn fetch(api: &Api, args: &Value) -> Result<String, String> {
         redirected,
         header_list,
         Box::new(body),
+        None,
     ))
 }
 
@@ -256,6 +434,7 @@ fn app_file(api: &Api, url: &Url, method: &str) -> String {
         false,
         headers,
         Box::new(std::io::Cursor::new(bytes)),
+        None,
     )
 }
 
@@ -283,6 +462,10 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
+/// What stops a body that is still being made, while a read of it waits:
+/// a response from the stem.
+type Cancel = Box<dyn FnOnce() + Send>;
+
 /// Keep the body for JavaScript to read and describe the response.
 fn respond(
     api: &Api,
@@ -291,6 +474,7 @@ fn respond(
     redirected: bool,
     headers: Vec<[String; 2]>,
     body: Body,
+    cancel: Option<Cancel>,
 ) -> String {
     let id = {
         let mut next = api.next_body.lock().unwrap();
@@ -302,8 +486,12 @@ fn respond(
         && let Some(oldest) = bodies.keys().min().copied()
     {
         bodies.remove(&oldest);
+        api.cancels.lock().unwrap().remove(&oldest);
     }
     bodies.insert(id, body);
+    if let Some(cancel) = cancel {
+        api.cancels.lock().unwrap().insert(id, cancel);
+    }
 
     let reason = ureq::http::StatusCode::from_u16(status)
         .ok()
@@ -334,10 +522,11 @@ fn take_body(api: &Api, args: &Value) -> Result<(u64, Body), String> {
 
 /// Hand over what is left of a response body, once, as text or as base64.
 fn body(api: &Api, args: &Value) -> Result<String, String> {
-    let (_, mut body) = take_body(api, args)?;
+    let (id, mut body) = take_body(api, args)?;
     let mut bytes = Vec::new();
-    body.read_to_end(&mut bytes)
-        .map_err(|e| format!("cannot read the response: {e}"))?;
+    let read = body.read_to_end(&mut bytes);
+    api.cancels.lock().unwrap().remove(&id);
+    read.map_err(|e| format!("cannot read the response: {e}"))?;
     let value = match args["as"].as_str() {
         Some("base64") => BASE64.encode(bytes),
         _ => String::from_utf8_lossy(&bytes).into_owned(),
@@ -354,13 +543,37 @@ fn read(api: &Api, args: &Value) -> Result<String, String> {
         match body.read(&mut chunk) {
             Ok(read) => break read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(format!("cannot read the response: {error}")),
+            Err(error) => {
+                api.cancels.lock().unwrap().remove(&id);
+                api.cancelled.lock().unwrap().remove(&id);
+                return Err(format!("cannot read the response: {error}"));
+            }
         }
     };
     chunk.truncate(read);
     let done = read == 0;
-    if !done {
+    let cancelled = api.cancelled.lock().unwrap().remove(&id);
+    if done || cancelled {
+        api.cancels.lock().unwrap().remove(&id);
+    } else {
         api.bodies.lock().unwrap().insert(id, body);
     }
     Ok(json!({ "chunk": BASE64.encode(chunk), "done": done }).to_string())
+}
+
+/// The app stopped reading a body (`ReadableStream.cancel()`). A read that
+/// is waiting for the stem ends.
+fn cancel(api: &Api, args: &Value) -> Result<String, String> {
+    let id = args["id"].as_u64().ok_or("a response body needs an id")?;
+    let held = api.bodies.lock().unwrap().remove(&id);
+    if held.is_none() {
+        // Out with a read that waits: that read lets go of it.
+        api.cancelled.lock().unwrap().insert(id);
+    }
+    drop(held);
+    let cancel = api.cancels.lock().unwrap().remove(&id);
+    if let Some(cancel) = cancel {
+        cancel();
+    }
+    Ok("null".into())
 }

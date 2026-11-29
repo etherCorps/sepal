@@ -397,6 +397,19 @@ impl JsEngine {
         self.run_jobs();
     }
 
+    /// Call `__sb[name](payload)`, a string, and run the jobs it queued: how
+    /// the stem hears of a request, a cancelled response or a storage change.
+    /// `false` when there is no such function, or it threw.
+    pub fn deliver(&self, name: &str, payload: &str) -> bool {
+        let delivered = self.enter(|scope| {
+            v8::scope!(let scope, scope);
+            let args = [string(scope, payload).into()];
+            entry(scope, &format!("delivering {name}"), name, &args).is_some()
+        });
+        self.run_jobs();
+        delivered
+    }
+
     /// Run the timers that are due.
     pub fn run_timers(&self) {
         // One timer at a time, with the microtasks it queued run before the
