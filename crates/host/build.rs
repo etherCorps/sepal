@@ -5,13 +5,16 @@
 //! It also tells the crate which target it is built for, and refuses to
 //! build it against the stock copies of the crates Sepal patches.
 
-/// Sepal's patched crates: name, `links` key, the number of changes its
-/// `PATCH.md` lists, and the feature that brings it in (none: always). Each
-/// copy says it is Sepal's, and which set of patches it has, through its
-/// build script's metadata (`cargo:patched=N`, "The marker" in its
-/// PATCH.md). The stock crate from crates.io says nothing, and a build that
-/// would quietly lose the fixes stops here instead, naming the
-/// `[patch.crates-io]` lines to add. The numbers change with the patches.
+/// Sepal's patched crates: name, `links` key, the revision of its patches
+/// this sepal expects, and the feature that brings it in (none: always).
+/// Each copy says it is Sepal's, and which revision of its patches it has,
+/// through its build script's metadata (`cargo:patched=N`, "The marker" in
+/// its PATCH.md). The stock crate from crates.io says nothing, and a build
+/// that would quietly lose the fixes, or use another release's, stops here
+/// instead, naming the `[patch.crates-io]` lines to add. A revision goes up
+/// by one whenever anything in that crate's patches changes, here and in
+/// its build script in the same commit: a change added, dropped or edited,
+/// or all of them carried over to a new upstream version.
 const PATCHED: [(&str, &str, u32, Option<&str>); 5] = [
     ("blitz-dom", "sepal-blitz-dom", 15, None),
     ("rquickjs-sys", "sepal-rquickjs-sys", 2, None),
@@ -29,16 +32,16 @@ fn check_patches() {
     let env_name = |text: &str| text.to_uppercase().replace('-', "_");
     let mut missing = Vec::new();
     let mut other = Vec::new();
-    for (name, links, changes, feature) in PATCHED {
+    for (name, links, revision, feature) in PATCHED {
         if let Some(feature) = feature
             && std::env::var_os(format!("CARGO_FEATURE_{}", env_name(feature))).is_none()
         {
             continue;
         }
         match std::env::var(format!("DEP_{}_PATCHED", env_name(links))) {
-            Ok(found) if found == changes.to_string() => {}
+            Ok(found) if found == revision.to_string() => {}
             Ok(found) => other.push(format!(
-                "{name} is a patched copy with {found} changes where this sepal expects {changes}, from another release"
+                "{name} is a patched copy at revision {found} where this sepal expects {revision}, from another release"
             )),
             Err(_) => missing.push(name),
         }

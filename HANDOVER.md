@@ -562,14 +562,16 @@ build with that message.
 
 **Done (29 Nov, branch `patch-guard`).** Not a `const`: rustc's "cannot
 find value" names no patch line. Each patched crate has
-`links = "sepal-<crate>"` and a build script printing `cargo:patched=N`;
-`crates/host/build.rs` reads `DEP_SEPAL_<CRATE>_PATCHED` for all five (the
-three the host only reaches through others are direct dependencies for
-this, with no features of their own) and stops a build that lacks one, or
-has another number, printing the `[patch.crates-io]` lines with the git
-URL and this release's tag. The three new build scripts take ~0.5 s each
-to compile, in parallel with crates that take far longer; the release host
-is the same size to the byte (18,801,168).
+`links = "sepal-<crate>"` and a build script printing `cargo:patched=N`,
+N the revision of its patches, raised whenever anything in them changes
+(a count of changes would miss an edited one); `crates/host/build.rs`
+reads `DEP_SEPAL_<CRATE>_PATCHED` for all five (the three the host only
+reaches through others are direct dependencies for this, with no features
+of their own) and stops a build that lacks one, or has another revision,
+printing the `[patch.crates-io]` lines with the git URL and this release's
+tag. The three new build scripts take ~0.5 s each to compile, in parallel
+with crates that take far longer; the release host is the same size to the
+byte (18,801,168).
 
 For step 7: `cargo package`'s verify build does not apply the workspace's
 `[patch.crates-io]` (the packaged manifest has none), so it compiled the
