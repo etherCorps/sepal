@@ -560,6 +560,28 @@ along with the patches.
 **Check:** removing the patch lines from `crates/host/Cargo.toml` fails the
 build with that message.
 
+**Done (29 Nov, branch `patch-guard`).** Not a `const`: rustc's "cannot
+find value" names no patch line. Each patched crate has
+`links = "sepal-<crate>"` and a build script printing `cargo:patched=N`;
+`crates/host/build.rs` reads `DEP_SEPAL_<CRATE>_PATCHED` for all five (the
+three the host only reaches through others are direct dependencies for
+this, with no features of their own) and stops a build that lacks one, or
+has another number, printing the `[patch.crates-io]` lines with the git
+URL and this release's tag. The three new build scripts take ~0.5 s each
+to compile, in parallel with crates that take far longer; the release host
+is the same size to the byte (18,801,168).
+
+For step 7: `cargo package`'s verify build does not apply the workspace's
+`[patch.crates-io]` (the packaged manifest has none), so it compiled the
+stock crates, and the guard stopped it. It would have failed anyway: the
+host calls APIs only the patched copies have. Given the five patches as
+cargo config instead (`--config 'patch.crates-io.blitz-dom.path="…"'`, or a
+`.cargo/config.toml` in CI), `cargo package` passes, guard included: that
+is how `cargo publish` should run, with no `--no-verify`. Also for step 7:
+the stem (PR #18) compiles `packages/sepal/src/async-context.js` in with
+`include_str!`, a file outside the crate, which `cargo package` cannot
+include; it needs a copy inside the crate first.
+
 #### 2. The host as a library
 
 `crates/host`, already the `sepal` crate with the `calyx` binary, becomes a
