@@ -27,6 +27,7 @@ use crate::js::{EventDetail, HostCall, JsEngine, Mods};
 use crate::net::{AppResources, ORIGIN};
 use crate::ops::{self, ApplyStats, NodeMap};
 use crate::page::{self, Script};
+use crate::stem::{self, MainCall, MainThread, Stem};
 use crate::timers::TimerWaker;
 use crate::updater::Updater;
 
@@ -208,8 +209,13 @@ pub struct SvelteDocument {
     /// yet: calls that need the window wait in `held` until it does. See
     /// [`SvelteDocument::for_window`].
     hold_host_calls: bool,
-    /// Calls that need the window, made before it existed, in order.
-    held: Vec<HostCall>,
+    /// Calls that need the window, made before it existed, in order, with
+    /// the stem's channel for the stem's.
+    held: Vec<(HostCall, Option<Sender<stem::Message>>)>,
+    /// The app's server code, when it has some.
+    stem: Option<Arc<Stem>>,
+    /// The stem's calls that run here, on the main thread.
+    main_calls: Receiver<MainCall>,
     /// Nodes detached since the last collection the host asked for.
     detached_since_gc: usize,
     /// When to collect garbage (JS clock, ms). See [`GC_AFTER_DETACHED`].
@@ -310,6 +316,17 @@ impl SvelteDocument {
         Self::create(app, config, Some(resources), updater, api, hold_host_calls)
     }
 
+    /// The app's server code, running, when it has some. The window keeps it
+    /// past the last window when the app runs in the background.
+    pub fn stem(&self) -> Option<Arc<Stem>> {
+        self.stem.clone()
+    }
+
+    /// What `app.quit()` does, from the page or the stem.
+    pub fn on_quit(&self, quit: impl Fn() + Send + 'static) {
+        self.api.on_quit(quit);
+    }
+
     /// Parse the page into the document, then run its scripts, which mount
     /// the app.
     fn create(
@@ -341,6 +358,30 @@ impl SvelteDocument {
             scrolled: Vec::new(),
             resources: resources.clone(),
         }));
+
+        // The stem first: the page's first requests can then go straight to it.
+        let api = Arc::new(api);
+        let waker: Arc<Mutex<Option<Waker>>> = Arc::default();
+        let (main_thread, main_calls) = mpsc::channel();
+        let stem = match &resources {
+            Some(resources) if app.manifest.server => {
+                let main = MainThread {
+                    calls: main_thread,
+                    waker: waker.clone(),
+                };
+                match Stem::start(resources.folder(), api.clone(), main, app.dev) {
+                    Ok(stem) => {
+                        api.set_stem(stem.sender());
+                        Some(stem)
+                    }
+                    Err(error) => {
+                        eprintln!("[host] {error}");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
 
         let js = JsEngine::new()?;
         if let Some(resources) = &resources {
@@ -415,11 +456,13 @@ impl SvelteDocument {
             last_turn: TurnStats::default(),
             totals: TurnStats::default(),
             updater,
-            api: Arc::new(api),
+            api,
             answers: mpsc::channel(),
-            waker: Arc::default(),
+            waker,
             hold_host_calls,
             held: Vec::new(),
+            stem,
+            main_calls,
             detached_since_gc: 0,
             gc_at: None,
             hud: Hud::default(),
@@ -864,45 +907,65 @@ impl SvelteDocument {
         self.report_layout() && self.settle().changed()
     }
 
-    /// Do, or start, what JS asked for through `__sb_host.call`. Slow work
-    /// goes to a thread, which sends its answer back and wakes the event
-    /// loop; the answer is delivered at the start of the next turn.
+    /// Do, or start, what JS asked for through `__sb_host.call`, and the
+    /// stem's calls that run on the main thread. Slow work goes to a
+    /// thread, which sends its answer back and wakes the event loop; the
+    /// answer is delivered at the start of the next turn (to the stem, on
+    /// its channel).
     fn start_host_calls(&mut self) {
-        let mut calls = self.js.take_calls();
+        let mut calls: Vec<(HostCall, Option<Sender<stem::Message>>)> = self
+            .js
+            .take_calls()
+            .into_iter()
+            .map(|call| (call, None))
+            .collect();
+        calls.extend(
+            self.main_calls
+                .try_iter()
+                .map(|main| (main.call, Some(main.reply))),
+        );
         if self.hold_host_calls {
-            let (wait, now) = calls.into_iter().partition(|call| needs_window(&call.name));
+            let (wait, now) = calls
+                .into_iter()
+                .partition(|(call, _)| needs_window(&call.name));
             self.held.extend::<Vec<_>>(wait);
             calls = now;
         } else if !self.held.is_empty() {
             calls.splice(0..0, std::mem::take(&mut self.held));
         }
-        for call in calls {
+        for (call, stem) in calls {
+            let id = call.id;
+            let answer_now = |js: &JsEngine, result| match &stem {
+                None => js.resolve_call(id, result),
+                Some(stem) => {
+                    let _ = stem.send(stem::Message::Answer(id, result));
+                }
+            };
             let work = match self.host_work(&call.name, &call.args) {
                 Ok(Plan::Later(work)) => work,
                 Ok(Plan::Now(json)) => {
-                    self.js.resolve_call(call.id, Ok(json));
+                    answer_now(&self.js, Ok(json));
                     continue;
                 }
                 Err(refusal) => {
-                    self.js.resolve_call(call.id, Err(refusal));
+                    answer_now(&self.js, Err(refusal));
                     continue;
                 }
             };
-            let (answers, waker) = (self.answers.0.clone(), self.waker.clone());
-            let spawned = std::thread::Builder::new()
-                .name(format!("sepal-{}", call.name))
-                .spawn(move || {
-                    // Whatever happens in there, the promise has to settle.
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-                        .unwrap_or_else(|_| Err("the host failed while handling this call".into()));
-                    let _ = answers.send((call.id, outcome));
-                    if let Some(waker) = &*waker.lock().unwrap() {
-                        waker.wake_by_ref();
-                    }
-                });
-            if let Err(error) = spawned {
-                self.js
-                    .resolve_call(call.id, Err(format!("cannot start {}: {error}", call.name)));
+            match stem {
+                // The stem's thread is waiting on its channel: that wakes it.
+                Some(stem) => crate::api::spawn(&call.name, work, move |result| {
+                    let _ = stem.send(stem::Message::Answer(id, result));
+                }),
+                None => {
+                    let (answers, waker) = (self.answers.0.clone(), self.waker.clone());
+                    crate::api::spawn(&call.name, work, move |result| {
+                        let _ = answers.send((id, result));
+                        if let Some(waker) = &*waker.lock().unwrap() {
+                            waker.wake_by_ref();
+                        }
+                    });
+                }
             }
         }
     }
@@ -915,6 +978,12 @@ impl SvelteDocument {
             // These need the window and are quick, so they run right here.
             "window" => self.window_call(name, action, args).map(Plan::Now),
             "clipboard" => self.clipboard_call(name, action, args).map(Plan::Now),
+            // The page changed a store the stem can read. None is shared yet
+            // (`sessionStorage` is the page's alone); this keeps the order.
+            "storage" if action == "change" => {
+                self.api.storage_changed(args.to_owned());
+                Ok(Plan::Now("null".into()))
+            }
             _ => self.api.call(name, args).map(Plan::Later),
         }
     }

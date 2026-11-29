@@ -1,0 +1,111 @@
+// The fixture's server code: a fetch-style handler, one route per thing the
+// host's tests check (crates/host/tests/stem.rs).
+
+import { serve } from 'sepal/stem';
+import { quit } from 'sepal/app';
+import { readTextFile } from 'sepal/fs';
+import { minimize } from 'sepal/window';
+import { readText } from 'sepal/clipboard';
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+const who = new AsyncLocalStorage<string>();
+const encoder = new TextEncoder();
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+// The events stream waits for this before its second event.
+let release = () => {};
+let fired = 0;
+let cancelled = 0;
+
+/** What each call is refused with. */
+async function refusals() {
+	const refused: Record<string, string> = {};
+	const attempt = async (name: string, call: () => Promise<unknown>) => {
+		try {
+			await call();
+			refused[name] = 'allowed';
+		} catch (error) {
+			refused[name] = String((error as Error).message ?? error);
+		}
+	};
+	await attempt('fs', () => readTextFile('notes.txt', { dir: 'home' }));
+	await attempt('window', () => minimize());
+	await attempt('clipboard', () => readText());
+	await attempt('network', () => fetch('https://example.com/'));
+	await attempt('node:fs', () => import(/* @vite-ignore */ 'node:' + 'fs'));
+	await attempt('page module', () => import(/* @vite-ignore */ 'http://app.localhost/' + 'hello.txt'));
+	return refused;
+}
+
+function events() {
+	return new ReadableStream<Uint8Array>({
+		async start(controller) {
+			controller.enqueue(encoder.encode('data: 1\n\n'));
+			controller.enqueue(encoder.encode(': keep-alive\n\n'));
+			await new Promise<void>((done) => (release = done));
+			controller.enqueue(encoder.encode(': keep-alive\n\n'));
+			controller.enqueue(encoder.encode('data: 2\n\n'));
+			controller.close();
+		},
+		cancel() {
+			cancelled++;
+		}
+	});
+}
+
+serve(async (request) => {
+	const url = new URL(request.url);
+	// Anywhere: the cookies a request gets depend on its path.
+	if (url.pathname.endsWith('/echo')) {
+		return Response.json({
+			method: request.method,
+			path: url.pathname + url.search,
+			body: await request.text(),
+			cookie: request.headers.get('cookie')
+		});
+	}
+	switch (url.pathname) {
+		case '/api/hello':
+			return new Response('hello from the stem');
+		case '/api/context':
+			// The value has to survive a host call and a timer, with other requests in between.
+			return who.run(url.searchParams.get('who') ?? '', async () => {
+				const file = await (await fetch('/hello.txt')).text();
+				await sleep(Number(url.searchParams.get('ms') ?? 5));
+				return Response.json({ who: who.getStore() ?? null, file: file.trim() });
+			});
+		case '/api/events':
+			return new Response(events(), { headers: { 'content-type': 'text/event-stream' } });
+		case '/api/cancelled':
+			return Response.json(cancelled);
+		case '/api/release':
+			release();
+			return new Response('released');
+		case '/api/cookies/set':
+			return new Response('set', {
+				headers: [
+					['set-cookie', 'theme=dark; Path=/'],
+					['set-cookie', 'session=s1; Path=/api; HttpOnly']
+				]
+			});
+		case '/api/storage':
+			return Response.json((globalThis as any).__sb.stores.get(url.searchParams.get('key')) ?? null);
+		case '/api/refusals':
+			return Response.json(await refusals());
+		case '/api/timer':
+			setTimeout(() => fired++, Number(url.searchParams.get('ms') ?? 50));
+			return new Response('set');
+		case '/api/fired':
+			return Response.json(fired);
+		case '/api/quit':
+			setTimeout(() => void quit(), Number(url.searchParams.get('ms') ?? 0));
+			return new Response('quitting');
+		case '/api/source':
+			// From bytecode, a function has no source text to show.
+			return new Response(String(refusals));
+		case '/api/throws':
+			throw new Error('the handler broke');
+		default:
+			return new Response(`nothing at ${url.pathname}`, { status: 404 });
+	}
+});

@@ -69,11 +69,16 @@ const PAGE = `<!doctype html>
  * updates are signed with (`sepal signer generate`). The app then
  * updates itself through `sepal/updater`.
  *
+ * `background: true` keeps an app with server code running when its last
+ * window closes: the server code goes on, with no window, until the app
+ * calls `quit()` from `sepal/app`. Otherwise closing the window quits the app.
+ *
  * @typedef {{
  *   name?: string,
  *   id?: string,
  *   version?: string,
  *   icon?: string,
+ *   background?: boolean,
  *   updater?: { url: string, pubkey: string },
  *   window?: { title?: string, width?: number, height?: number, minWidth?: number, minHeight?: number }
  * }} AppManifest

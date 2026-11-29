@@ -38,6 +38,11 @@ pub struct Manifest {
     pub min_width: Option<u32>,
     pub min_height: Option<u32>,
     pub icon: Option<Icon>,
+    /// The app has server code, in `_server/`: the stem runs it (`stem.rs`).
+    pub server: bool,
+    /// The stem keeps running when the last window closes, until the app
+    /// calls `app.quit()`. Otherwise closing the window quits the app.
+    pub background: bool,
 }
 
 pub struct App {
@@ -70,6 +75,13 @@ impl Manifest {
                 .filter(|n| *n > 0)
         };
 
+        let flag = |name: &str| match &value[name] {
+            Value::Null => Ok(false),
+            Value::Bool(set) => Ok(*set),
+            // Read as "no", a typo would quietly drop the app's server code.
+            _ => Err(format!("app.json: `{name}` must be true or false")),
+        };
+
         let window = &value["window"];
         let updater = match &value["updater"] {
             Value::Null => None,
@@ -97,6 +109,8 @@ impl Manifest {
                 .as_str()
                 .map(|path| load_icon(dir, path))
                 .transpose()?,
+            server: flag("server")?,
+            background: flag("background")?,
         })
     }
 

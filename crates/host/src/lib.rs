@@ -17,6 +17,7 @@ pub mod net;
 pub mod ops;
 mod page;
 pub mod scroll;
+pub mod stem;
 pub mod testing;
 mod timers;
 pub mod updater;
