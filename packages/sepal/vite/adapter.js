@@ -31,10 +31,10 @@ function files_in(directory) {
 }
 
 /**
- * The files under `src` that SvelteKit would run on a server, which an app
- * does not have: they would build, and then never run. Relative to `src`.
- *
- * ponytail: comes out when the backend thread lands; that is where they will run.
+ * The files under `src` that SvelteKit would run on a server. An app has a
+ * thread for server code (the stem), but how an app's server code gets
+ * there is not decided (HANDOVER.md, "The stem's API: open"), so these
+ * would build and then never run. Relative to `src`.
  * @param {string} src
  */
 export function server_files(src) {
@@ -58,7 +58,7 @@ export function problems(config, root) {
 	const server = server_files(src).map((file) => relative(root, join(src, file)).replaceAll('\\', '/'));
 	if (server.length > 0) {
 		found.push(
-			`remove ${server.join(', ')}: ${server.length === 1 ? 'it is' : 'they are'} server code, which would run in the app's backend thread, and Sepal does not have one yet. Use +page.ts and +layout.ts (\`load\` runs in the app) until then.`
+			`remove ${server.join(', ')}: SvelteKit's server files are not supported yet. Use +page.ts and +layout.ts instead (\`load\` runs in the app).`
 		);
 	}
 	return found;

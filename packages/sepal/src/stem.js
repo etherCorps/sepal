@@ -1,10 +1,10 @@
 // The stem's runtime: what an app's server code runs on, on a thread and a
 // JavaScript engine of its own (`crates/host/src/stem.rs`). The server code
-// is a module, `_server/index.js`, that hands `serve()` its handler: in a
-// SvelteKit app, the entry `sepal/adapter` writes around SvelteKit's
-// server; apps do not call it themselves. Every request the page makes to
-// the app's own origin that is not for a file reaches the handler as a
-// `Request`; the `Response` it returns streams back to the page.
+// is a module, `_server/index.js`, that hands `serve()` its handler. Every
+// request the page makes to the app's own origin that is not for a file
+// reaches the handler as a `Request`; the `Response` it returns streams
+// back to the page. `serve()` is experimental: what puts an app's code
+// there is still open (HANDOVER.md, "The stem's API: open").
 //
 // The server code has what every app has (`web.js`: `fetch`, streams,
 // `URL`, `FormData`, …), `console`, timers on the host's clock, and
@@ -65,6 +65,11 @@ const stores = new Map();
  * Answer the page's requests to the app's origin with `next`. Call it once,
  * from the server code's entry module; a later call replaces the handler.
  * A request that arrives before it is answered with a 500.
+ *
+ * Experimental: what puts an app's code on the stem is not decided yet
+ * (SvelteKit's own server, or functions of Sepal's own), and this may
+ * change shape with it.
+ * @experimental
  * @param {Handler} next
  */
 export function serve(next) {

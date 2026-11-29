@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rquickjs::context::EvalOptions;
@@ -35,6 +36,8 @@ const SCRIPT_STACK: usize = 4 * 1024 * 1024;
 pub struct JsEngine {
     runtime: Runtime,
     context: Context,
+    /// Set from another thread to stop the engine's JavaScript ([`Interrupt`]).
+    stopped: Arc<AtomicBool>,
     calls: Rc<RefCell<Vec<HostCall>>>,
     /// When the host last handed control to JavaScript. Read by the watchdog.
     entered: Rc<Cell<Instant>>,
@@ -43,6 +46,22 @@ pub struct JsEngine {
     /// The time JS sees, in milliseconds, once the host has taken the clock
     /// over (`set_time`). Until then it is the real time since the start.
     time: Rc<Cell<Option<f64>>>,
+}
+
+/// Stops an engine's JavaScript from another thread: what runs now ends
+/// with an error it cannot catch, within a few thousand operations, and so
+/// does whatever runs after. For a thread that has to stop now, busy or not.
+#[derive(Clone)]
+pub struct Interrupt(Arc<AtomicBool>);
+
+impl Interrupt {
+    pub fn interrupt(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn interrupted(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 impl JsEngine {
@@ -55,9 +74,14 @@ impl JsEngine {
         runtime.set_max_stack_size(SCRIPT_STACK);
         let entered = Rc::new(Cell::new(Instant::now()));
         let since = entered.clone();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stopping = stopped.clone();
         // The engine calls this every few thousand operations while a script
         // runs. Returning `true` stops the script with an error it cannot catch.
         runtime.set_interrupt_handler(Some(Box::new(move || {
+            if stopping.load(Ordering::Relaxed) {
+                return true;
+            }
             if since.get().elapsed() < limit {
                 return false;
             }
@@ -137,11 +161,17 @@ impl JsEngine {
         Ok(Self {
             runtime,
             context,
+            stopped,
             calls,
             entered,
             rejected,
             time,
         })
+    }
+
+    /// A handle that stops this engine's JavaScript from another thread.
+    pub fn interrupt(&self) -> Interrupt {
+        Interrupt(self.stopped.clone())
     }
 
     /// Every call into JavaScript goes through here, so the watchdog times

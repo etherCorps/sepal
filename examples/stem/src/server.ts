@@ -16,6 +16,20 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 let release = () => {};
 let fired = 0;
 let cancelled = 0;
+// How many chunks of /api/big its source has been asked for.
+let pulled = 0;
+
+/** 10 MB in 64 KB chunks, made only as they are asked for. */
+function big() {
+	pulled = 0;
+	return new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (pulled === 160) return controller.close();
+			pulled++;
+			controller.enqueue(new Uint8Array(64 * 1024).fill(97));
+		}
+	});
+}
 
 /** What each call is refused with. */
 async function refusals() {
@@ -103,6 +117,13 @@ serve(async (request) => {
 		case '/api/source':
 			// From bytecode, a function has no source text to show.
 			return new Response(String(refusals));
+		case '/api/big':
+			return new Response(big());
+		case '/api/pulled':
+			return Response.json(pulled);
+		case '/api/spin':
+			// Never returns: what stopping the stem has to get through.
+			for (;;);
 		case '/api/throws':
 			throw new Error('the handler broke');
 		default:

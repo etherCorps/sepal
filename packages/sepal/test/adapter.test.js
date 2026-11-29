@@ -48,7 +48,7 @@ try {
 	mkdirSync(join(project, 'src/routes/api'), { recursive: true });
 	writeFileSync(join(project, 'src/routes/+page.server.ts'), '');
 	writeFileSync(join(project, 'src/routes/api/+server.ts'), '');
-	await assert.rejects(adapter().adapt(builder(good)), /remove src\/routes\/\+page\.server\.ts, src\/routes\/api\/\+server\.ts: they are server code/);
+	await assert.rejects(adapter().adapt(builder(good)), /remove src\/routes\/\+page\.server\.ts, src\/routes\/api\/\+server\.ts: SvelteKit's server files are not supported yet/);
 	// Everything that is missing, at once.
 	await assert.rejects(adapter().adapt(builder({ ...good, compilerOptions: {}, version: {} })), (error) => /** @type {Error} */ (error).message.split('\n').length === 3);
 	rmSync(join(project, 'src'), { recursive: true });

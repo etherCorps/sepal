@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 
 use super::{Api, Scope, Work, denied};
 use crate::net::{ORIGIN, in_app};
-use crate::stem::{Message, Reply, Request};
+use crate::stem::{Message, Reply, Request, Window};
 
 /// Enough for any API response; a download of this size should not go
 /// through JSON and base64 anyway.
@@ -187,7 +187,15 @@ pub(super) fn to_stem(api: &Arc<Api>, args: &Value) -> Option<Result<Work, Strin
         Ok(body) => body,
         Err(error) => return Some(Err(error)),
     };
-    let headers = request_headers(args);
+    let mut headers = request_headers(args);
+    // As a browser does, the page says where its requests come from: server
+    // code checks it (SvelteKit refuses a remote call other than GET without it).
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("origin"))
+    {
+        headers.push(("origin".into(), ORIGIN.trim_end_matches('/').into()));
+    }
     let id = api.next_request.fetch_add(1, Ordering::Relaxed);
     let (reply, replies) = std::sync::mpsc::channel();
     let request = Request {
@@ -217,10 +225,13 @@ fn stem_response(
     stem: Sender<Message>,
 ) -> Result<String, String> {
     let stopped = "the app's server code stopped before it answered";
-    let (status, headers) = match replies.recv().map_err(|_| stopped)? {
+    let (status, headers, window) = match replies.recv().map_err(|_| stopped)? {
         Reply::Head {
-            status, headers, ..
-        } => (status, headers),
+            status,
+            headers,
+            window,
+            ..
+        } => (status, headers, window),
         Reply::Fail(message) => return Err(message),
         Reply::Data(_) | Reply::End => return Err("the server code answered without a head".into()),
     };
@@ -239,6 +250,7 @@ fn stem_response(
         finished: false,
         stem: stem.clone(),
         id,
+        window,
     };
     let cancel = Box::new(move || {
         let _ = stem.send(Message::Cancel(id));
@@ -262,6 +274,7 @@ struct StemBody {
     finished: bool,
     stem: Sender<Message>,
     id: u64,
+    window: Arc<Window>,
 }
 
 impl Read for StemBody {
@@ -272,6 +285,10 @@ impl Read for StemBody {
             }
             match self.replies.recv() {
                 Ok(Reply::Data(chunk)) => {
+                    // The stem waits for room only past its window; then it is told.
+                    if self.window.taken(chunk.len()) {
+                        let _ = self.stem.send(Message::Credit(self.id));
+                    }
                     self.chunk = chunk;
                     self.at = 0;
                 }

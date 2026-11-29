@@ -112,6 +112,7 @@ fn files_are_files_and_the_rest_of_the_origin_is_the_stems() {
              seen.echo = JSON.parse((await text('/api/echo?a=1', {{ method: 'PUT', body: 'payload' }}))[1]);
              seen.server = await text('/_server/index.js');
              seen.throws = await text('/api/throws');
+             seen.after_throw = await text('/api/hello');
              try {{ await import('http://app.localhost/_server/index.js'); seen.import = 'loaded'; }}
              catch (error) {{ seen.import = String(error.message); }}"
         ),
@@ -132,7 +133,9 @@ fn files_are_files_and_the_rest_of_the_origin_is_the_stems() {
         "{}",
         seen["import"]
     );
+    // A handler that throws gives the page a 500, and the stem goes on.
     assert_eq!(seen["throws"], json!([500, "Internal Error"]));
+    assert_eq!(seen["after_throw"], json!([200, "hello from the stem"]));
     // What the page asked for while it started.
     let answer = doc.query("#answer").unwrap();
     assert_eq!(doc.text(answer), "hello from the stem");
@@ -328,6 +331,102 @@ fn the_stem_sleeps_until_something_arrives() {
         "seen.fired = await (await fetch('/api/fired')).json();",
     );
     assert_eq!(seen["fired"], 1);
+}
+
+#[test]
+fn a_large_streamed_body_does_not_run_ahead_of_the_page() {
+    let app = fixture("backpressure", |_| {});
+    let mut doc = open(&app);
+    // 10 MB in 64 KB chunks, made as they are asked for. The page reads one,
+    // then holds its thread for 300 ms and reads nothing: the stem may fill
+    // its window (256 KB) and no more.
+    let seen = run(
+        &mut doc,
+        "const response = await fetch('/api/big');
+         const reader = response.body.getReader();
+         let total = (await reader.read()).value.length;
+         const until = Date.now() + 300;
+         while (Date.now() < until);
+         seen.pulled = await (await fetch('/api/pulled')).json();
+         for (;;) {
+             const { value, done } = await reader.read();
+             if (done) break;
+             total += value.length;
+         }
+         seen.total = total;",
+    );
+    let pulled = seen["pulled"].as_u64().unwrap();
+    assert!(
+        pulled <= 10,
+        "the stem made {pulled} of 160 chunks ahead of the page"
+    );
+    assert_eq!(seen["total"], 160 * 64 * 1024);
+}
+
+#[test]
+fn stopping_interrupts_a_handler_that_never_returns() {
+    let app = fixture("spin", |_| {});
+    let mut doc = open(&app);
+    run(&mut doc, "await fetch('/api/hello');");
+    doc.js().eval("fetch('/api/spin').catch(() => {})").unwrap();
+    let status = doc.stem().unwrap().status();
+    // The request leaves at the end of the turn; then the stem spins.
+    let wakes = status.wakes();
+    let sent = Instant::now();
+    while status.wakes() == wakes {
+        assert!(
+            sent.elapsed() < Duration::from_secs(5),
+            "the request never reached the stem"
+        );
+        doc.wait(0.02);
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let stopping = Instant::now();
+    drop(doc);
+    let took = stopping.elapsed();
+    assert!(took < Duration::from_millis(1000), "stopping took {took:?}");
+    assert!(!status.running());
+}
+
+#[test]
+fn an_entry_that_throws_while_it_loads_leaves_the_app_running() {
+    let app = fixture("broken-entry", |_| {});
+    let dir = app.dir.clone().unwrap();
+    fs::write(
+        dir.join("_server/index.js"),
+        "throw new Error('broken at load');",
+    )
+    .unwrap();
+    let _ = fs::remove_file(dir.join("_server/index.js.qbc"));
+    let mut doc = open(&App::from_dir(&dir).unwrap());
+    // Every request to the stem says why; files and the page go on.
+    let seen = run(
+        &mut doc,
+        &format!(
+            "{TEXT}
+             const why = (path) => fetch(path).then(() => 'answered', (error) => error.message);
+             seen.first = await why('/api/hello');
+             seen.again = await why('/api/echo');
+             seen.file = await text('/hello.txt');"
+        ),
+    );
+    for name in ["first", "again"] {
+        let message = seen[name].as_str().unwrap();
+        assert!(
+            message.contains("did not start") && message.contains("broken at load"),
+            "{name}: {message}"
+        );
+    }
+    assert_eq!(seen["file"], json!([200, "a file from the app folder\n"]));
+    let answer = doc.query("#answer").unwrap();
+    assert!(
+        doc.text(answer).contains("broken at load"),
+        "{}",
+        doc.text(answer)
+    );
+    let status = doc.stem().unwrap().status();
+    drop(doc);
+    assert!(!status.running());
 }
 
 #[test]

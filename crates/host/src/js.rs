@@ -18,12 +18,12 @@ use std::time::Duration;
 #[cfg(not(feature = "engine-v8"))]
 mod quickjs;
 #[cfg(not(feature = "engine-v8"))]
-pub use quickjs::{JsEngine, compile_folder, engine};
+pub use quickjs::{Interrupt, JsEngine, compile_folder, engine};
 
 #[cfg(feature = "engine-v8")]
 mod v8_engine;
 #[cfg(feature = "engine-v8")]
-pub use v8_engine::{JsEngine, compile_folder, engine};
+pub use v8_engine::{Interrupt, JsEngine, compile_folder, engine};
 
 /// One turn's worth of tree mutations. See `packages/sepal/src/protocol.js`.
 pub struct Batch {
