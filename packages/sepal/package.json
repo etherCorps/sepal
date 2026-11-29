@@ -73,6 +73,10 @@
       "types": "./types/stem.d.ts",
       "default": "./src/stem.js"
     },
+    "./native": {
+      "types": "./types/native.d.ts",
+      "default": "./src/native.js"
+    },
     "./dom": {
       "types": "./types/dom.d.ts",
       "default": "./src/dom.js"

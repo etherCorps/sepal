@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use blitz_dom::{NodeId, ns};
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 use sepal::net::AppResources;
 use sepal::screenshot::{render_png, render_rgba};
 
@@ -33,7 +33,7 @@ fn dist() -> &'static Path {
 }
 
 fn load() -> SvelteDocument {
-    let app = App::from_dir(dist()).expect("run `pnpm run build` in the repository root first");
+    let app = AppDir::from_dir(dist()).expect("run `pnpm run build` in the repository root first");
     SvelteDocument::for_app(&app).expect("app failed to start")
 }
 
@@ -275,12 +275,13 @@ fn bad_image_urls_do_not_panic() {
     use blitz_dom::{LocalName, QualName};
 
     // No directory: the base URL is Blitz's default, which cannot resolve relative paths.
-    let page = App {
+    let page = AppDir {
         html: "<!doctype html><html><head></head><body></body></html>".into(),
         manifest: Default::default(),
         dir: None,
         bundle: None,
         dev: false,
+        commands: Default::default(),
     };
     let mut doc = SvelteDocument::for_app(&page).unwrap();
     for src in ["logo.png", "http://[", "//", ""] {
@@ -297,7 +298,7 @@ fn bad_image_urls_do_not_panic() {
     doc.layout(200, 200);
 
     // With a directory: a missing file and a malformed URL are reported, not fatal.
-    let app = App::from_dir(dist()).unwrap();
+    let app = AppDir::from_dir(dist()).unwrap();
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     for src in ["missing.png", "http://[", "../../package.json"] {
         let mut base = doc.base_mut();

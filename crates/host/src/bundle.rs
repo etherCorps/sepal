@@ -16,11 +16,13 @@
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use image::imageops::{self, FilterType};
 use image::{ImageFormat, RgbaImage};
 
-use crate::app::{App, Icon};
+use crate::app::{AppDir, Icon};
+use crate::command::Commands;
 
 /// Icon variants in an `.icns`, as (type, pixel size). These are the types
 /// whose payload is a plain PNG; macOS scales them down for smaller uses.
@@ -36,10 +38,16 @@ const ICNS_VARIANTS: &[(&[u8; 4], u32)] = &[
 ];
 
 /// Build `<out>/<name>.app` from the directory the Vite preset wrote and a
-/// host binary. Returns the path of the bundle.
-pub fn bundle_macos(dist: &Path, out: &Path, host: &Path) -> Result<PathBuf, String> {
+/// host binary, which has `commands` (`sepal::App`): their plugins' keys
+/// are the app's to grant. Returns the path of the bundle.
+pub fn bundle_macos(
+    dist: &Path,
+    out: &Path,
+    host: &Path,
+    commands: Arc<Commands>,
+) -> Result<PathBuf, String> {
     // Loading the app first means a broken manifest or icon fails here, not on launch.
-    let manifest = App::from_dir(dist)?.manifest;
+    let manifest = AppDir::load(dist, commands)?.manifest;
 
     let name = manifest
         .name

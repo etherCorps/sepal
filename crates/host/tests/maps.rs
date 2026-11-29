@@ -7,13 +7,13 @@
 use std::path::Path;
 
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 
 /// Run `checks`, a script whose `check(name, ok)` calls record failures, and
 /// return the names of the checks that failed.
 fn failures(checks: &str) -> Vec<String> {
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/pages/basic"));
-    let doc = SvelteDocument::for_app(&App::from_dir(dir).unwrap()).unwrap();
+    let doc = SvelteDocument::for_app(&AppDir::from_dir(dir).unwrap()).unwrap();
     let script = format!(
         "(() => {{ const failed = []; const check = (name, ok) => {{ if (!ok) failed.push(name); }}; {checks}; return JSON.stringify(failed); }})()"
     );

@@ -20,10 +20,10 @@
 //! `click:` aims at the middle of the element's box before CSS transforms; for
 //! something moved by `translate`, use `clickat:`.
 
-use sepal::{SvelteDocument, app::App};
+use sepal::{SvelteDocument, app::AppDir};
 fn main() {
     let mut args = std::env::args().skip(1);
-    let app = App::from_dir(std::path::Path::new(&args.next().unwrap())).unwrap();
+    let app = AppDir::from_dir(std::path::Path::new(&args.next().unwrap())).unwrap();
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     let mut args = args.peekable();
     let size = args

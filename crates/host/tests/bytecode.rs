@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 #[cfg(not(feature = "engine-v8"))]
 use sepal::bytecode::Header;
 use sepal::js::compile_folder;
@@ -48,7 +48,7 @@ fn scratch(name: &str) -> PathBuf {
 
 /// Open the page in `dir` and read what its modules found.
 fn run(dir: &Path, dev: bool) -> Value {
-    let mut app = App::from_dir(dir).unwrap();
+    let mut app = AppDir::from_dir(dir).unwrap();
     app.dev = dev;
     let doc = SvelteDocument::for_app(&app).unwrap();
     let json = doc.js().eval_string("JSON.stringify(results)").unwrap();
@@ -252,7 +252,7 @@ fn the_tracker_runs_from_bytecode() {
     assert!(done.left.is_empty(), "{:?}", done.left);
     assert!(done.compiled > 30);
 
-    let mut doc = SvelteDocument::for_app(&App::from_dir(&dir).unwrap()).unwrap();
+    let mut doc = SvelteDocument::for_app(&AppDir::from_dir(&dir).unwrap()).unwrap();
     doc.layout(1200, 800);
     doc.wait(0.1);
     assert!(doc.query_all("[data-testid=row]").len() > 10);

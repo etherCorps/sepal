@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sepal::app::{App, Manifest, decode_icon};
+use sepal::app::{AppDir, Manifest, decode_icon};
 
 fn counter_dist() -> &'static Path {
     Path::new(concat!(
@@ -23,7 +23,7 @@ fn scratch(name: &str) -> PathBuf {
 
 #[test]
 fn reads_what_the_vite_preset_wrote() {
-    let app = App::from_dir(counter_dist()).expect("run `pnpm run build` first");
+    let app = AppDir::from_dir(counter_dist()).expect("run `pnpm run build` first");
     assert!(app.html.contains("<html"));
 
     let manifest = app.manifest;
@@ -48,12 +48,12 @@ fn a_directory_without_a_manifest_gets_defaults() {
     let dir = scratch("no-manifest");
     std::fs::write(dir.join("index.html"), "<!doctype html><title>x</title>").unwrap();
 
-    let app = App::from_dir(&dir).unwrap();
+    let app = AppDir::from_dir(&dir).unwrap();
     assert!(app.html.contains("<title>x</title>"));
     assert!(app.manifest.title.is_none() && app.manifest.icon.is_none());
     assert_eq!(app.manifest.size(), (800, 600));
 
-    let missing = App::from_dir(&scratch("empty")).err().unwrap();
+    let missing = AppDir::from_dir(&scratch("empty")).err().unwrap();
     assert!(missing.contains("index.html"), "{missing}");
 }
 

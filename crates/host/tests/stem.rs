@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 use sepal::stem::{Message, Reply, Request};
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -36,7 +36,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// A copy of the built fixture, with `edit` applied to its manifest.
-fn fixture(name: &str, edit: impl FnOnce(&mut Value)) -> App {
+fn fixture(name: &str, edit: impl FnOnce(&mut Value)) -> AppDir {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir: PathBuf =
         std::env::temp_dir().join(format!("sepal-stem-{}-{name}", std::process::id()));
@@ -51,10 +51,10 @@ fn fixture(name: &str, edit: impl FnOnce(&mut Value)) -> App {
     let mut manifest: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     edit(&mut manifest);
     fs::write(&path, manifest.to_string()).unwrap();
-    App::from_dir(&dir).unwrap()
+    AppDir::from_dir(&dir).unwrap()
 }
 
-fn open(app: &App) -> SvelteDocument {
+fn open(app: &AppDir) -> SvelteDocument {
     let mut doc = SvelteDocument::for_app(app).unwrap();
     doc.layout(480, 320);
     doc
@@ -293,7 +293,7 @@ fn the_server_code_runs_from_bytecode() {
     let done = sepal::js::compile_folder(&dir).unwrap();
     assert!(done.left.is_empty(), "{:?}", done.left);
     assert!(dir.join("_server/index.js.qbc").is_file());
-    let mut doc = open(&App::from_dir(&dir).unwrap());
+    let mut doc = open(&AppDir::from_dir(&dir).unwrap());
     let seen = run(
         &mut doc,
         "seen.source = await (await fetch('/api/source')).text();
@@ -416,7 +416,7 @@ fn stopping_right_after_start_interrupts_an_entry_that_never_returns() {
     }
 
     // And as the window stops it, once the page is up and the entry spins.
-    let doc = open(&App::from_dir(&dir).unwrap());
+    let doc = open(&AppDir::from_dir(&dir).unwrap());
     let status = doc.stem().unwrap().status();
     let stopping = Instant::now();
     drop(doc);
@@ -435,7 +435,7 @@ fn an_entry_that_throws_while_it_loads_leaves_the_app_running() {
     )
     .unwrap();
     let _ = fs::remove_file(dir.join("_server/index.js.qbc"));
-    let mut doc = open(&App::from_dir(&dir).unwrap());
+    let mut doc = open(&AppDir::from_dir(&dir).unwrap());
     // Every request to the stem says why; files and the page go on.
     let seen = run(
         &mut doc,

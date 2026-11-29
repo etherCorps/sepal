@@ -8,8 +8,11 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::Value;
+
+use crate::command::Commands;
 
 /// A decoded app icon.
 pub struct Icon {
@@ -45,7 +48,7 @@ pub struct Manifest {
     pub background: bool,
 }
 
-pub struct App {
+pub struct AppDir {
     /// The page: `index.html`.
     pub html: String,
     pub manifest: Manifest,
@@ -58,6 +61,9 @@ pub struct App {
     /// Started for development (`--watch`): what the host leaves out of the
     /// page is reported.
     pub dev: bool,
+    /// The app's own commands and its plugins' (`sepal::App`), for the page
+    /// and the stem. None in the prebuilt calyx.
+    pub commands: Arc<Commands>,
 }
 
 impl Manifest {
@@ -67,6 +73,12 @@ impl Manifest {
     /// Fields of the wrong type are ignored. A missing or undecodable icon is an
     /// error: the app asked for one, and starting without it would hide that.
     pub fn parse(json: &str, dir: &Path) -> Result<Self, String> {
+        Self::parse_claiming(json, dir, &[])
+    }
+
+    /// [`parse`](Self::parse), keeping the permission entries of the keys
+    /// in `claimed`: the plugins' (`Permissions::parse_claiming`).
+    pub fn parse_claiming(json: &str, dir: &Path, claimed: &[&str]) -> Result<Self, String> {
         let value: Value = serde_json::from_str(json).map_err(|e| format!("app.json: {e}"))?;
         let text = |v: &Value| v.as_str().map(str::to_owned);
         let size = |v: &Value| {
@@ -99,7 +111,7 @@ impl Manifest {
             id: text(&value["id"]),
             version: text(&value["version"]),
             updater,
-            permissions: crate::api::Permissions::parse(&value["permissions"])?,
+            permissions: crate::api::Permissions::parse_claiming(&value["permissions"], claimed)?,
             title: text(&window["title"]),
             width: size(&window["width"]),
             height: size(&window["height"]),
@@ -142,14 +154,22 @@ impl Manifest {
     }
 }
 
-impl App {
+impl AppDir {
     /// Load an app folder produced by the Vite preset: `index.html`, and
-    /// optionally `app.json`.
+    /// optionally `app.json`. With no commands, so a plugin's permission key
+    /// in the manifest is an error: for tests. The host loads with
+    /// [`load`](Self::load).
     pub fn from_dir(dir: &Path) -> Result<Self, String> {
+        Self::load(dir, Arc::default())
+    }
+
+    /// [`from_dir`](Self::from_dir) with these commands, claiming their
+    /// plugins' permission keys.
+    pub fn load(dir: &Path, commands: Arc<Commands>) -> Result<Self, String> {
         let html = read(&dir.join("index.html"))?
             .ok_or_else(|| format!("{} has no index.html", dir.display()))?;
         let manifest = match read(&dir.join("app.json"))? {
-            Some(json) => Manifest::parse(&json, dir)?,
+            Some(json) => Manifest::parse_claiming(&json, dir, commands.plugins())?,
             None => Manifest::default(),
         };
         Ok(Self {
@@ -158,6 +178,7 @@ impl App {
             dir: Some(dir.to_owned()),
             bundle: None,
             dev: false,
+            commands,
         })
     }
 }

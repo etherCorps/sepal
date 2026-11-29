@@ -11,7 +11,7 @@ use sepal::SvelteDocument;
 
 fn load() -> SvelteDocument {
     let dist = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter/dist");
-    let app = sepal::app::App::from_dir(Path::new(dist))
+    let app = sepal::app::AppDir::from_dir(Path::new(dist))
         .expect("run `pnpm run build` in the repository root first");
     SvelteDocument::for_app(&app).expect("app failed to start")
 }
@@ -231,7 +231,7 @@ fn timers_wake_the_event_loop() {
     // As in a window: only there does time pass by itself. In any other
     // document the clock is the test's to move (`doc.wait`).
     let dist = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter/dist");
-    let app = sepal::app::App::from_dir(Path::new(dist)).unwrap();
+    let app = sepal::app::AppDir::from_dir(Path::new(dist)).unwrap();
     let mut doc = SvelteDocument::for_window(&app).unwrap();
     doc.layout(800, 600);
     doc.poll(Some(Context::from_waker(&waker)));

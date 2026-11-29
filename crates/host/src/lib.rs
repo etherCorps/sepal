@@ -6,26 +6,54 @@
 //!                                  <---events----
 //! ```
 
-pub mod api;
-pub mod app;
-pub mod bundle;
-pub mod bytecode;
-pub mod document;
+//!
+//! The crate's API is [`App`]: an app's own host, with its commands and
+//! plugins (`src/command.rs`). The modules below are public for the host's
+//! own tests and tools, and hidden from the documentation: they are not
+//! part of that API.
+
+mod cli;
+mod command;
 mod hud;
-pub mod js;
-pub mod net;
-pub mod ops;
 mod page;
-pub mod scroll;
-pub mod stem;
-pub mod testing;
 mod timers;
+
+pub use command::{App, Call, Plugin, Setup};
+
+#[doc(hidden)]
+pub mod api;
+#[doc(hidden)]
+pub mod app;
+#[doc(hidden)]
+pub mod bundle;
+#[doc(hidden)]
+pub mod bytecode;
+#[doc(hidden)]
+pub mod document;
+#[doc(hidden)]
+pub mod js;
+#[doc(hidden)]
+pub mod net;
+#[doc(hidden)]
+pub mod ops;
+#[doc(hidden)]
+pub mod scroll;
+#[doc(hidden)]
+pub mod stem;
+#[doc(hidden)]
+pub mod testing;
+#[doc(hidden)]
 pub mod updater;
 
 #[cfg(feature = "screenshot")]
+#[doc(hidden)]
 pub mod screenshot;
 
 #[cfg(feature = "window")]
+#[doc(hidden)]
 pub mod window;
 
+#[doc(hidden)]
+pub use command::Commands;
+#[doc(hidden)]
 pub use document::{SvelteDocument, TurnStats};

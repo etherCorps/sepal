@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 
 #[test]
 fn bind_through_rest_props_reaches_the_parent() {
@@ -16,7 +16,7 @@ fn bind_through_rest_props_reaches_the_parent() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/bind-rest/dist"
     ));
-    let app = App::from_dir(dist).expect("run `pnpm run build` in the repository root first");
+    let app = AppDir::from_dir(dist).expect("run `pnpm run build` in the repository root first");
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     doc.layout(400, 300);
     let out = doc.query("#out").unwrap();

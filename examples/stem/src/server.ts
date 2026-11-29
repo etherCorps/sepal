@@ -6,6 +6,7 @@ import { quit } from 'sepal/app';
 import { readTextFile } from 'sepal/fs';
 import { minimize } from 'sepal/window';
 import { readText } from 'sepal/clipboard';
+import { invoke } from 'sepal/native';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 const who = new AsyncLocalStorage<string>();
@@ -126,6 +127,14 @@ serve(async (request) => {
 			for (;;);
 		case '/api/throws':
 			throw new Error('the handler broke');
+		case '/api/invoke': {
+			// A command from the stem: `{ name, args }` in, its answer or error out.
+			const { name, args } = await request.json();
+			return invoke(name, args).then(
+				(value) => Response.json({ value }),
+				(error) => Response.json({ error: String((error as Error).message ?? error) })
+			);
+		}
 		default:
 			return new Response(`nothing at ${url.pathname}`, { status: 404 });
 	}

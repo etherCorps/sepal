@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use sepal::SvelteDocument;
 use sepal::api::Permissions;
-use sepal::app::App;
+use sepal::app::AppDir;
 
 fn dist() -> PathBuf {
     Path::new(concat!(
@@ -26,7 +26,7 @@ fn load() -> SvelteDocument {
 /// With these permissions instead of the app's own.
 fn load_with(permissions: Option<Permissions>) -> SvelteDocument {
     let mut app =
-        App::from_dir(&dist()).expect("run `pnpm run build` in the repository root first");
+        AppDir::from_dir(&dist()).expect("run `pnpm run build` in the repository root first");
     if let Some(permissions) = permissions {
         app.manifest.permissions = permissions;
     }

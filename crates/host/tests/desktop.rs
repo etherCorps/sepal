@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use blitz_traits::net::Url;
 use sepal::SvelteDocument;
 use sepal::api::{Api, Permissions, Scope, named_dir, open_target, url_allowed};
-use sepal::app::{App, Manifest};
+use sepal::app::{AppDir, Manifest};
 use sepal::net::AppFolder;
 use serde_json::{Value, json};
 
@@ -45,7 +45,8 @@ fn app_with(permissions: Permissions) -> SvelteDocument {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/desktop/dist"
     ));
-    let mut app = App::from_dir(dist).expect("run `pnpm run build` in the repository root first");
+    let mut app =
+        AppDir::from_dir(dist).expect("run `pnpm run build` in the repository root first");
     app.manifest.permissions = permissions;
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     doc.layout(640, 520);
@@ -876,7 +877,7 @@ fn calls_that_need_no_window_start_before_it_exists() {
         ),
     );
     fs::write(app_dir.join("index.html"), page).unwrap();
-    let mut app = App::from_dir(&app_dir).unwrap();
+    let mut app = AppDir::from_dir(&app_dir).unwrap();
     app.manifest.permissions = Permissions {
         fs: Scope::Some(vec![data.to_string_lossy().into_owned()]),
         ..Default::default()
