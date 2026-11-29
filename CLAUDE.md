@@ -589,6 +589,14 @@ at the size when a change adds crates or features.
 
 ## Testing approach
 
+- **Start-up is measured with direct launches, not harness sessions.** A
+  claim about window, first frame or `mounted` times comes from a probe
+  host (temporary `[probe]` lines: wall time, the UI thread's CPU) and 10
+  launches per build, alternating, straight from the bundled binary.
+  Harness sessions (`compare/harness`) are for navigation, idle and RAM:
+  their 3-run start-up figures have moved by 10-20 ms between builds and
+  not reproduced (`html-1`, `alloc-1`, `be-1`).
+
 - Every behaviour change gets a headless test in `crates/host/tests/`. Use the
   helpers in `testing.rs` (`layout`, `query`, `click`, `text`, `rect`, `attr`);
   they go through real hit testing and Blitz's event driver.

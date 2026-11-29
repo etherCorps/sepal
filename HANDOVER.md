@@ -33,6 +33,18 @@ own thread: the stem. Designed and approved on 28 Nov; three PRs.
   (native, QuickJS only, tokio inside: not taken).
 - `fetch` resolves at the headers and streams its body (`http.read`).
 
+**Later, a size option:** load the streams and FormData code on first use.
+web-streams-polyfill and formdata-node are 77-90 KB of an app's JavaScript
+(96 KB of bytecode in the Tracker) that an app which never uses them still
+loads. It has to be synchronous (`new ReadableStream()` and
+`response.body` cannot await an `import()`): each class a getter on
+`globalThis` that has the host evaluate the precompiled code at once
+(bytecode on QuickJS) and puts the real class in its place, with `typeof`,
+`instanceof` and subclassing as if it had always been there. That needs a
+new host function evaluating app-folder code synchronously, on both
+engines. Start-up does not need it (`compare/results/backend-a.md`: no
+difference once measured properly).
+
 **B: the stem.** Its thread blocks on its channel (requests from the UI,
 answers to its own host calls, storage changes, reload and stop), with its
 own timers on the host's clock. Window, dialog and clipboard calls from it
