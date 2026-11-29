@@ -218,24 +218,21 @@ fn responses_stream_and_keep_alive_comments_are_dropped() {
 }
 
 #[test]
-fn cookies_the_stem_sets_go_back_to_it_and_never_to_the_page() {
+fn cookies_the_stem_sets_are_ignored() {
     let app = fixture("cookies", |_| {});
     let mut doc = open(&app);
+    // No jar yet: a cookie lasts for the request that sets it. JavaScript
+    // never sees `Set-Cookie`, as in a browser.
     let seen = run(
         &mut doc,
         "const response = await fetch('/api/cookies/set');
+         seen.text = await response.text();
          seen.shown = response.headers.get('set-cookie');
-         const cookie = async (path, init) => (await (await fetch(path, init)).json()).cookie;
-         seen.api = await cookie('/api/echo');
-         seen.other = await cookie('/elsewhere/echo');
-         seen.forged = await cookie('/elsewhere/echo', { headers: { cookie: 'forged=1' } });",
+         seen.next = (await (await fetch('/api/echo')).json()).cookie;",
     );
+    assert_eq!(seen["text"], "set");
     assert_eq!(seen["shown"], Value::Null);
-    // Longer paths first.
-    assert_eq!(seen["api"], "session=s1; theme=dark");
-    assert_eq!(seen["other"], "theme=dark");
-    // The page cannot send cookies of its own making.
-    assert_eq!(seen["forged"], "theme=dark");
+    assert_eq!(seen["next"], Value::Null);
 }
 
 #[test]

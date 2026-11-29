@@ -8,7 +8,6 @@
 //! Window and clipboard calls are not in this module. They need the window's
 //! shell and run on the UI thread; see `SvelteDocument::host_work`.
 
-mod cookies;
 mod dialog;
 mod fs;
 mod http;
@@ -141,8 +140,6 @@ pub struct Api {
     /// The stem, when the app has server code: it answers the rest of the origin.
     stem: OnceLock<Sender<crate::stem::Message>>,
     next_request: AtomicU64,
-    /// The origin's cookies, read from the data directory when first needed.
-    cookies: Mutex<Option<cookies::Jar>>,
     /// Ends the app (`app.quit()`): set by the window's event loop.
     quit: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
@@ -160,7 +157,6 @@ impl Api {
             folder: None,
             stem: OnceLock::new(),
             next_request: AtomicU64::new(1),
-            cookies: Mutex::default(),
             quit: Mutex::default(),
         }
     }
@@ -181,19 +177,6 @@ impl Api {
         if let Some(stem) = self.stem.get() {
             let _ = stem.send(crate::stem::Message::Storage(changes));
         }
-    }
-
-    fn with_cookies<T>(&self, use_jar: impl FnOnce(&mut cookies::Jar) -> T) -> T {
-        let mut jar = self.cookies.lock().unwrap();
-        let jar = jar.get_or_insert_with(|| {
-            let file = self
-                .app_id
-                .as_deref()
-                .and_then(|id| named_dir("data", Some(id)).ok())
-                .map(|dir| dir.join("cookies.json"));
-            cookies::Jar::open(file)
-        });
-        use_jar(jar)
     }
 
     /// Answer requests to the app's own origin from this folder.
