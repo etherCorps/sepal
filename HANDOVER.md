@@ -12,6 +12,16 @@ what was published before the rename, and under which names, is in
 SvelteKit's server code, run in the app on a second QuickJS runtime on its
 own thread: the stem. Designed and approved on 28 Nov; three PRs.
 
+**29 Nov, Shivam:** SvelteKit's own files decide what runs on the stem:
+`.remote.ts` (remote functions), `+page.server.ts` and `+layout.server.ts`
+(loads and form actions), `+server.ts` (endpoints) and `hooks.server`.
+Everything else runs in the UI; there are no `*.backend.ts` files, and apps
+without SvelteKit have no stem. No cookie jar for now: `Set-Cookie` from the
+stem is ignored, and `event.cookies` works within one request; the jar
+comes when an app needs it. Requests and responses between the UI and the
+stem are in-process messages in `Request` and `Response` shape: no sockets,
+no ports. The rest of the 28 Nov design stands.
+
 **A (branch `backend`): async context and the web module.** Useful on its own.
 
 - rquickjs-sys's second patch: quickjs-ng PR #1920 at `372e423` (open and
@@ -45,21 +55,47 @@ new host function evaluating app-folder code synchronously, on both
 engines. Start-up does not need it (`compare/results/backend-a.md`: no
 difference once measured properly).
 
-**B: the stem.** Its thread blocks on its channel (requests from the UI,
-answers to its own host calls, storage changes, reload and stop), with its
-own timers on the host's clock. Window, dialog and clipboard calls from it
-go to the main thread through a channel `proxy_wake_up` drains. Same-origin
-requests from the UI: a `GET` or `HEAD` of a file in the app folder is
-answered from it; with server code, anything else goes to the stem (other
-methods, unknown paths, `/_app/remote/*`, `__data.json`, endpoints, form
-actions). `_server/` is never served to the UI. Responses stream; the host
-drops chunks that are only SSE comments (`query.live`'s `: keep-alive`), so
-the UI is not woken for them, and the stem's 30 s keep-alive timer, while a
-live query is open, is the one periodic wake-up (like an app's own
-interval). A cookie jar for `app.localhost` in the host. It starts at
-launch when `app.json` says `server: true` (~2 ms of bytecode). By default
-it stops when the last window closes; `background: true` keeps it, with a
-way to quit (`app.quit()`) in the same PR. One `Api`, one manifest.
+**B (branch `stem`): the stem.** Built as designed; numbers in
+`compare/results/stem.md`.
+
+- `stem.rs`: a thread with its own `JsEngine`, blocked on its channel
+  (`Message`: requests, answers to its host calls, storage changes,
+  cancelled responses, `Stop`), with `recv_timeout` until its next timer on
+  the host clock. It runs `_server/index.js`, which calls `serve(handler)`
+  from `sepal/stem` (`stem.js`, the stem's `__sb`).
+- One `Api`, one manifest. Its other calls go through `Api::call` as the
+  page's do; window, dialog, clipboard and updater calls go to the
+  document as `MainCall`s, run in its turn (woken through the proxy's
+  waker), and answer on the stem's channel. With no window left, they are
+  refused.
+- `AppFolder` has the page's view (no `_server/`: a 404) and the stem's
+  (`server_code()`: only `_server/`). `node:async_hooks` is the host's
+  (`async-context.js` compiled in); any other `node:` import is refused.
+  `calyx --compile` compiles `_server/` through the stem's view.
+- Routing (`http::to_stem`): a `GET` or `HEAD` of a file is the file;
+  anything else on the origin goes to the stem, sent at the end of the
+  turn that made the call, so the stem sees calls in order. Storage
+  changes (`storage.change`, no public store yet) ride the same channel
+  ahead of later requests.
+- Responses stream: `stem.head`, `stem.chunk` (one answer at a time),
+  `stem.end` / `stem.fail`; the page reads them through `http.read`. In an
+  event stream, a chunk of comments at an event boundary is dropped.
+  `http.cancel` (`ReadableStream.cancel()`) cancels the stem's stream,
+  even while a read waits.
+- No cookie jar: `Set-Cookie` from the stem is dropped, so the page's
+  JavaScript never sees it and no later request carries it. (A jar was
+  built on this branch and taken out again on 29 Nov; it is in the
+  branch's history, `c82fa49`, if an app needs one.)
+- Lifetime: the document holds the stem, so it stops with the last
+  window. `background: true`: the window's `Host` holds it too and does
+  not exit on the last window; `app.quit()` (`sepal/app`, no permission)
+  ends the app, from the page or the stem.
+- `examples/stem` is the fixture: a page and a hand-built `_server/`
+  (a second Vite config), not a pattern for apps.
+- Left for later: one web-module file shared by both bundles (each bundle
+  has its copy of `web.js` today; sharing a chunk across the client and
+  server builds is PR C's to decide). A network body cancelled while a
+  read of it waits is dropped when that read returns, not at once.
 
 **C: SvelteKit's server code on it.** `sepal()` sets `ssr.noExternal` (the
 bundle is then self-contained: 42 files, 466 KB for the Tracker, loading
@@ -69,9 +105,13 @@ secret**: everything in `_server`, `$env/static/private` included, ships
 inside the app; the adapter lists the private env values it compiles in
 and warns, and the README says not to put secrets there.
 `$env/dynamic/private` gets only what the manifest lists. Dev restarts only
-the stem when only server chunks changed. Done when the Tracker loads its
-data through a remote `query` and its idle numbers hold; the session also
-measures RAM with and without server code.
+the stem when only server chunks changed. `examples/sveltekit` gets a
+remote function, a `+page.server` load with a form action, a `+server`
+endpoint and `hooks.server`. Done when the Tracker loads its data through a
+remote `query` and its idle numbers hold; the session also measures RAM
+with and without server code, and what one call costs end to end through
+SvelteKit's request path (a remote query with a small argument and
+result).
 
 ## Start-up in parallel (28 Nov 2026, branch `startup-parallel`)
 

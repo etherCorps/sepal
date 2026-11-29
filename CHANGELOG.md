@@ -172,6 +172,43 @@ first frame 21-23 ms sooner, and that frame now has the issues in it
 (`compare/results/startup-parallel.md`). Idle and memory do not change;
 the host is 33 KB larger.
 
+### The stem: a thread for SvelteKit's server code
+
+The host can now run an app's server code inside the app: `_server/index.js`,
+on a second JavaScript engine on its own thread (the stem), started at
+launch when `app.json` says `server: true`. It is for SvelteKit's server
+files (remote functions, `+page.server` and `+layout.server` loads and
+actions, `+server` endpoints, `hooks.server`); the adapter's part, which
+writes `_server/`, comes next, and until then a SvelteKit build with
+server files still stops. Apps without SvelteKit have no stem.
+
+- **Routing is one rule:** a `GET` or `HEAD` of a file in the app folder
+  is answered from the folder, as before; in an app with server code,
+  every other request to its origin goes to the stem. The page can neither
+  load nor fetch `_server/`.
+- **In-process, in `Request` and `Response` shape:** no sockets, no ports.
+  Responses stream to the page chunk by chunk; in a `text/event-stream`,
+  keep-alive comments between events are dropped, so an open stream does
+  not wake the page; cancelling `response.body` cancels the stream at its
+  source.
+- **One manifest:** the server code may do what the app's `permissions`
+  allow the page, nothing more, and has the web platform's classes,
+  `console`, timers and `AsyncLocalStorage` (`node:async_hooks`), and no
+  other Node builtin. Its thread sleeps until something arrives or one of
+  its timers is due.
+- **Lifetime:** the stem stops when the last window closes.
+  `background: true` in `app` keeps the app and its server code running
+  with no window, until `quit()` from the new `sepal/app` (which needs no
+  permission).
+- **No cookie jar yet:** `Set-Cookie` from the server code is ignored, and
+  hidden from the page's JavaScript.
+- Cancelling `response.body` now tells the host to let the body go, for
+  every `fetch`.
+
+An app with server code starts as fast as one without and idles the same,
+with no wake-ups from the stem; it takes 1.2 MB more RAM. The host grows by
+132 KB (`compare/results/stem.md`).
+
 ### The Fetch API in full, streams and FormData, in every app
 
 Every app now has the web platform's classes that are not ECMAScript, not
