@@ -13,8 +13,9 @@
 //!
 //! An app with server code (`server: true`) has its origin answered by the
 //! stem too: a `GET` or `HEAD` of a file in the app folder is still the
-//! file, and everything else goes to the stem (`stem.rs`), which also gets
-//! the cookies of the origin's jar (`cookies.rs`).
+//! file, and everything else goes to the stem (`stem.rs`), as an
+//! in-process message in the shape of a request, answered by one in the
+//! shape of a response. No socket, no port.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -186,14 +187,7 @@ pub(super) fn to_stem(api: &Arc<Api>, args: &Value) -> Option<Result<Work, Strin
         Ok(body) => body,
         Err(error) => return Some(Err(error)),
     };
-    // The jar's, never the app's own: a page cannot set `Cookie`.
-    let mut headers: Vec<(String, String)> = request_headers(args)
-        .into_iter()
-        .filter(|(name, _)| !name.eq_ignore_ascii_case("cookie"))
-        .collect();
-    if let Some(cookies) = api.with_cookies(|jar| jar.header(url.path())) {
-        headers.push(("cookie".into(), cookies));
-    }
+    let headers = request_headers(args);
     let id = api.next_request.fetch_add(1, Ordering::Relaxed);
     let (reply, replies) = std::sync::mpsc::channel();
     let request = Request {
@@ -230,15 +224,14 @@ fn stem_response(
         Reply::Fail(message) => return Err(message),
         Reply::Data(_) | Reply::End => return Err("the server code answered without a head".into()),
     };
-    // Into the jar, and not to JavaScript, as in a browser.
-    let mut shown = Vec::new();
-    for (name, value) in headers {
-        if name.eq_ignore_ascii_case("set-cookie") {
-            api.with_cookies(|jar| jar.store(&value, url.path()));
-        } else {
-            shown.push([name, value]);
-        }
-    }
+    // Ignored: there is no cookie jar yet. A cookie the server code sets
+    // lasts for the request it is set in. Hidden from JavaScript, as in a
+    // browser.
+    let shown: Vec<[String; 2]> = headers
+        .into_iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("set-cookie"))
+        .map(|(name, value)| [name, value])
+        .collect();
     let body = StemBody {
         replies,
         chunk: Vec::new(),
