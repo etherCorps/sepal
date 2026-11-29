@@ -29,5 +29,6 @@
 		<button id="send">Send</button>
 	</form>
 	<p id="action">{form?.got ?? ''}</p>
+	<a id="forms" href="/forms">forms</a>
 	{#if live}<p id="news">{live.current ?? '…'}</p>{/if}
 </main>

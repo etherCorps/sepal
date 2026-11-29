@@ -141,11 +141,14 @@ fn main() {
                 doc.poll(Some(std::task::Context::from_waker(&waker)));
                 let until = std::time::Instant::now()
                     + std::time::Duration::from_secs_f64(rest.parse().unwrap());
+                let mut turns = 0;
                 while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
-                    let _ = woken.recv_timeout(left);
+                    if woken.recv_timeout(left).is_ok() {
+                        turns += 1;
+                    }
                     doc.settle();
                 }
-                println!("  woken {rest}")
+                println!("  woken {rest}: the page was woken {turns} times")
             }
             "real" => {
                 // Virtual time stands still; host work (a request over the
