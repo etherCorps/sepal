@@ -816,27 +816,34 @@ What to know:
 
 ## Server code: the stem
 
-A SvelteKit app's server code runs inside the app: on a second engine, on a
-thread of its own (the stem). SvelteKit's own files decide what runs there:
-remote functions (`.remote.ts`), loads and form actions (`+page.server.ts`,
-`+layout.server.ts`), endpoints (`+server.ts`) and `hooks.server`.
-Everything else runs in the page, as now. Apps without SvelteKit have no
-stem.
+An app can have server code that runs inside it: on a second engine, on a
+thread of its own (the stem). The build puts it in `_server/` and says
+`server: true` in `app.json`; the stem starts at launch and runs
+`_server/index.js`, which hands `serve()` from `sepal/stem` a handler that
+takes a `Request` and returns a `Response`.
 
-The build puts the server code in `_server/` and says `server: true` in
-`app.json`; the stem starts at launch and runs `_server/index.js`.
-SvelteKit's side of that is the next step; until it lands, a SvelteKit
-build with server files still stops. (`examples/stem` is the tests'
-fixture: a page and a hand-built `_server/`.)
+**`serve()` is experimental.** What puts an app's code on the stem is not
+decided: SvelteKit's own server (remote functions, server loads and
+actions, endpoints, `hooks.server`), or functions of Sepal's own. Both are
+to be tried further, and `serve()` may change shape with the choice. Until
+then a SvelteKit build with server files stops, saying they are not
+supported yet, and no build writes `_server/` for you. (`examples/stem` is
+the tests' fixture: a page and a hand-built `_server/`.)
 
 - **What reaches it:** every request the page makes to its own origin that
   is not a `GET` or `HEAD` of a file in the app folder: other methods,
   paths with no file, `_server/` itself, which the page can neither load
   nor fetch.
 - **Responses stream:** the page reads each chunk as the handler's body
-  gives it. In a `text/event-stream`, a chunk that is only comments
-  between events (`: keep-alive`) is dropped by the host, so a stream kept
-  open does not wake the page.
+  gives it, and the handler's body is read only as fast as the page reads:
+  at most 256 KB is on its way at a time. In a `text/event-stream`, a chunk
+  that is only comments between events (`: keep-alive`) is dropped by the
+  host, so a stream kept open does not wake the page.
+- **When it fails:** a handler that throws gives the page a 500, and the
+  next request is served as usual. Server code that throws while it loads
+  makes every request to the stem fail with what it threw; the page and its
+  files go on. Requests carry `Origin: http://app.localhost`, as a browser's
+  do.
 - **No sockets, no ports:** a request reaches the stem as an in-process
   message in the shape of a `Request`, and its answer comes back in the
   shape of a `Response`.
@@ -850,7 +857,9 @@ fixture: a page and a hand-built `_server/`.)
   only from `_server/`. Window, dialog and clipboard calls run on the main
   thread, as the page's do.
 - **When it runs:** while nothing arrives, its thread sleeps, waking only
-  for its own timers. It stops when the last window closes. With
+  for its own timers. It stops when the last window closes, even in the
+  middle of a script: its JavaScript is interrupted, and closing the
+  window waits for it at most half a second. With
   `background: true` in `app` in `sepal.config.ts`, the app keeps running
   with no window, the server code with it, until it calls `quit()` from
   `sepal/app`.

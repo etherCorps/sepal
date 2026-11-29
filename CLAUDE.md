@@ -25,7 +25,7 @@ read naturally. Never force them into an API.
 |---|---|
 | calyx | the host, prebuilt or built per app |
 | bud | an app |
-| stem | the JS backend thread, which runs SvelteKit's server code; its folder (`_server/`) keeps a plain name |
+| stem | the JS backend thread, which runs an app's server code; its folder (`_server/`) keeps a plain name |
 | graft | a native plugin; in code it stays `Plugin` and `.plugin()` |
 | seed | a starter template |
 | bloom | the packaged app that `--bundle` produces |
@@ -144,7 +144,7 @@ at the size when a change adds crates or features.
   compiled to `.qbc`: the header, and when the loader may use one), `net.rs` (resource loading:
   data: URLs and the app directory only), `updater.rs` (self-update and the
   build side of it), `api/` (desktop APIs and their permission checks), `stem.rs` (the stem:
-  SvelteKit's server code on its own thread, its channel, the responses it streams),
+  an app's server code on its own thread, its channel, the responses it streams),
   `js.rs` (the engine: `js/quickjs.rs`,
   or `js/v8_engine.rs` with `--features engine-v8`), `ops.rs` (apply batches), `scroll.rs` (scroll ops and reports),
   `document.rs` (`SvelteDocument`), `timers.rs`, `window.rs`, `screenshot.rs`,
@@ -471,12 +471,26 @@ at the size when a change adds crates or features.
   waits on a host call.
 - **Server code stops a SvelteKit build** (`server_files` in
   `adapter.js`): `+page.server.*`, `+layout.server.*`, `+server.*`,
-  `hooks.server.*`, `*.remote.*`. The stem is there now (`stem.rs`); the
-  check comes out when the adapter writes `_server/` (backend PR C).
-- **SvelteKit's own files decide what runs on the stem** (Shivam, 29 Nov
-  2026): those five kinds, and nothing else; everything else runs in the
-  page. There are no `*.backend.ts` files, and apps without SvelteKit have
-  no stem.
+  `hooks.server.*`, `*.remote.*`, saying they are not supported yet. The
+  stem is there (`stem.rs`); whether SvelteKit's server runs on it is the
+  open decision below.
+- **What puts an app's code on the stem is open** (Shivam, 29 Nov 2026):
+  (A) SvelteKit's own server, or (B) Sepal's own `*.stem.ts` functions.
+  Neither is built; both are to be tried further (HANDOVER.md, "The stem's
+  API: open"; `compare/results/sk-server-spike.md` on branch
+  `sk-server-spike`, kept as it is). Until then `serve()` (`sepal/stem`) is
+  experimental and SvelteKit's server files stop the build.
+- **Stopping the stem never holds the main thread.** `Stem::stop` sets the
+  engine's `Interrupt` (a flag QuickJS's interrupt handler checks;
+  `terminate_execution` on V8), sends `Stop`, and waits at most
+  `STOP_WAIT` (500 ms); a thread still stuck is logged and left behind.
+  `stopping_interrupts_a_handler_that_never_returns` guards it.
+- **A streamed body has a window.** At most `CREDIT_BYTES` (256 KB) of a
+  response is on its way to the page; past it the server code's
+  `stem.chunk` call is held until the reader has taken enough
+  (`stem::Window`), and only then is the stem woken (`Message::Credit`), so
+  a body that never fills the window costs no wake-ups. The idle test
+  (`the_stem_sleeps_until_something_arrives`) counts them.
 - **There is no cookie jar.** `Set-Cookie` from the stem is dropped
   (`http::stem_response`), so `event.cookies` lasts one request. A jar
   comes when an app needs one.

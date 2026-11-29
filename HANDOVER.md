@@ -7,6 +7,50 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## The stem's API: open (29 Nov 2026)
+
+**Decision (Shivam, 29 Nov):** the stem's app-facing API stays open. Two
+options are kept, for more testing later; neither is built now:
+
+- **(A) SvelteKit's own server on the stem.** SvelteKit's files decide what
+  runs there (`.remote.ts`, `+page.server.ts`, `+layout.server.ts`,
+  `+server.ts`, `hooks.server`); the adapter writes SvelteKit's server
+  build into `_server/` and an entry that hands its `respond` to `serve()`.
+  The spike (`compare/results/sk-server-spike.md`, on branch
+  `sk-server-spike`, kept as it is: not merged, not deleted) ran every
+  remote function kind, a server load and action, an endpoint and
+  `hooks.server` on both engines, with ten fixes, none inside SvelteKit.
+  A query with a small argument costs 0.35 ms end to end, against 0.13 ms
+  for a plain stem handler; SvelteKit's server takes 2.4 ms to load on the
+  stem's thread and 0.6 MB more than a plain stem.
+- **(B) Sepal's own `*.stem.ts` functions.** Functions in `*.stem.ts` files
+  run on the stem; the page imports them and gets stubs that call them
+  over the stem's in-process channel. For any app, SvelteKit or not, with
+  no request path of SvelteKit's in between, and an API of Sepal's own to
+  keep.
+
+What both build on is PR #18 (branch `stem`): the thread, routing, streamed
+responses with a window, `background: true` with `app.quit()`, and
+`serve(handler)` from `sepal/stem`, experimental until this is decided.
+SvelteKit's server files stop the build in the meantime. The PR C plan
+below (SvelteKit's server code on the stem, the Tracker on a remote query)
+is cancelled, as is the rework of PR #18 that would have wired SvelteKit in.
+
+**The tests that would decide it**, each run both ways:
+
+1. One real data layer, the Tracker's issues, written as remote functions
+   (A) and as `*.stem.ts` functions (B).
+2. A call per key press, and calls during a drag: does either show in the
+   frame time?
+3. Results of 1-10 MB: time, memory, and whether the page stalls.
+4. Background work after the last window closes (`background: true`):
+   timers, `fetch`, writing files.
+5. Idle and memory over hours, with live queries open.
+6. How often SvelteKit 3.5 and later change remote functions (A rides
+   their changes; B does not).
+7. Libraries, once SQLite and crypto exist on the stem (better-auth needs
+   Web Crypto, `node:crypto` and cookies: spike item 9).
+
 ## The backend thread (phase 2, from 28 Nov 2026)
 
 SvelteKit's server code, run in the app on a second QuickJS runtime on its
@@ -56,7 +100,13 @@ engines. Start-up does not need it (`compare/results/backend-a.md`: no
 difference once measured properly).
 
 **B (branch `stem`): the stem.** Built as designed; numbers in
-`compare/results/stem.md`.
+`compare/results/stem.md`. After review (29 Nov): `Stop` interrupts the
+stem's JavaScript (`Interrupt`: QuickJS's interrupt handler, V8's
+`terminate_execution`) and waits for it at most 500 ms, then leaves a
+stuck thread behind with a message; a streamed body has a 256 KB window
+(`stem::Window`); page requests carry `Origin: http://app.localhost`; an
+entry that throws while it loads makes every request fail with what it
+threw. `serve()` is marked experimental.
 
 - `stem.rs`: a thread with its own `JsEngine`, blocked on its channel
   (`Message`: requests, answers to its host calls, storage changes,
@@ -97,7 +147,8 @@ difference once measured properly).
   server builds is PR C's to decide). A network body cancelled while a
   read of it waits is dropped when that read returns, not at once.
 
-**C: SvelteKit's server code on it.** `sepal()` sets `ssr.noExternal` (the
+**C: SvelteKit's server code on it.** Cancelled on 29 Nov: see "The
+stem's API: open" above; kept here as the plan option A would follow. `sepal()` sets `ssr.noExternal` (the
 bundle is then self-contained: 42 files, 466 KB for the Tracker, loading
 in ~1.5 ms from bytecode); the adapter writes `dist/_server`, an entry, and
 `server: true`, and the server-file check goes. **Server code is not
