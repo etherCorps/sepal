@@ -19,7 +19,12 @@ export interface Batch {
  */
 export function watch(
 	path: string,
-	options: { dir?: 'data' | 'documents' | 'downloads' | 'desktop' | 'home'; recursive?: boolean },
+	options: {
+		dir?: 'data' | 'documents' | 'downloads' | 'desktop' | 'home';
+		recursive?: boolean;
+		/** Names of folders and files neither listed nor reported: `['node_modules', 'target', '.git']`. */
+		ignore?: string[];
+	},
 	callback: (batch: Batch) => void
 ): Promise<() => Promise<void>>;
 

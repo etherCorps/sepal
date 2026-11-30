@@ -45,8 +45,19 @@ struct Pending {
     signalled: bool,
 }
 
+/// Whether `path`, under `root`, is in a folder (or is a file) whose name
+/// the watch ignores (`node_modules`, `target`, `.git`).
+fn ignored(root: &Path, path: &Path, ignore: &[String]) -> bool {
+    !ignore.is_empty()
+        && path.strip_prefix(root).is_ok_and(|inside| {
+            inside
+                .components()
+                .any(|part| ignore.iter().any(|name| part.as_os_str() == name.as_str()))
+        })
+}
+
 impl Pending {
-    fn add(&mut self, event: Event, root: &Path) {
+    fn add(&mut self, event: Event, root: &Path, ignore: &[String]) {
         if event.need_rescan() {
             self.touched.clear();
             self.rescan = true;
@@ -56,8 +67,9 @@ impl Pending {
             return;
         }
         for path in event.paths {
-            // What is inside, not the folder's own metadata.
-            if path == root {
+            // What is inside, not the folder's own metadata; and not what
+            // the watch ignores.
+            if path == root || ignored(root, &path, ignore) {
                 continue;
             }
             self.touched.insert(path);
@@ -75,18 +87,22 @@ impl Pending {
 }
 
 /// What a watch knows is under its folder: listed when it starts, and kept
-/// up as changes are taken. About a hundred bytes a path.
+/// up as changes are taken. About 300 bytes a path: this repository's
+/// checkout, 330,000 entries with `node_modules` and the cargo targets,
+/// took 2 s and 98 MB, hence `ignore`.
 struct Known {
     root: PathBuf,
     recursive: bool,
+    ignore: Vec<String>,
     paths: BTreeSet<PathBuf>,
 }
 
 impl Known {
-    fn list(root: &Path, recursive: bool) -> Self {
+    fn list(root: &Path, recursive: bool, ignore: Vec<String>) -> Self {
         let mut known = Known {
             root: root.to_owned(),
             recursive,
+            ignore,
             paths: BTreeSet::new(),
         };
         known.relist();
@@ -102,6 +118,13 @@ impl Known {
                 continue;
             };
             for entry in entries.flatten() {
+                if self
+                    .ignore
+                    .iter()
+                    .any(|name| entry.file_name() == name.as_str())
+                {
+                    continue;
+                }
                 let path = entry.path();
                 // Not into symlinked folders: they lead out of what was allowed.
                 if self.recursive && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -158,7 +181,16 @@ struct Start {
     dir: Option<String>,
     #[serde(default)]
     recursive: bool,
+    /// Names of folders and files neither listed nor reported, anywhere
+    /// under `path`: `node_modules`, `target`, `.git`.
+    #[serde(default)]
+    ignore: Vec<String>,
 }
+
+/// Called between starting the OS's watch and listing the folder, for the
+/// test that a change made there is not lost. Not for anything else.
+#[doc(hidden)]
+pub static BETWEEN_WATCH_AND_LIST: Mutex<Option<fn(&Path)>> = Mutex::new(None);
 
 #[derive(Deserialize)]
 struct Id {
@@ -223,18 +255,16 @@ fn begin(call: &Call, start: Start, watches: &Watches, id: u64) -> Result<Value,
         return Err(format!("{} does not exist", path.display()));
     }
     let pending = Arc::new(Mutex::new(Pending::default()));
-    // Listed before watching: a change made in between is then a touched
-    // path settled against this, not one missed.
-    let known = Arc::new(Mutex::new(Known::list(&path, start.recursive)));
     let events = call.events();
     let (noted, owner) = (pending.clone(), watches.clone());
     let watched = path.clone();
+    let ignore = start.ignore.clone();
     let handler = move |result: notify::Result<Event>| {
         // The lock is held across `emit`, which never blocks and never calls
         // back: a take cannot clear the signal between the send and the flag.
         let mut pending = noted.lock().unwrap();
         match result {
-            Ok(event) => pending.add(event, &watched),
+            Ok(event) => pending.add(event, &watched, &ignore),
             Err(error) if pending.error.is_none() => {
                 pending.error = Some(message(&error, &watched));
             }
@@ -269,6 +299,17 @@ fn begin(call: &Call, start: Start, watches: &Watches, id: u64) -> Result<Value,
     watcher
         .watch(&path, mode)
         .map_err(|error| message(&error, &path))?;
+    // Listed after the OS watches: a change made in between is a touched
+    // path, settled against a listing that may have it already. At worst a
+    // new file is reported as `modify`; listed first, it would be lost.
+    if let Some(between) = *BETWEEN_WATCH_AND_LIST.lock().unwrap() {
+        between(&path);
+    }
+    let known = Arc::new(Mutex::new(Known::list(
+        &path,
+        start.recursive,
+        start.ignore,
+    )));
     watches.lock().unwrap().insert(
         id,
         Watch {

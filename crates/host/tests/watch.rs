@@ -377,3 +377,63 @@ fn a_command_runs_without_a_page_for_a_plugins_own_tests() {
         "{unknown}"
     );
 }
+
+/// Writes `between.txt` into a watched folder whose path ends in
+/// `between/watched`, between the OS's watch starting and the listing.
+fn write_between(path: &Path) {
+    if path.to_string_lossy().contains("-between/watched") {
+        fs::write(path.join("between.txt"), "made in between").unwrap();
+    }
+}
+
+#[test]
+fn a_change_between_watching_and_listing_is_not_lost() {
+    let (watched, app) = setup("between", r#"{ "watch": ["DIR"] }"#);
+    let mut doc = open(&app);
+    *sepal_watch::BETWEEN_WATCH_AND_LIST.lock().unwrap() = Some(write_between);
+    start(&mut doc, &watched);
+    *sepal_watch::BETWEEN_WATCH_AND_LIST.lock().unwrap() = None;
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&mut doc);
+    // The OS saw it, and the listing has it: at worst a new file as `modify`.
+    let changes = taken(&doc, &watched);
+    assert!(
+        changes.iter().any(|(path, _)| path == "between.txt"),
+        "{changes:?}"
+    );
+}
+
+#[test]
+fn ignored_names_are_neither_listed_nor_reported() {
+    let (watched, app) = setup("ignore", r#"{ "watch": ["DIR"] }"#);
+    fs::create_dir_all(watched.join("node_modules/pkg")).unwrap();
+    fs::write(watched.join("node_modules/pkg/old.js"), "old").unwrap();
+    std::thread::sleep(Duration::from_millis(1000));
+    let mut doc = open(&app);
+    doc.js()
+        .eval(
+            "globalThis.signals = 0; globalThis.batches = [];
+             on('watch.changed', async ({ id }) => { signals++; batches.push(await invoke('watch.take', { id })); });",
+        )
+        .unwrap();
+    let started = page(
+        &mut doc,
+        &format!(
+            "invoke('watch.start', {{ path: {:?}, recursive: true, ignore: ['node_modules'] }})",
+            watched.display().to_string()
+        ),
+    );
+    assert!(started["error"].is_null(), "{started}");
+    settle(&mut doc);
+    doc.js().eval("batches.length = 0").unwrap();
+
+    fs::write(watched.join("node_modules/pkg/new.js"), "new").unwrap();
+    fs::remove_file(watched.join("node_modules/pkg/old.js")).unwrap();
+    fs::write(watched.join("kept.txt"), "kept").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&mut doc);
+    assert_eq!(
+        taken(&doc, &watched),
+        [("kept.txt".to_owned(), "create".to_owned())]
+    );
+}

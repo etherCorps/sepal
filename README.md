@@ -891,6 +891,11 @@ pnpm create sepal --plugin my-plugin   # start one of your own
 - **The template** has `init()` with one command, a `cargo test` that calls
   it with `App::invoke` (no page needed), and the package side with the
   `"sepal": { "plugin": … }` entry `sepal add` reads.
+- **`App::invoke(name, args, permissions)`** runs one command as the page
+  would call it, with `permissions` as the manifest has them, and returns
+  its answer or its error: a plugin's tests of its commands and refusals,
+  with no page or window. Events need a document (`App::load` an app
+  folder).
 
 ### Watching files: `sepal-watch`
 
@@ -912,6 +917,11 @@ const stop = await watch('notes', { dir: 'documents', recursive: true }, ({ chan
 - **Batches:** however many changes come while the app is busy, they cost
   one wake-up and one entry per path. Past 10,000 paths a batch is `{
   rescan: true }`: read the folder again.
+- **What a watch costs:** it lists its folder when it starts, about 300
+  bytes a path. This repository's checkout, with `node_modules` and cargo's
+  `target/`, is 330,000 entries: 2 s and 98 MB. `ignore: ['node_modules',
+  'target', '.git']` leaves those out, both listing and reporting: 5,500
+  entries, under 200 ms (most of it FSEvents starting) and 2 MB.
 - **No polling:** FSEvents on macOS, inotify on Linux, and nothing on a
   timer.
 - **Linux's inotify limit** is one watch per folder. When it is reached,

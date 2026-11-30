@@ -1823,15 +1823,41 @@ upstream issue for notify 9 is drafted for Shivam to file (in the PR).
   - A file written into the data folder updated the page in the window: one
     turn, one op.
 - **Tests:**
-  - `crates/host/tests/watch.rs`, 7 tests, on both engines: the key and its
+  - `crates/host/tests/watch.rs`, 9 tests, on both engines: the key and its
     scope, `[]` as picks only, the arguments, one wake-up for a change,
     the merging (busy writes, came and went, an editor's save, a removal),
     `rescan` past 10,000 paths, idle turns with a watcher open, a watch
-    gone with its page, and `App::invoke`;
+    gone with its page, `App::invoke`, a change between watching and
+    listing, and `ignore`;
+  - `plugins/watch/watch.test.js`: the package's early signal and drop
+    notice;
   - `packages/sepal/test/add.test.js`: the config edit in its shapes,
     `plugins.rs`, what `add` runs for ours, for others and for a fresh
     install, and `check`;
   - the template made with `SEPAL_CRATES` and its own `cargo test`.
+- **Fixed on review (Shivam, 30 Nov):**
+  - **The OS's watch starts before the listing.** Listed first, a change
+    between the two was in neither and never reported. Now the worst case
+    is a new file reported as `modify`. `a_change_between_watching_and_listing_is_not_lost`
+    writes a file through a hidden hook between the two steps
+    (`BETWEEN_WATCH_AND_LIST`), and fails with the old order.
+  - **`index.js` takes once after `watch.start` answers.** A signal that
+    came before the answer found no callback, and with the Rust side
+    counting it as signalled, the watch never signalled again.
+  - **`index.js` takes every watch on a drop notice,** `listener(undefined,
+    { dropped })`, which used to throw on `({ id })`.
+
+    `plugins/watch/watch.test.js` checks both of these against a stand-in
+    host, and fails on the old `index.js`.
+- **Measured, then `ignore`:** a recursive `watch.start` on this checkout
+  (330,000 entries with `node_modules` and the cargo targets) took 1.9 to
+  2.3 s and 98 MB. That is about 300 bytes a path, not the hundred
+  estimated. `ignore: ['node_modules', 'target', '.git']` leaves names out
+  of the listing and the reports. With it, 5,487 entries took 177 ms
+  (0.7 to 1.3 s on a cold disk) and 2 MB. An empty folder alone takes 164
+  ms: that is FSEvents starting its stream. On Linux, notify's recursive
+  inotify watch still adds a watch in ignored folders: `ignore` saves the
+  listing and the reports there, not inotify watches.
 - **`examples/native`** has the watcher, added with `sepal add watch`. It
   watches its data folder (`watch: ['data']`, `fs: ['data']` to make it):
   `Documents` would bring macOS's privacy prompt.
