@@ -448,11 +448,12 @@ fn edits_survive_a_restart() {
     doc.settle();
     // One 500 ms timer, then the write.
     doc.wait(0.6);
+    // Until it is written, not only made: the file exists, empty, between
+    // the two (seen on CI's V8 run).
     let file = doc.data_dir.join("edits.json");
-    until(&mut doc, || file.exists(), "false");
-    let saved =
-        std::fs::read_to_string(doc.data_dir.join("edits.json")).expect("edits.json written");
-    assert!(saved.contains("Renamed in a test"), "{saved}");
+    let written =
+        || std::fs::read_to_string(&file).is_ok_and(|saved| saved.contains("Renamed in a test"));
+    until(&mut doc, written, "false");
     assert_eq!(js(&doc, "String(globalThis.__tracker.stats().edits)"), "1");
 
     // A second start, while the first still holds the directory, applies the overlay over the seed.
