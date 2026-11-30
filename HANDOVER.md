@@ -1496,6 +1496,268 @@ proves the `native/` path. SQLite could take its place instead.
 - A change on disk reaches JS with one wake-up and no polling.
 - `idle_turns_do_no_work` passes with a watcher open.
 
+##### Design (30 Nov, branch `watch`)
+
+The first plugin, and what every plugin after it builds on: the add-on
+format, `sepal add`, the plugin template, and plugin keys in the config's
+type. Shivam's answers to the five questions are at the end, and the design
+is written here as they changed it. Nothing is published: each package's
+first publish is by hand, later.
+
+**Where it lives:** `plugins/watch/`, one folder holding both packages. The
+crate `sepal-watch` (`Cargo.toml`, `src/`) and the npm package `sepal-watch`
+(`package.json`, `index.js`, `index.d.ts`) are released together, at the
+same version. pnpm's workspace gains `plugins/*`, and `examples/native`
+gains a watcher.
+
+**The crate:**
+
+```rust
+pub fn init() -> sepal::Plugin;   // Plugin::new("watch") with three commands
+```
+
+- `watch.start({ path, dir?, recursive })` returns `{ id }`. It checks the
+  path like `fs` does (below), starts a notify watcher on it, and keeps it
+  under `id`, along with the handle `call.events()` gave, which is aimed at
+  the runtime that called.
+- `watch.take({ id })` returns the changes since the last take (below).
+- `watch.stop({ id })` drops the watcher.
+- **A watcher goes away** with `watch.stop`, when a delivery finds its runtime
+  gone (`Emitted::Gone`, or `events.is_closed()`), or at the plugin's
+  teardown.
+- **notify `=8.2`** with its default backends, FSEvents on macOS and inotify
+  on Linux. Never `PollWatcher`; `macos_kqueue` stays off. No debouncer
+  crate: `notify-debouncer-mini` and `-full` flush on a timer thread.
+- **Pinned below 9 on purpose:** notify 9.0's FSEvents backend runs its run
+  loop in 0.5 s slices to re-check a stop flag (`RUNLOOP_STOP_RECHECK_SECONDS`
+  in `fsevent.rs`). That wakes the process twice a second for as long as a
+  watch is open, which breaks invariant 7. 8.2.2 blocks in `CFRunLoop::run()`
+  until FSEvents has something. Its inotify loop blocks in `poll(…, None)` in
+  both versions. Worth an upstream issue; going to 9 waits for a fix.
+
+**Coalescing, from the events themselves, with no timer:**
+- Each watch keeps a map of pending changes, from path to kind, filled by
+  notify's callback.
+- **A batch is signalled once:** a change into a map that is not
+  signalled yet sends one event, `watch.changed` with `{ id }`, through the
+  hub. It counts as signalled only when `emit` returns `Sent`.
+  - `Unheard` or `Full` leaves it unsignalled, so the next change tries
+    again; one lost signal would otherwise leave a watch that never signals
+    again.
+  - `Gone` stops the watch: its runtime has gone.
+  - Changes into a signalled map only update it.
+- **The listener takes the batch** with `invoke('watch.take', { id })`,
+  which empties the map and clears the signal. The next change signals
+  again.
+- **What JavaScript is shown:** while it is busy, any number of OS events
+  cost one wake-up and one map entry per path. Nothing is flushed on a
+  clock: the map is emptied by the taker, at the taker's pace.
+- **Merged per path** to the change JavaScript would see if it looked now,
+  so that a save never reaches the app as a delete or a new file:
+  - create then modify is `create`; modify then modify is `modify`;
+  - create then remove is nothing;
+  - remove then create is `modify` (editors that delete and write again);
+    anything then remove is `remove`.
+- **A rename** reports each of its paths by what is there now, since FSEvents
+  does not say which side of a rename a path was: a path that exists is
+  `modify` (its contents are new), and one that is gone is `remove`.
+  - **A rename over an existing file,** which is how most editors save (write
+    `.x.swp` or `x~`, then rename it over `x`), reports `x` as `modify`. The
+    temporary file is created and then renamed away, which merges to nothing.
+    So a save is one `modify` of `x`.
+  - A file renamed into a folder where nothing had that name is reported as
+    `modify` too, not `create`: the OS does not say whether something was
+    there. An app keeping a list treats a `modify` of a path it does not know
+    as one that appeared.
+- **The bound** is 10,000 paths in a map. Past it the map is replaced by one
+  `{ rescan: true }`, the take says so, and the package tells the callback
+  to re-read the folder. This is inotify's overflow (`IN_Q_OVERFLOW`) and
+  FSEvents' `MustScanSubDirs`, both of which are reported the same way.
+
+**The permission key `watch`, scoped like `fs`:**
+- The same values: `true`, or a list of `data`, `documents`, `downloads`,
+  `desktop`, `home` and absolute paths. A path is absolute, or relative to
+  a named folder with `dir`, as for `fs`.
+- The same checks: canonical paths, no `..` and no symlink out of an
+  allowed folder, refused with `denied()`.
+- **For plugins, the sepal crate makes `fs`'s check public:**
+  `call.allowed_path(path, dir) -> Result<PathBuf, String>`. It reads the
+  calling plugin's own key the way `fs` is read, with the app's id for
+  `data`, and gives `fs`'s refusal under that key ("using /x is not
+  allowed: add it to `permissions.watch` in sepal.config"). `fs` itself
+  goes through the same code, so the two cannot drift.
+- **A folder the user picked in a dialog** may be watched outside the key's
+  folders, as `fs` lets it be read: picking it is the consent. The key
+  itself must still be granted, as for any plugin's command (step 2). So
+  `watch: []` means "only what the user picks". The docs say so.
+
+**At Linux's inotify limit** (`fs.inotify.max_user_watches`, one watch per
+directory of a recursive tree; the default is 8,192 on older kernels, more
+on newer ones):
+- **When `watch.start` hits it** (notify's `ErrorKind::MaxFilesWatch`), the
+  command fails, and the watches it had already added are released. The
+  message says how to raise the limit: `sudo sysctl
+  fs.inotify.max_user_watches=524288`, and a line in `/etc/sysctl.d/` to
+  keep it.
+- **When it is hit later,** by a directory created inside a recursive
+  watch, the watch goes on with what it has. The next take reports `{
+  error }` with the same message, once.
+- Never a fallback to polling.
+
+**The npm package:**
+
+```ts
+import { watch } from 'sepal-watch';
+const stop = await watch('notes', { dir: 'documents', recursive: true }, (changes) => {
+	// [{ path: '/Users/me/Documents/notes/a.md', kind: 'modify' }, …], or { rescan: true }, or { error }
+});
+stop();
+```
+
+- It is `on('watch.changed', …)` plus `invoke('watch.start' | 'take' |
+  'stop')`. One listener serves every watch, and it routes by `id`.
+- The callback gets a batch, not one change at a time.
+- Paths are absolute and canonical, as `fs` gives them.
+
+**Plugin keys in the config's type:**
+- `Permissions` becomes an interface, in a hand-written
+  `packages/sepal/vite/permissions.d.ts` that `prepare` copies into
+  `types/`. A JSDoc `@typedef` can only make a type alias, and an alias
+  cannot be added to.
+- A plugin package adds its key:
+
+  ```ts
+  declare module 'sepal/vite' { interface Permissions { watch?: boolean | string[] } }
+  ```
+
+- `permissions: { watch: ['documents'] }` then type-checks wherever the
+  package is installed. A key no installed package declares is still an
+  error in the editor, as the host's own check is at launch.
+
+**The add-on format:** an npm package that describes itself in its
+`package.json`:
+
+```json
+"sepal": {
+  "plugin": {
+    "crate": "sepal-watch",
+    "init": "sepal_watch::init()",
+    "permission": { "key": "watch", "default": ["documents"] }
+  }
+}
+```
+
+- The crate's version is the package's own: they are released together.
+- An add-on without a crate has no `plugin`: it is JavaScript only.
+
+**`sepal add <name>…`:**
+- **Names:** short names come from a fixed list of first-party plugins in
+  the CLI (`watch` is `sepal-watch`), never from whatever `sepal-<name>`
+  exists on npm. Otherwise anyone who published one would be installed by
+  `sepal add <name>` as if it were ours, crate and all. Anything else is a
+  package name, given in full (`sepal add @someone/sepal-tray`).
+- **For a plugin add-on:**
+  1. Install the package with the project's package manager (from its
+     lockfile, or `npm_config_user_agent`).
+  2. Run `sepal native init` if there is no `native/`.
+  3. Add the crate at the package's version: `cargo add
+     sepal-watch@=<version> --manifest-path native/Cargo.toml`.
+  4. Write `native/src/plugins.rs` again from every plugin add-on in the
+     project's dependencies, so removing one is the same step.
+  5. Add `watch: ['documents']`, the add-on's default, to `permissions` in
+     `sepal.config.ts`.
+  6. Print what it did, and that the next `pnpm dev` builds it.
+- **Editing `sepal.config.ts`:** it is parsed with Svelte's own parser stack
+  (acorn with `@sveltejs/acorn-typescript`) and the key is inserted at its
+  place with `magic-string`. Nothing is reprinted. All three become sepal's
+  own dependencies, at the ranges svelte 5.59 declares (`acorn ^8.18.0`,
+  `@sveltejs/acorn-typescript ^1.0.13`, `magic-string ^0.30.11`), rather
+  than relying on svelte's being hoisted. They resolve to the copies already
+  installed. When the file is not `defineConfig({ … })` with an object
+  literal, it prints the line to add instead.
+- **For an add-on without a crate:** `sv add <name>`, unchanged, so sv's
+  add-ons work on a Sepal app (a SvelteKit app) as they are.
+- **`sepal check`:** `svelte-check`, plus Sepal's own checks:
+  - `native/`'s tag matches sepal's version;
+  - `plugins.rs` matches the plugin add-ons installed;
+  - every plugin's key is in the config, and every key in the config is built in or a plugin's.
+
+**The plugin template:** `pnpm create sepal --plugin <name>` writes a folder
+like `plugins/watch/`:
+- **`Cargo.toml`:** `sepal` from the tag, and the five patch lines. They
+  only take effect when the plugin's own crate is the one being built,
+  which is when its author runs `cargo test`. An app's `native/` has its
+  own.
+- **`src/lib.rs`:** `init()` with one command.
+- **`tests/plugin.rs`:** loads a tiny app folder with `App::new().plugin(init())`
+  and checks the command, its refusal without the key, and an event,
+  headless, as `tests/commands.rs` does.
+- **`package.json`:** the `sepal` key above. Plus `index.js`, wrapping
+  `invoke`/`on`, and `index.d.ts`, adding the key to `Permissions`.
+- **`README.md`:** how to test it, and how an app adds it.
+
+**Tests, and the step's check:**
+- **Headless, in `plugins/watch/tests/` and `crates/host/tests/`:**
+  - refused without the key, and outside the allowed folders;
+  - bad arguments;
+  - a change on disk reaches the page with exactly one wake-up (a counting
+    waker, as step 3's tests have);
+  - many writes to one file while the page is busy come to one map entry
+    and one event;
+  - create-then-remove comes to nothing;
+  - `rescan` past the bound;
+  - `idle_turns_do_no_work` with a watcher open.
+- **With the window:** the process's idle wake-ups with a watcher open,
+  counted from outside, against the same app without one. That is what
+  catches a backend that wakes on its own, as notify 9 does.
+- **JavaScript:** `sepal add` on a copy of `examples/native`, in a scratch
+  directory, writes what it should: the dependency, `plugins.rs` and the
+  key; and with an unusual config, the line to add instead.
+
+**Questions for Shivam,** each with the recommendation, as they were asked:
+1. **Push every change, or signal and let JavaScript take a batch?**
+   Recommended: signal and take, as above. It coalesces with no timer and
+   no change to the hub, a busy page costs one wake-up, and memory is
+   bounded by the number of distinct paths. The other way pushes each
+   change through the hub and needs a new hub feature, replacing an event
+   still queued under the same key (`emit_keyed`). It has one hop less
+   (lower latency when idle), but it is API in `sepal` for one plugin's
+   sake.
+2. **May a folder the user picked in a dialog be watched without the
+   key?** Recommended: yes, as `fs` lets it be read. Picking it is the
+   consent, and an editor that opens a project folder needs nothing in
+   `permissions` for it. `call.allowed_path` would count the picks, as
+   `fs` does.
+3. **Names:** recommended `sepal-watch` for both the crate and the npm
+   package, unscoped, as everything people type starts with `sepal`. `sepal
+   add watch` finds it by the short name; plugins by others are added by
+   their full name.
+4. **`sepal add` for an add-on without a crate:** recommended to hand it to
+   `sv add`, so sv's add-ons (Tailwind, Drizzle, …) work on a Sepal app, a
+   SvelteKit app, as they are. A Sepal add-on is then only one that has
+   something for `native/`, and the CLI keeps no second add-on system.
+   Taking sv's add-on API for Sepal plugins too, once it is stable, can
+   come later.
+5. **Where the plugin template comes from:** recommended `pnpm create
+   sepal --plugin <name>`, the same `create-sepal` as for apps, with a
+   second template, rather than a separate package or a `sepal plugin init`
+   that would need an app around it.
+
+**Answers (Shivam, 30 Nov):** all five as recommended, with changes written
+in above:
+1. signal and take, but a batch is signalled only on `Sent` (`Unheard` and
+   `Full` retry on the next change, `Gone` stops the watch);
+2. a picked folder outside the key's scope, with the key still granted
+   (`watch: []` is picks only);
+3. `sepal-watch`, with short names from a fixed first-party list, never
+   from npm;
+4. `sv add` for add-ons without a crate;
+5. `pnpm create sepal --plugin <name>`.
+
+Also: remove then create is `modify`, so a save is never a delete or a new
+file; the parser and the editor are sepal's own dependencies; and the
+upstream issue for notify 9 is drafted for Shivam to file (in the PR).
+
 #### 6. The prebuilt additions
 
 Add process, the settings store, OS info and locale, secrets and notifications
