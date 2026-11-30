@@ -113,6 +113,35 @@ pub fn bundle_macos(
     Ok(bundle)
 }
 
+/// What the third-party notices of a host binary are called, next to it and
+/// in a bundle.
+pub const LICENSES: &str = "THIRD-PARTY-LICENSES.txt";
+
+/// Put the third-party notices of the bundle's binary in
+/// `Contents/SharedSupport/`, outside the app folder (`Resources`): `file`,
+/// or the one that ships next to `host`, in the npm package (`bin/../`) or
+/// in the bundle `host` runs from. Their licences ask for the notices to
+/// travel with the binary (Stylo's, MPL-2.0, for its source to be findable
+/// too). False when there is none to put there.
+pub fn add_licenses(bundle: &Path, host: &Path, file: Option<&Path>) -> Result<bool, String> {
+    let beside = host.parent().and_then(Path::parent);
+    let found = match file {
+        Some(file) => Some(file.to_owned()),
+        None => beside.and_then(|dir| {
+            [dir.join(LICENSES), dir.join("SharedSupport").join(LICENSES)]
+                .into_iter()
+                .find(|path| path.is_file())
+        }),
+    };
+    let Some(found) = found else {
+        return Ok(false);
+    };
+    let shared = bundle.join("Contents/SharedSupport");
+    io(fs::create_dir_all(&shared), &shared)?;
+    io(fs::copy(&found, shared.join(LICENSES)), &found)?;
+    Ok(true)
+}
+
 /// Encode an `.icns` holding the icon at every size up to its own.
 pub fn icns(icon: &Icon) -> Result<Vec<u8>, String> {
     if icon.width != icon.height {

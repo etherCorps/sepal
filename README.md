@@ -158,7 +158,9 @@ or CPU.
 
 Each platform package also carries `THIRD-PARTY-LICENSES.txt`: the licences
 of the Rust crates and of QuickJS, which are compiled into the binary
-(`scripts/third-party-licenses.js` collects them from the crates themselves).
+(`packages/sepal/vite/licenses.js` collects them from the crates themselves).
+`sepal bundle` puts the same file in every `.app`, in
+`Contents/SharedSupport/`.
 
 ## Dev: reload on save
 
@@ -1226,4 +1228,5 @@ engine), which are MPL-2.0. That does not change the licence of this code, but
 a distributed binary has to say so and point at their source:
 `THIRD-PARTY-LICENSES.txt` in the host package lists every crate in the
 binary with its licence and where its source is, followed by the licence
-texts. `pnpm run build:host` writes it.
+texts. `pnpm run build:host` writes it, and `calyx --bundle` copies it into
+each `.app` (`Contents/SharedSupport/`, or the file `--licenses` names).

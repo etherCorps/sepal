@@ -258,3 +258,112 @@ fn rejects_what_cannot_become_a_bundle() {
         assert!(error.contains(expected), "{width}x{height}: {error}");
     }
 }
+
+#[test]
+fn a_bundle_carries_the_third_party_notices() {
+    use sepal::bundle::{LICENSES, add_licenses};
+    let dir = scratch("licenses");
+    let notices = dir.join("notices.txt");
+    fs::write(&notices, "the notices").unwrap();
+    let in_bundle =
+        |bundle: &Path| fs::read_to_string(bundle.join("Contents/SharedSupport").join(LICENSES));
+
+    // Given.
+    let host = fake_host(&dir);
+    let bundle = bundle_macos(
+        counter_dist(),
+        &dir.join("given"),
+        &host,
+        Default::default(),
+    )
+    .unwrap();
+    assert!(add_licenses(&bundle, &host, Some(&notices)).unwrap());
+    assert_eq!(in_bundle(&bundle).unwrap(), "the notices");
+    assert!(
+        !files(&bundle.join("Contents/Resources")).contains(&PathBuf::from(LICENSES)),
+        "not in the app folder"
+    );
+
+    // The npm package's: `bin/calyx`, with the notices beside `bin/`.
+    let package = dir.join("calyx-package");
+    fs::create_dir_all(package.join("bin")).unwrap();
+    fs::write(package.join(LICENSES), "the package's").unwrap();
+    let packaged = package.join("bin/calyx");
+    fs::copy(&host, &packaged).unwrap();
+    let bundle = bundle_macos(
+        counter_dist(),
+        &dir.join("npm"),
+        &packaged,
+        Default::default(),
+    )
+    .unwrap();
+    assert!(add_licenses(&bundle, &packaged, None).unwrap());
+    assert_eq!(in_bundle(&bundle).unwrap(), "the package's");
+
+    // A bundle's own (dev bundles again from node_modules/.sepal).
+    let inside = bundle.join("Contents/MacOS/Counter");
+    let again = bundle_macos(
+        counter_dist(),
+        &dir.join("again"),
+        &inside,
+        Default::default(),
+    )
+    .unwrap();
+    assert!(add_licenses(&again, &inside, None).unwrap());
+    assert_eq!(in_bundle(&again).unwrap(), "the package's");
+
+    // None anywhere: said, not made up.
+    let bare = bundle_macos(counter_dist(), &dir.join("bare"), &host, Default::default()).unwrap();
+    assert!(!add_licenses(&bare, &host, None).unwrap());
+    assert!(in_bundle(&bare).is_err());
+}
+
+#[test]
+fn bundle_puts_the_notices_in_before_it_signs() {
+    let dir = scratch("licenses-cli");
+    let notices = dir.join("notices.txt");
+    fs::write(&notices, "the notices").unwrap();
+    let out = dir.join("out");
+    sepal::App::new()
+        .run_args(&[
+            "--bundle".to_owned(),
+            counter_dist().display().to_string(),
+            out.display().to_string(),
+            "--licenses".to_owned(),
+            notices.display().to_string(),
+        ])
+        .unwrap();
+    let bundle = out.join("Counter.app");
+    assert_eq!(
+        fs::read_to_string(bundle.join("Contents/SharedSupport/THIRD-PARTY-LICENSES.txt")).unwrap(),
+        "the notices"
+    );
+    // Sealed by the (ad-hoc) signature with the rest of the bundle.
+    #[cfg(target_os = "macos")]
+    {
+        let verified = std::process::Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&bundle)
+            .output()
+            .unwrap();
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stderr)
+        );
+        fs::write(
+            bundle.join("Contents/SharedSupport/THIRD-PARTY-LICENSES.txt"),
+            "changed",
+        )
+        .unwrap();
+        let tampered = std::process::Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&bundle)
+            .output()
+            .unwrap();
+        assert!(
+            !tampered.status.success(),
+            "the notices are covered by the signature"
+        );
+    }
+}

@@ -5,9 +5,11 @@
 //! `calyx --watch <dist>`                 same, and reload on every line read from stdin
 //! `calyx --screenshot out.png <dist> [WIDTHxHEIGHT]`
 //! `calyx --bundle <dist> [out-dir] [--sign <identity>] [--notarize <profile>]
-//!        [--update-key <file>] [--update-notes <text>]`
+//!        [--update-key <file>] [--update-notes <text>] [--licenses <file>]`
 //!                                        write <name>.app (default: next to <dist>, in bundle/),
-//!                                        and with a key also the signed update for it
+//!                                        and with a key also the signed update for it; the
+//!                                        third-party notices go in Contents/SharedSupport
+//!                                        (default: the THIRD-PARTY-LICENSES.txt next to calyx)
 //! `calyx --compile <dist>`               compile the app's modules to bytecode, next to them
 //!                                        (QuickJS only)
 //! `calyx --updater-keygen <file>`        make an update signing key; prints the public half
@@ -29,7 +31,7 @@ use std::sync::Arc;
 use std::{env, fs};
 
 use crate::app::AppDir;
-use crate::bundle::bundle_macos;
+use crate::bundle::{LICENSES, add_licenses, bundle_macos};
 use crate::command::{Commands, Hooks, with_plugins};
 use crate::updater;
 
@@ -48,7 +50,7 @@ pub(crate) fn run(
     hooks: Vec<Hooks>,
 ) -> Result<(), String> {
     let hub = commands.hub().clone();
-    const USAGE: &str = "usage: calyx [--watch | --screenshot out.png] <dist> [WIDTHxHEIGHT]\n       calyx --bundle <dist> [out-dir] [--sign <identity>] [--notarize <keychain-profile>] [--update-key <file>] [--update-notes <text>]\n       calyx --compile <dist>\n       calyx --updater-keygen <private-key-file>\n       calyx --version";
+    const USAGE: &str = "usage: calyx [--watch | --screenshot out.png] <dist> [WIDTHxHEIGHT]\n       calyx --bundle <dist> [out-dir] [--sign <identity>] [--notarize <keychain-profile>] [--update-key <file>] [--update-notes <text>] [--licenses <file>]\n       calyx --compile <dist>\n       calyx --updater-keygen <private-key-file>\n       calyx --version";
 
     // Launched from Finder or the Dock: no arguments, the app is inside the bundle.
     if args.is_empty()
@@ -145,11 +147,12 @@ fn compile(dist: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `--bundle <dist> [out-dir] [--sign <identity>] [--notarize <profile>]`.
+/// `--bundle <dist> [out-dir] [--sign <identity>] [--notarize <profile>]
+/// [--update-key <file>] [--update-notes <text>] [--licenses <file>]`.
 /// `None` if `<dist>` is missing.
 fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, String> {
     let (mut positional, mut identity, mut profile) = (Vec::new(), None, None);
-    let (mut update_key, mut update_notes) = (None, None);
+    let (mut update_key, mut update_notes, mut licenses) = (None, None, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -162,6 +165,11 @@ fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, Strin
             }
             "--notarize" => {
                 profile = Some(args.next().ok_or("--notarize needs a keychain profile")?)
+            }
+            "--licenses" => {
+                licenses = Some(Path::new(
+                    args.next().ok_or("--licenses needs the file of notices")?,
+                ))
             }
             _ => positional.push(arg),
         }
@@ -181,6 +189,13 @@ fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, Strin
 
     let host = env::current_exe().map_err(|e| format!("cannot find the host binary: {e}"))?;
     let bundle = bundle_macos(dist, &out, &host, commands.clone())?;
+    // Before signing: the signature seals it with the rest.
+    if !add_licenses(&bundle, &host, licenses)? {
+        eprintln!(
+            "calyx: no {LICENSES} next to {}, so the bundle ships without the third-party notices; pass --licenses <file>",
+            host.display()
+        );
+    }
     sign(&bundle, identity.map(String::as_str))?;
     if let Some(profile) = profile {
         notarize(&bundle, profile)?;
