@@ -40,3 +40,60 @@ export function settle_call(id, ok, payload) {
 	if (ok) waiting.resolve(JSON.parse(payload));
 	else waiting.reject(new Error(payload));
 }
+
+// Events from Rust (`emit` in a command or a plugin's setup), by name. The
+// host queues a name's events for this runtime only once it listens for it
+// (`events.listen`), so an event nobody hears costs nothing.
+
+/** @typedef {(value: any, cut?: { dropped: number }) => void} Listener */
+
+/** @type {Map<string, Set<Listener>>} */
+const listeners = new Map();
+
+/**
+ * Listen for the event `name`. Listening starts with the host calls of this
+ * turn, in order, so a command called after this in the same turn cannot
+ * send one too early.
+ * @param {string} name
+ * @param {Listener} listener
+ * @returns {() => void} removes the listener
+ */
+export function listen(name, listener) {
+	let set = listeners.get(name);
+	if (set === undefined) {
+		const added = /** @type {Set<Listener>} */ (new Set());
+		set = added;
+		listeners.set(name, added);
+		host_call('events.listen', { name, listening: true }).catch((/** @type {Error} */ error) => {
+			// Refused (a plugin's event without its key): nothing will come.
+			if (listeners.get(name) === added) listeners.delete(name);
+			/** @type {any} */ (globalThis).console.error(error.message);
+		});
+	}
+	const own = set;
+	own.add(listener);
+	return () => {
+		if (!own.delete(listener) || own.size > 0 || listeners.get(name) !== own) return;
+		listeners.delete(name);
+		host_call('events.listen', { name, listening: false }).catch(() => {});
+	};
+}
+
+/**
+ * An event from the host, as JSON: `[name, value]`, or `[name, null, dropped]`
+ * where the host dropped `dropped` of them. Wired to `__sb.event`.
+ * @param {string} json
+ */
+export function deliver_event(json) {
+	const [name, value, dropped] = JSON.parse(json);
+	const set = listeners.get(name);
+	if (set === undefined) return;
+	for (const listener of [...set]) {
+		try {
+			if (dropped === undefined) listener(value);
+			else listener(undefined, { dropped });
+		} catch (error) {
+			/** @type {any} */ (globalThis).console.error(`Error in a listener for ${name}:`, error);
+		}
+	}
+}

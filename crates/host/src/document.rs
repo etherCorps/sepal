@@ -205,6 +205,8 @@ pub struct SvelteDocument {
     answers: (Sender<Answer>, Receiver<Answer>),
     /// Wakes the event loop when an answer is ready. Set once there is a loop.
     waker: Arc<Mutex<Option<Waker>>>,
+    /// Events from Rust for the page, woken through `waker` too.
+    events: Arc<crate::events::Sink>,
     /// Set while the document is going into a window that does not exist
     /// yet: calls that need the window wait in `held` until it does. See
     /// [`SvelteDocument::for_window`].
@@ -367,6 +369,12 @@ impl SvelteDocument {
         // The stem first: the page's first requests can then go straight to it.
         let api = Arc::new(api);
         let waker: Arc<Mutex<Option<Waker>>> = Arc::default();
+        let wake = waker.clone();
+        let events = api.events_sink(false, move || {
+            if let Some(waker) = &*wake.lock().unwrap() {
+                waker.wake_by_ref();
+            }
+        });
         let (main_thread, main_calls) = mpsc::channel();
         let stem = match &resources {
             Some(resources) if app.manifest.server => {
@@ -464,6 +472,7 @@ impl SvelteDocument {
             api,
             answers: mpsc::channel(),
             waker,
+            events,
             hold_host_calls,
             held: Vec::new(),
             stem,
@@ -650,6 +659,11 @@ impl SvelteDocument {
         // Host calls that finished since the last turn.
         while let Ok((id, result)) = self.answers.1.try_recv() {
             self.js.resolve_call(id, result);
+        }
+        // Events from Rust, each a task of its own; a long queue wakes the
+        // loop again for the rest.
+        for event in self.events.take() {
+            self.js.deliver("event", &event);
         }
         if timers {
             self.js.run_timers();
@@ -980,6 +994,7 @@ impl SvelteDocument {
     fn host_work(&self, name: &str, args: &str, from_stem: bool) -> Result<Plan, String> {
         let (group, action) = name.split_once('.').unwrap_or((name, ""));
         match group {
+            "events" if action == "listen" => self.api.listen(args, from_stem).map(Plan::Now),
             // The app's own commands and its plugins': on a thread, or here
             // for a main-thread one, where a panic must not take the window
             // down with it.

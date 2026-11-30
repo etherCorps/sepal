@@ -74,6 +74,8 @@ pub enum Message {
     /// The page has read enough of this response for the server code's
     /// held chunk to go on ([`Window`]).
     Credit(u64),
+    /// Events from Rust wait for the stem (`events.rs`).
+    Events,
     /// The app is quitting, or its last window closed.
     Stop,
 }
@@ -301,6 +303,11 @@ fn run(
     };
     let interrupt = js.interrupt();
     *slot.lock().unwrap() = Some(interrupt.clone());
+    // Before any of the server code runs, so that its `on()` has a sink.
+    let wake = me.clone();
+    let events = api.events_sink(true, move || {
+        let _ = wake.send(Message::Events);
+    });
     // Stopped before the interrupt was there to find (`Stem::stop`): the
     // entry, which may never return, does not run at all.
     if stopping.load(Ordering::SeqCst) {
@@ -373,6 +380,11 @@ fn run(
                 None => deliver(&js, request, &mut pending),
             },
             Some(Message::Answer(id, result)) => js.resolve_call(id, result),
+            Some(Message::Events) => {
+                for event in events.take() {
+                    js.deliver("event", &event);
+                }
+            }
             Some(Message::Storage(changes)) => {
                 js.deliver("storage", &changes);
             }
@@ -454,7 +466,10 @@ fn handle_calls(
             return;
         }
         for call in calls {
-            if let Some(action) = call.name.strip_prefix("stem.") {
+            if call.name == "events.listen" {
+                // The stem's own events: its sink is here.
+                js.resolve_call(call.id, api.listen(&call.args, true));
+            } else if let Some(action) = call.name.strip_prefix("stem.") {
                 match respond(call.id, action, &call.args, pending) {
                     Answer::Now(result) => js.resolve_call(call.id, result),
                     Answer::Held => {}

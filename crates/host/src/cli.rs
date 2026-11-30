@@ -47,6 +47,7 @@ pub(crate) fn run(
     commands: Arc<Commands>,
     hooks: Vec<Hooks>,
 ) -> Result<(), String> {
+    let hub = commands.hub().clone();
     const USAGE: &str = "usage: calyx [--watch | --screenshot out.png] <dist> [WIDTHxHEIGHT]\n       calyx --bundle <dist> [out-dir] [--sign <identity>] [--notarize <keychain-profile>] [--update-key <file>] [--update-notes <text>]\n       calyx --compile <dist>\n       calyx --updater-keygen <private-key-file>\n       calyx --version";
 
     // Launched from Finder or the Dock: no arguments, the app is inside the bundle.
@@ -62,7 +63,7 @@ pub(crate) fn run(
             .and_then(Path::parent)
             .map(Path::to_owned);
         let permissions = app.manifest.permissions.clone();
-        return with_plugins(hooks, &permissions, Box::new(|| window(app, None)));
+        return with_plugins(hooks, &permissions, &hub, Box::new(|| window(app, None)));
     }
 
     if let [flag] = args
@@ -120,7 +121,7 @@ pub(crate) fn run(
             window(app, watch.then(|| Box::new(reload) as _))
         }
     };
-    with_plugins(hooks, &permissions, Box::new(body))
+    with_plugins(hooks, &permissions, &hub, Box::new(body))
 }
 
 /// `--compile <dist>`: the app's modules to bytecode, with this binary, so

@@ -14,11 +14,13 @@
 
 mod cli;
 mod command;
+mod events;
 mod hud;
 mod page;
 mod timers;
 
 pub use command::{App, Call, Plugin, Setup};
+pub use events::{Emitted, Events};
 
 #[doc(hidden)]
 pub mod api;

@@ -2,7 +2,7 @@
 import { run_timers, next_timer, run_frame, frame_pending, track_rejection, report_rejections, rejection_count } from './shims.js';
 import { mount as svelte_mount, unmount } from 'svelte';
 import renderer, { root, dispatch, take_batch, stats, keep_alive, host_hooks } from './renderer.js';
-import { settle_call } from './host-call.js';
+import { settle_call, deliver_event } from './host-call.js';
 import './web.js';
 
 /**
@@ -40,6 +40,8 @@ export { unmount, renderer, root };
 	frame_pending,
 	/** Answer a call the app made to the host (see host-call.js). */
 	resolve: settle_call,
+	/** An event from Rust, `[name, value]` as JSON (see host-call.js). */
+	event: deliver_event,
 	/**
 	 * The viewport size and the boxes that changed, `[id, x, y, width, height, …]`,
 	 * for the nodes the app measures. Only called once it has measured one.
