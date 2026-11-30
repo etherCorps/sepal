@@ -82,31 +82,26 @@ export function manifest(options, root, static_dir) {
 /**
  * The app's window in dev. The first call opens it; every later one reloads
  * it in place. Returns a function to call after each successful build.
+ *
+ * An app with `native/` runs its own host: built first (the window opens
+ * when it is), built again on every change to it or to a crate it has by
+ * path, and restarted when that changes the binary. A build that fails keeps
+ * the last good host running; one that never succeeded opens nothing. Both
+ * keep dev going until the next change.
  * @param {() => { root: string, out_dir: string, name: string | undefined }} project read at the first call
  */
 export function dev_window(project) {
 	/** @type {import('node:child_process').ChildProcess | null} */
 	let host = null;
 	let gave_up = false;
+	/** The app's own host, once there is one; `undefined` until the first call looks. @type {Promise<void> | null | undefined} */
+	let native;
+	/** The binary to start once the running host has quit, for a restart. @type {string | null} */
+	let next = null;
 
-	return () => {
-		if (gave_up) return;
-		if (host !== null) {
-			// The host reloads on every line it reads.
-			host.stdin?.write('reload\n');
-			return;
-		}
-
-		let bin;
-		try {
-			bin = find_host().path;
-		} catch (error) {
-			console.warn(`sepal: the app will not open: ${/** @type {Error} */ (error).message}`);
-			gave_up = true;
-			return;
-		}
+	/** Start the host on `bin`, out of a throwaway bundle on macOS. @param {string} bin */
+	const open = (bin) => {
 		const { root, out_dir, name } = project();
-
 		// macOS takes an app's name and Dock icon from the bundle it runs
 		// from, so in dev the host runs out of a throwaway one. It still
 		// loads the app from the build directory, not from the copy inside the bundle.
@@ -123,14 +118,107 @@ export function dev_window(project) {
 		}
 
 		const started = bin;
-		host = spawn(started, ['--watch', out_dir], { stdio: ['pipe', 'inherit', 'inherit'] });
-		host.on('error', (error) => {
+		const child = spawn(started, ['--watch', out_dir], { stdio: ['pipe', 'inherit', 'inherit'] });
+		host = child;
+		child.on('error', (error) => {
 			console.error(`sepal: cannot start ${started}: ${error.message}`);
 			process.exit(1);
 		});
-		// Closing the window ends the session. The other direction needs no
-		// code: when the build tool exits, the host's stdin closes and it quits.
-		host.on('exit', (code) => process.exit(code ?? 0));
+		// Closing the window ends the session, unless it closed for a new
+		// host. The other direction needs no code: when the build tool exits,
+		// the host's stdin closes and it quits.
+		child.on('exit', (code) => {
+			if (next === null) process.exit(code ?? 0);
+			const binary = next;
+			next = null;
+			open(binary);
+		});
+	};
+
+	/** Build native/ and keep it built, opening and restarting the window. @param {string} manifest */
+	const own_host = async (manifest) => {
+		const { announce, build, path_crates, tag_problem, toolchain_problem, watch_crates, written, VERSION } =
+			await import('./native.js');
+		const problem = tag_problem(manifest, VERSION) ?? toolchain_problem();
+		if (problem) {
+			console.error(problem);
+			process.exit(1);
+		}
+		let built_at = 0;
+		const run = async () => {
+			announce('dev');
+			const started = Date.now();
+			const built = await build(manifest, 'dev');
+			if ('error' in built) {
+				console.error(
+					`sepal: native/ did not build (${built.error}); ${host ? 'the window stays on the last host that did' : 'the app opens once it does'}. Save again to retry.`
+				);
+				return;
+			}
+			console.error(`sepal: native/ built in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+			process.env.SEPAL_HOST = built.binary;
+			const at = written(built.binary);
+			if (host === null) open(built.binary);
+			else if (at !== built_at) {
+				// A new binary: the page starts over on it.
+				next = built.binary;
+				host.stdin?.end();
+			}
+			built_at = at;
+		};
+		// One build at a time; a change during one builds again after it.
+		let building = Promise.resolve();
+		let again = false;
+		const rebuild = () => {
+			if (again) return;
+			again = true;
+			building = building
+				.then(() => {
+					again = false;
+					return run();
+				})
+				.catch((error) => console.error(`sepal: building native/ failed: ${error.message ?? error}`));
+		};
+		let stop = () => {};
+		const watch_all = async () => {
+			stop();
+			stop = watch_crates(await path_crates(manifest), (file) => {
+				// The crates by path may have changed with a manifest.
+				if (file.endsWith('Cargo.toml')) void watch_all();
+				rebuild();
+			});
+		};
+		await watch_all();
+		rebuild();
+		await building;
+	};
+
+	return () => {
+		if (gave_up) return;
+		if (host !== null) {
+			// The host reloads on every line it reads.
+			host.stdin?.write('reload\n');
+			return;
+		}
+		if (native === undefined) {
+			// SEPAL_HOST, when set, is the host to run, whatever native/ has.
+			const { root } = project();
+			const manifest = process.env.SEPAL_HOST ? null : join(root, 'native', 'Cargo.toml');
+			native = manifest && existsSync(manifest) ? own_host(manifest) : null;
+		}
+		// The window opens once the app's own host is built, on the build
+		// that is newest then.
+		if (native !== null) return;
+
+		let bin;
+		try {
+			bin = find_host().path;
+		} catch (error) {
+			console.warn(`sepal: the app will not open: ${/** @type {Error} */ (error).message}`);
+			gave_up = true;
+			return;
+		}
+		open(bin);
 	};
 }
 

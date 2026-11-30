@@ -3471,6 +3471,7 @@ dependencies = [
  "rquickjs",
  "rquickjs-sys",
  "semver",
+ "sepal-delay",
  "serde",
  "serde_json",
  "tar",
@@ -3479,6 +3480,15 @@ dependencies = [
  "vello_gpu",
  "wgpu-hal",
  "winit",
+]
+
+[[package]]
+name = "sepal-delay"
+version = "0.1.0"
+dependencies = [
+ "sepal",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
