@@ -1,4 +1,9 @@
 fn main() {
+    // sepal patch: the marker (PATCH.md, "The marker"). Tells the `sepal`
+    // crate's build script that this is Sepal's patched copy, and which
+    // revision of its patches: a number raised whenever anything in them
+    // changes.
+    println!("cargo:patched=3");
     cfg_aliases::cfg_aliases! {
         native: { not(target_arch = "wasm32") },
         send_sync: { any(

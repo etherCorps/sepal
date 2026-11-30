@@ -3469,11 +3469,14 @@ dependencies = [
  "png",
  "rfd",
  "rquickjs",
+ "rquickjs-sys",
  "semver",
  "serde_json",
  "tar",
  "ureq",
  "v8",
+ "vello_gpu",
+ "wgpu-hal",
  "winit",
 ]
 

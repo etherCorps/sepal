@@ -562,6 +562,17 @@ at the size when a change adds crates or features.
   `sepal patch` (as are the changes in the other patched copies) and
   described in `crates/blitz-dom/PATCH.md`. Do not
   edit anything else there, and do not run `cargo fmt` on it.
+- **A build without the patched copies stops on purpose.** Each of the five
+  patched crates has a marker: `links = "sepal-<crate>"` and a build script
+  that prints `cargo:patched=<revision>` ("The marker" in its PATCH.md).
+  `crates/host/build.rs` (`PATCHED`) checks all five, and a build against
+  a stock crate, or another release's copy, fails there, printing the
+  `[patch.crates-io]` lines to add. Change anything in a patched crate's
+  patches (add, drop or edit a change, or carry them over to a new
+  upstream version) and raise its revision by one in both places, in the
+  same commit. It is not a count: an edited change keeps the count. The
+  host depends on `rquickjs-sys`, `vello_gpu` and `wgpu-hal` directly for
+  this alone: `links` metadata reaches direct dependents only.
 - **Tailwind colours reach Blitz as `lab()`**, not sRGB. Anything that turns a
   computed colour into a string for another parser has to convert first.
 - **Two things use the network:** the updater (`updater.rs`, HTTPS only) and

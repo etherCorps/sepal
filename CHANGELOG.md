@@ -36,6 +36,12 @@ To move an app without SvelteKit:
 
 Also:
 
+- **The `sepal` crate refuses to build without Sepal's patched crates.**
+  Built against the stock `blitz-dom`, `anyrender_vello_hybrid`,
+  `vello_gpu`, `wgpu-hal` or `rquickjs-sys` from crates.io, it would lose
+  their fixes without a word; it now stops, printing the
+  `[patch.crates-io]` lines to add. For apps that build their own host
+  later; the prebuilt hosts do not change.
 - **The prebuilt hosts are a quarter smaller**, built with fat LTO in one
   codegen unit (the new `dist` profile) and as fast in the headless bench:
   darwin-arm64 18.5 MB, darwin-x64 20.4 MB, linux-arm64-gnu 22.2 MB,

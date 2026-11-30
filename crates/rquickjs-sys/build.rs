@@ -92,6 +92,11 @@ fn get_wasi_sdk_path() -> PathBuf {
 }
 
 fn main() {
+    // sepal patch: the marker (PATCH.md, "The marker"). Tells the `sepal`
+    // crate's build script that this is Sepal's patched copy, and which
+    // revision of its patches: a number raised whenever anything in them
+    // changes.
+    println!("cargo:patched=2");
     #[cfg(feature = "logging")]
     pretty_env_logger::init();
 

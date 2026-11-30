@@ -82,6 +82,29 @@ unchanged elsewhere. Empty command buffers turned out cheap; it is kept for
 the CPU it saves and because change 9 of anyrender_vello_hybrid was measured
 on top of it.
 
+## The marker
+
+A `sepal patch` of its own, not counted among the changes above. `build.rs`, upstream's, prints one more line:
+`cargo:patched=3`, the revision of the patches above. `Cargo.toml`
+gives the crate that build script and `links = "sepal-wgpu-hal"`, so the line
+reaches the `sepal` crate's build script as `DEP_SEPAL_WGPU_HAL_PATCHED`.
+`crates/host/build.rs` (`PATCHED`) checks it: a build against the stock
+crate from crates.io, which has neither, or against another release's
+copy, at another revision, stops there and names the `[patch.crates-io]`
+line to add. Without it, an app's own build (`native/`, which has to carry
+the patch lines itself) would quietly compile against the stock crate and
+lose every change above.
+
+**It changes with the patches.** Raise the revision by one whenever
+anything in the patches above changes: a change added, dropped or edited,
+or all of them carried over to a new upstream version when Blitz is
+upgraded. Set it in this crate's `build.rs` and in `crates/host/build.rs`,
+in the same commit. It is not the number of changes: an edited change
+keeps the count, and an app whose `sepal` resolves to a newer 0.x.y while
+its patch lines still point at an older tag would build against the old
+code without a word. The first revision, 3, was the count of changes on
+29 Nov 2026.
+
 ## Updating
 
 Do not edit anything else here, and do not run `cargo fmt` on the crate (the

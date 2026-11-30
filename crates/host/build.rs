@@ -2,9 +2,90 @@
 //! for more when it is linked; macOS and Linux give 8 MB. The JavaScript engine
 //! alone may use 4 MB (`src/js/quickjs.rs`), so ask for what the others have.
 //!
-//! It also tells the crate which target it is built for.
+//! It also tells the crate which target it is built for, and refuses to
+//! build it against the stock copies of the crates Sepal patches.
+
+/// Sepal's patched crates: name, `links` key, the revision of its patches
+/// this sepal expects, and the feature that brings it in (none: always).
+/// Each copy says it is Sepal's, and which revision of its patches it has,
+/// through its build script's metadata (`cargo:patched=N`, "The marker" in
+/// its PATCH.md). The stock crate from crates.io says nothing, and a build
+/// that would quietly lose the fixes, or use another release's, stops here
+/// instead, naming the `[patch.crates-io]` lines to add. A revision goes up
+/// by one whenever anything in that crate's patches changes, here and in
+/// its build script in the same commit: a change added, dropped or edited,
+/// or all of them carried over to a new upstream version.
+const PATCHED: [(&str, &str, u32, Option<&str>); 5] = [
+    ("blitz-dom", "sepal-blitz-dom", 15, None),
+    ("rquickjs-sys", "sepal-rquickjs-sys", 2, None),
+    (
+        "anyrender_vello_hybrid",
+        "sepal-anyrender-vello-hybrid",
+        12,
+        Some("window"),
+    ),
+    ("vello_gpu", "sepal-vello-gpu", 2, Some("window")),
+    ("wgpu-hal", "sepal-wgpu-hal", 3, Some("window")),
+];
+
+fn check_patches() {
+    let env_name = |text: &str| text.to_uppercase().replace('-', "_");
+    let mut missing = Vec::new();
+    let mut other = Vec::new();
+    for (name, links, revision, feature) in PATCHED {
+        if let Some(feature) = feature
+            && std::env::var_os(format!("CARGO_FEATURE_{}", env_name(feature))).is_none()
+        {
+            continue;
+        }
+        match std::env::var(format!("DEP_{}_PATCHED", env_name(links))) {
+            Ok(found) if found == revision.to_string() => {}
+            Ok(found) => other.push(format!(
+                "{name} is a patched copy at revision {found} where this sepal expects {revision}, from another release"
+            )),
+            Err(_) => missing.push(name),
+        }
+    }
+    if missing.is_empty() && other.is_empty() {
+        return;
+    }
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let repository = std::env::var("CARGO_PKG_REPOSITORY").unwrap_or_default();
+    let mut why = Vec::new();
+    if !missing.is_empty() {
+        why.push(format!(
+            "this build has the stock {} from crates.io, without the fixes the host depends on (each copy's PATCH.md, in {repository}, lists them)",
+            missing.join(", ")
+        ));
+    }
+    why.extend(other.iter().cloned());
+    let named: Vec<&str> = PATCHED
+        .iter()
+        .map(|(name, ..)| *name)
+        .filter(|name| {
+            missing.contains(name)
+                || other
+                    .iter()
+                    .any(|line| line.starts_with(&format!("{name} ")))
+        })
+        .collect();
+    // One line in cargo's summary; the lines to copy below it, as they are.
+    println!(
+        "cargo::error=sepal is not built against this release's patched copies of {} (the [patch.crates-io] lines to add are below)",
+        named.join(", ")
+    );
+    eprintln!(
+        "sepal needs Sepal's patched copies of the crates it patches: {}.\n\nAdd these lines to the Cargo.toml you build from (the one with your [package] or [workspace]):\n\n[patch.crates-io]",
+        why.join("; ")
+    );
+    for name in named {
+        eprintln!("{name} = {{ git = \"{repository}\", tag = \"v{version}\" }}");
+    }
+    std::process::exit(1);
+}
 
 fn main() {
+    check_patches();
     // The target this host is built for, which compiled modules record
     // (`src/bytecode.rs`): bytecode from another platform is not loaded.
     println!(
