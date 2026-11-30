@@ -24,6 +24,9 @@ const USAGE = `usage:
   sepal native build [--profile dev|dist]   build it (dev and bundle do this too); prints the binary
   sepal native update                       point native/ at this release of sepal
   sepal native clean                        remove the build cache every app on this machine shares
+  sepal add <name>…                         add a plugin (watch, or a package by its full name); anything
+                                            else is handed to \`sv add\`
+  sepal check                               check that the plugins, native/ and permissions agree, then svelte-check
 
 Build first with \`vite build\`. For dev, \`vite build --watch\` opens the app
 and reloads it on every save. With native/, run, screenshot, bundle and dev
@@ -95,21 +98,28 @@ function bundled(bin, dir) {
 	return join(bundle, 'Contents/MacOS', basename(bundle, '.app'));
 }
 
+/** The crate name for native/: from the app's id, else its package's name. */
+async function app_crate_name() {
+	const { load_config } = await import('./vite/app.js');
+	const { config } = await load_config(process.cwd(), { command: 'build', mode: 'production' });
+	/** @type {{ name?: string }} */
+	let pkg = {};
+	try {
+		pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+	} catch {}
+	const { crate_name } = await native_tools();
+	return { name: crate_name(config.app?.id, pkg.name), config };
+}
+
 /** `sepal native …`. @param {string[]} args @returns {Promise<never>} */
 async function native(args) {
-	const { build_or_exit, clean, crate_name, init, native_manifest, update_tag, VERSION } = await native_tools();
+	const { build_or_exit, clean, init, native_manifest, update_tag, VERSION } = await native_tools();
 	const manifest = native_manifest(process.cwd());
 	switch (args[0]) {
 		case 'init': {
-			const { load_config } = await import('./vite/app.js');
-			const { config } = await load_config(process.cwd(), { command: 'build', mode: 'production' });
-			/** @type {{ name?: string }} */
-			let pkg = {};
+			const { name } = await app_crate_name();
 			try {
-				pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-			} catch {}
-			try {
-				const written = init(process.cwd(), crate_name(config.app?.id, pkg.name));
+				const written = init(process.cwd(), name);
 				console.log(`sepal: wrote ${written.join(', ')}. \`vite build --watch\` builds it from now on.`);
 			} catch (error) {
 				fail(`sepal: ${/** @type {Error} */ (error).message}`);
@@ -159,6 +169,26 @@ const dist = args[0] !== undefined && !args[0].startsWith('--') ? args : ['dist'
 switch (command) {
 	case 'native':
 		await native(args);
+	case 'add': {
+		if (args.length === 0) fail(USAGE);
+		const { add } = await import('./vite/add.js');
+		try {
+			add(process.cwd(), args, { crate_name: (await app_crate_name()).name });
+		} catch (error) {
+			fail(`sepal: ${/** @type {Error} */ (error).message}`);
+		}
+		process.exit(0);
+	}
+	case 'check': {
+		const { check } = await import('./vite/add.js');
+		const { config } = await app_crate_name();
+		const problems = check(process.cwd(), /** @type {any} */ (config.permissions));
+		for (const problem of problems) console.error(`sepal: ${problem}`);
+		if (problems.length === 0) console.log('sepal: the plugins, native/ and permissions agree');
+		const svelte_check = resolve('node_modules/.bin/svelte-check');
+		const checked = existsSync(svelte_check) ? spawnSync(svelte_check, [], { stdio: 'inherit' }).status : 0;
+		process.exit(problems.length > 0 || checked !== 0 ? 1 : 0);
+	}
 	case 'run':
 		await own_host('dev');
 		start(bundled(calyx(), dist[0]), dist);

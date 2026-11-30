@@ -109,6 +109,8 @@ engine-v8 = ["dep:v8"]
 # (tests/native.rs). Not linked into calyx.
 [dev-dependencies]
 sepal-delay = { path = "../../examples/native/delay" }
+# The first plugin (tests/watch.rs).
+sepal-watch = { path = "../../plugins/watch" }
 
 [[bin]]
 name = "calyx"

@@ -9,7 +9,7 @@
 //! shell and run on the UI thread; see `SvelteDocument::host_work`.
 
 mod dialog;
-mod fs;
+pub(crate) mod fs;
 mod http;
 mod open;
 
@@ -61,6 +61,26 @@ pub enum Scope {
     Some(Vec<String>),
 }
 
+impl Scope {
+    /// `permissions.<name>` read as a scope: absent or `false`, `true`, or a
+    /// list of strings. A plugin's key scoped like `fs` is read the same way.
+    pub(crate) fn from_value(value: &Value, name: &str) -> Result<Self, String> {
+        match value {
+            Value::Null | Value::Bool(false) => Ok(Scope::None),
+            Value::Bool(true) => Ok(Scope::All),
+            Value::Array(entries) => entries
+                .iter()
+                .map(|entry| entry.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+                .map(Scope::Some)
+                .ok_or_else(|| format!("app.json: permissions.{name} must be a list of strings")),
+            _ => Err(format!(
+                "app.json: permissions.{name} must be true, false or a list"
+            )),
+        }
+    }
+}
+
 /// The `permissions` block of the app manifest.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Permissions {
@@ -92,23 +112,7 @@ impl Permissions {
     /// error: a typo here must not quietly turn into "allowed" or "not
     /// allowed".
     pub fn parse_claiming(block: &Value, claimed: &[&str]) -> Result<Self, String> {
-        let scope = |name: &str| -> Result<Scope, String> {
-            match &block[name] {
-                Value::Null | Value::Bool(false) => Ok(Scope::None),
-                Value::Bool(true) => Ok(Scope::All),
-                Value::Array(entries) => entries
-                    .iter()
-                    .map(|entry| entry.as_str().map(str::to_owned))
-                    .collect::<Option<Vec<_>>>()
-                    .map(Scope::Some)
-                    .ok_or_else(|| {
-                        format!("app.json: permissions.{name} must be a list of strings")
-                    }),
-                _ => Err(format!(
-                    "app.json: permissions.{name} must be true, false or a list"
-                )),
-            }
-        };
+        let scope = |name: &str| Scope::from_value(&block[name], name);
         let flag = |name: &str| -> Result<bool, String> {
             match &block[name] {
                 Value::Null => Ok(false),
@@ -166,7 +170,7 @@ pub struct Api {
     app_id: Option<String>,
     /// Paths the user chose in a dialog. Choosing a file is consent to use
     /// it, for as long as the app runs.
-    picked: Mutex<Vec<PathBuf>>,
+    picked: Arc<Mutex<Vec<PathBuf>>>,
     /// Response bodies that JavaScript has not read yet, by request id.
     bodies: Mutex<HashMap<u64, http::Body>>,
     next_body: Mutex<u64>,
@@ -194,7 +198,7 @@ impl Api {
         Self {
             permissions,
             app_id,
-            picked: Mutex::default(),
+            picked: Arc::default(),
             bodies: Mutex::default(),
             next_body: Mutex::new(1),
             cancels: Mutex::default(),
@@ -236,7 +240,17 @@ impl Api {
             &self.permissions,
             from_stem,
             self.events_of(from_stem),
+            self.folders(),
         )
+    }
+
+    /// What a plugin's command needs to check a path as `fs` does: the
+    /// app's id (for `data`) and what the user picked in a dialog.
+    fn folders(&self) -> fs::Folders {
+        fs::Folders {
+            app_id: self.app_id.clone(),
+            picked: self.picked.clone(),
+        }
     }
 
     /// The events of a new runtime of this app, the page's or the stem's,
@@ -368,6 +382,7 @@ impl Api {
                     &self.permissions,
                     from_stem,
                     self.events_of(from_stem),
+                    self.folders(),
                 )
                 .map(|(_, work)| work),
             "fs" => Ok(Box::new(move || fs::call(&api, &action, &args))),

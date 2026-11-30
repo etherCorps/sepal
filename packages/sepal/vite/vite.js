@@ -111,14 +111,11 @@ const PAGE = `<!doctype html>
  * - `window`: changing the window: minimise, maximise, decorations, close,
  *   drag. The title needs no permission.
  *
- * @typedef {{
- *   http?: boolean | string[],
- *   fs?: boolean | string[],
- *   dialog?: boolean,
- *   clipboard?: boolean,
- *   open?: boolean,
- *   window?: boolean
- * }} Permissions
+ * An interface (vite/permissions.d.ts, `sepal/permissions`), so that a
+ * plugin's package can add its key:
+ * `declare module 'sepal/permissions' { interface Permissions { … } }`.
+ *
+ * @typedef {import('./permissions.js').Permissions} Permissions
  */
 
 /**

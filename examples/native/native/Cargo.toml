@@ -11,6 +11,7 @@ publish = false
 sepal = { path = "../../../crates/host", features = ["screenshot"] }
 # A plugin kept in this repository, next to native/ (../delay).
 sepal-delay = { path = "../delay" }
+sepal-watch = { version = "0.1.0", path = "../../../plugins/watch" }
 
 # Sepal's patched crates, from the same release (each one's PATCH.md says
 # what it changes). Keep them: without them sepal stops the build and names

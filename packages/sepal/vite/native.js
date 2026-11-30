@@ -13,7 +13,7 @@
 // removed by the next build. `sepal native clean` removes them all.
 
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
@@ -72,7 +72,11 @@ export function crate_name(id, package_name) {
  */
 function source(native, version, crates) {
 	if (crates) {
-		return (dir) => `path = "${relative(native, join(resolve(crates), dir)).split(sep).join('/')}"`;
+		// Real paths at both ends: Cargo resolves a path from the real one
+		// (/tmp is /private/tmp on macOS).
+		const real = (/** @type {string} */ path) => (existsSync(path) ? realpathSync(path) : resolve(path));
+		const from = existsSync(native) ? real(native) : join(real(dirname(native)), 'native');
+		return (dir) => `path = "${relative(from, join(real(crates), dir)).split(sep).join('/')}"`;
 	}
 	return () => `git = "${REPOSITORY}", tag = "v${version}"`;
 }
