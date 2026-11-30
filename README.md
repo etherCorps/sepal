@@ -864,6 +864,60 @@ pnpm sepal native clean    # removes the build cache every app on this machine s
   what to install. `examples/native` is an app with a command and a plugin of
   its own.
 
+## Plugins
+
+A plugin is a Rust crate an app builds into its own host, and the npm
+package its JavaScript imports, in one folder and released together.
+
+```sh
+pnpm sepal add watch       # sepal-watch: its package, its crate in native/, its line, its key
+pnpm sepal check           # do the plugins, native/ and permissions agree? then svelte-check
+pnpm create sepal --plugin my-plugin   # start one of your own
+```
+
+- **`sepal add <name>`:** `watch` is Sepal's own (`sepal-watch`); short names
+  come from that fixed list only. Any other plugin is added by its package
+  name; anything that is not a plugin goes to `sv add`, so sv's add-ons
+  work as they do on any SvelteKit app. For a plugin, `sepal add`:
+  1. installs the package;
+  2. writes `native/` if there is none;
+  3. adds the crate to `native/Cargo.toml`;
+  4. writes `native/src/plugins.rs` again;
+  5. adds the plugin's key to `permissions` in `sepal.config.ts`, with its
+     default.
+- **A plugin's key** is its name, and its commands run only when the app
+  grants it. Its package adds the key to the config's type, so
+  `sepal.config.ts` accepts it.
+- **The template** has `init()` with one command, a `cargo test` that calls
+  it with `App::invoke` (no page needed), and the package side with the
+  `"sepal": { "plugin": … }` entry `sepal add` reads.
+
+### Watching files: `sepal-watch`
+
+```ts
+import { watch } from 'sepal-watch';
+const stop = await watch('notes', { dir: 'documents', recursive: true }, ({ changes, rescan, error }) => {
+	for (const { path, kind } of changes) console.log(kind, path); // 'create' | 'modify' | 'remove'
+});
+```
+
+- **`permissions.watch`** is scoped like `fs`: `true`, or a list of `data`,
+  `documents`, `downloads`, `desktop`, `home` and absolute paths, checked the
+  same way. A folder the user picked in a dialog may be watched outside that
+  list, but the key itself has to be there: `watch: []` means only what the
+  user picks.
+- **Each path comes once a batch, as what it became.** A save, whether an
+  editor writes a temporary file and renames it over the original or deletes
+  and writes again, is a `modify`. A temporary file is nothing.
+- **Batches:** however many changes come while the app is busy, they cost
+  one wake-up and one entry per path. Past 10,000 paths a batch is `{
+  rescan: true }`: read the folder again.
+- **No polling:** FSEvents on macOS, inotify on Linux, and nothing on a
+  timer.
+- **Linux's inotify limit** is one watch per folder. When it is reached,
+  the error says how to raise it: `sudo sysctl
+  fs.inotify.max_user_watches=524288`.
+
 ## Server code: the stem
 
 An app can have server code that runs inside it: on a second engine, on a
@@ -964,6 +1018,8 @@ packages/sepal/           sepal: the runtime, the preset and the command
   vite/page.js            what index.html and stylesheets may load: the app folder only
   vite/sveltekit.js       sepal/sveltekit: sepalKit(), which only says how to move
   vite/native.js          native/: init, the release check, the toolchain check, building it with cargo
+  vite/add.js             sepal add and sepal check: plugins into native/, keys into sepal.config.ts
+  vite/permissions.d.ts   the config's Permissions, an interface plugins add their keys to (sepal/permissions)
   vite/licenses.js        a host binary's THIRD-PARTY-LICENSES.txt, from cargo metadata
   cli.js                  the sepal command
   test/                   a host written in JS, for testing without Rust, and the preset's tests
@@ -1016,7 +1072,8 @@ examples/sveltekit/       a SvelteKit app: links, goto, load, back
 examples/tracker/         the Tracker, a SvelteKit app with shadcn-svelte (the benchmark app)
 examples/quakes/          live earthquake feeds on a map, a SvelteKit app made from the starter
 examples/stem/            the stem's tests' fixture: a page and a hand-built _server/
-examples/native/          an app with its own host: native/ (a command), delay/ (a plugin in a crate of its own)
+examples/native/          an app with its own host: native/ (a command), delay/ (a plugin in a crate of its own), sepal-watch
+plugins/watch/            sepal-watch: the crate (notify 8.2, FSEvents and inotify) and its npm package
 ```
 
 ## How it works

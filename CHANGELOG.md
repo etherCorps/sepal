@@ -62,6 +62,17 @@ Also:
   now the old one ends as `app.quit()` ends it (its stem stopped, its
   plugins torn down) before the new one starts, so the two never run at
   once.
+- **Plugins: `sepal add`, and the first one, `sepal-watch`.** `sepal add
+  watch` installs a plugin's package, adds its crate to `native/` and its
+  line to `native/src/plugins.rs`, and its key to `sepal.config.ts`; a name
+  that is not a plugin goes to `sv add`. `sepal check` says whether the
+  plugins, `native/` and `permissions` agree. `pnpm create sepal --plugin
+  <name>` starts a plugin of your own. `sepal-watch` watches files and
+  folders (`watch(path, { dir, recursive }, callback)`) under
+  `permissions.watch`, scoped like `fs`, with no polling: each path once a
+  batch, as what it became, and a save is a `modify`. The config's
+  `Permissions` type is now an interface a plugin's package adds its key to
+  (`sepal/permissions`).
 - **An app can build its own host: `native/`.** `sepal native init` writes
   a Rust crate that builds calyx with the app's own commands and plugins
   (`sepal::App`). With it, `vite build --watch` builds that host first and

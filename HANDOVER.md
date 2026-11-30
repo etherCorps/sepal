@@ -1758,6 +1758,87 @@ Also: remove then create is `modify`, so a save is never a delete or a new
 file; the parser and the editor are sepal's own dependencies; and the
 upstream issue for notify 9 is drafted for Shivam to file (in the PR).
 
+**Done (30 Nov, branch `watch`).** As designed above, with these changes:
+- **What a path became is decided against what the watch knows, not from
+  the order of events.** FSEvents' flags carry history, which a probe
+  showed:
+  - a plain append to a file made 4 s earlier came as created;
+  - a file renamed over got a created flag too;
+  - notify splits each FSEvent's flags in a fixed order.
+
+  No merge by event kind could tell a new file from a save on macOS. So
+  each watch lists what is under its folder when it starts (about a
+  hundred bytes a path), and events only mark paths as touched (`Pending`).
+  At `take`, each touched path is settled (`Known::settle`):
+  - known and there: `modify`;
+  - known and gone: `remove` (and what was inside it);
+  - new and there: `create`;
+  - new and gone: nothing.
+
+  It is the same on both platforms, and it gives the answered semantics:
+  - a save, renamed over or deleted and written again, is `modify`;
+  - an editor's temporary file is nothing;
+  - a file renamed in is `create` (the design had `modify` there).
+
+  Watchers that ship on FSEvents, Parcel's and chokidar's among them,
+  keep such a tree for the same reason.
+- **Plugins add their key to `sepal/permissions`, not `sepal/vite`.**
+  `tsc` emits `sepal/vite`'s `Permissions` from JSDoc as a type alias, and
+  an alias cannot be augmented (TS2300). The interface's own module can,
+  and `sepal/vite` uses it. Both forms were tried. `sepal/permissions`
+  is a types-only export of `vite/permissions.d.ts`, copied into `types/`
+  by `prepare`. `plugins/watch/types.check.ts` checks that `watch` type-
+  checks with the package and `tray` does not.
+- **`App::invoke(name, args, permissions)`,** new and public: one command
+  run as the page would call it, without a page. It is for a plugin's own
+  tests; the template's use it. Events need a document.
+- **`Call::allowed_path(path, dir)`** is `fs`'s check (`api::fs::allowed`,
+  `path_argument`, `Folders`), which `fs` now goes through too. For an app's
+  own command, with no key, any path is allowed. `Scope::from_value` reads a
+  plugin's key as `fs`'s.
+- **`watch.take` answers `{ changes, rescan, error }`,** and the package's
+  callback gets that batch.
+- **`sepal add`, for a name that is not first-party,** asks the registry
+  (`npm view <name> sepal`) whether it is a plugin, and only then installs
+  it; otherwise it runs `sv add`. A plugin whose package is not under
+  `node_modules` (this workspace's) is added by path, one from npm at its
+  version.
+- **The plugin template's `Cargo.toml` has calyx's dev profiles too,** so a
+  plugin's `cargo test` shares an app's build cache. With a warm cache, the
+  template's own test built and ran in 21 s.
+- **`SEPAL_CRATES` paths are made from real paths** (`create-sepal` and
+  `native init`): Cargo resolves from the real path, and on macOS `/tmp` is
+  `/private/tmp`.
+- **Measured:**
+  - One watcher open and nothing happening, on a process that only watches
+    (`/tmp/stemwork/wakes`, the kernel's per-process counters): notify
+    8.2.2 had 0 context switches in 20 s; notify 9.0.0 had 219, with 40
+    interrupt wake-ups.
+  - With the window: the same binary on `examples/native` (watcher open)
+    and on `examples/counter` (none), three 15 s samples each, about 78 and
+    80 context switches. The watcher adds nothing measurable.
+  - The window itself idles at about 5 context switches a second (7 to 12
+    interrupt wake-ups in 20 s), with or without a watcher. Worth a look
+    of its own, against invariant 7's "no wake-ups".
+  - A file written into the data folder updated the page in the window: one
+    turn, one op.
+- **Tests:**
+  - `crates/host/tests/watch.rs`, 7 tests, on both engines: the key and its
+    scope, `[]` as picks only, the arguments, one wake-up for a change,
+    the merging (busy writes, came and went, an editor's save, a removal),
+    `rescan` past 10,000 paths, idle turns with a watcher open, a watch
+    gone with its page, and `App::invoke`;
+  - `packages/sepal/test/add.test.js`: the config edit in its shapes,
+    `plugins.rs`, what `add` runs for ours, for others and for a fresh
+    install, and `check`;
+  - the template made with `SEPAL_CRATES` and its own `cargo test`.
+- **`examples/native`** has the watcher, added with `sepal add watch`. It
+  watches its data folder (`watch: ['data']`, `fs: ['data']` to make it):
+  `Documents` would bring macOS's privacy prompt.
+- **Not run:** Linux, so neither the inotify limit's message nor inotify's
+  events (the semantics do not depend on them); `sepal add` installing from
+  npm (nothing is published); a picked folder (tests must not open dialogs).
+
 #### 6. The prebuilt additions
 
 Add process, the settings store, OS info and locale, secrets and notifications

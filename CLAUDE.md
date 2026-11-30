@@ -115,15 +115,27 @@ at the size when a change adds crates or features.
   manifest, `compile_bytecode` and the dev window), `licenses.js` (a host
   binary's `THIRD-PARTY-LICENSES.txt`, from `cargo metadata`), `native.js`
   (an app's own host: `native init`, the release check, the toolchain
-  check, the cargo build, what dev watches), `head.js` and `bindings.js` (preprocessors for
+  check, the cargo build, what dev watches), `add.js` (`sepal add` and
+  `sepal check`: a plugin's crate into `native/`, `plugins.rs`, its key
+  into `sepal.config.ts`, edited in place with acorn, acorn-typescript and
+  magic-string), `permissions.d.ts` (the config's `Permissions`, an
+  interface plugins add their keys to through `sepal/permissions`: an alias
+  emitted from JSDoc cannot be augmented), `head.js` and `bindings.js` (preprocessors for
   what Svelte refuses), `sveltekit.js` (`sepalKit()`, a stub that throws the
   new setup; goes a release after 0.2.0-alpha.0). All of it runs in Node.
   `icon.png` is the Sepal icon for apps without one. Pages in `src/routes`
   are always a SvelteKit app: Sepal has no router of its own.
 - `packages/sepal/cli.js` — the `sepal` command. `packages/create/` —
-  `create-sepal`: the starter (`template/`, a SvelteKit app) and the
-  script that copies it. `pnpm run test:template` creates, checks, builds
-  and renders it.
+  `create-sepal`: the starter (`template/`, a SvelteKit app), the plugin
+  template (`plugin/`, `--plugin`: a crate and its npm package, with the
+  patch lines and calyx's dev profiles, and a `cargo test` on
+  `App::invoke`) and the script that copies them. `pnpm run test:template`
+  creates, checks, builds and renders the starter.
+- `plugins/watch/` — `sepal-watch`, the first plugin: the crate (notify
+  pinned at 8.2.2: 9.0's FSEvents backend wakes twice a second while a watch
+  is open) and its npm package (`watch()`), released together.
+  `tests/watch.rs` runs it through a dev-dependency of `crates/host`;
+  `types.check.ts` checks the key it adds to the config's type.
 - `packages/host/` — `@ethercorps/calyx`: no binaries, only `index.js`,
   which finds this machine's (`SEPAL_HOST` first, then the platform package
   resolved from calyx's own location) and throws, naming the package, when it
@@ -673,6 +685,14 @@ at the size when a change adds crates or features.
   makes `native init` write path lines, for this repository's examples;
   otherwise the lines name the tag `v<sepal's version>`, and another
   release's tag stops dev and `bundle` (`sepal native update`).
+- **A file watch decides what a path became when JavaScript takes it,**
+  against what the watch knows is there (`Known` in `plugins/watch`), not
+  from the order of the OS's events. FSEvents' flags carry history: a write
+  to a file made seconds earlier comes as created, and notify splits a
+  path's flags in a fixed order. Events only mark paths touched; one
+  `watch.changed` is sent per batch, counted as sent only on
+  `Emitted::Sent`, and `watch.take` empties the batch. No notify debouncer
+  and no polling watcher: they run on timers.
 - **Tests must not open dialogs, write the clipboard or open links.** They
   would act on the machine of whoever runs them.
 - **App settings live in `sepal.config.ts`**, loaded by the preset with
