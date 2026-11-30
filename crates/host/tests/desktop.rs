@@ -759,6 +759,8 @@ fn everything_is_refused_without_permission() {
         ("__api.window.close()", "window"),
         ("__api.os.info()", "os"),
         ("__api.os.env('HOME')", "os.env"),
+        ("__api.settings.get('theme')", "settings"),
+        ("__api.settings.set('theme', 'dark')", "settings"),
         (read.as_str(), "fs"),
         ("fetch('https://example.com')", "http"),
     ] {
@@ -896,6 +898,87 @@ fn locales_of_this_process() {
     if std::env::var_os("SEPAL_LOCALES_CHILD").is_some() {
         println!("LOCALES={}", json!(sepal::api::locales()));
     }
+}
+
+/// The settings are one JSON file, written whole and atomically on each
+/// change, read by Rust as the page reads it, and held to 1 MB.
+#[test]
+fn the_settings_are_a_file_the_apps_rust_shares() {
+    let dir = scratch("settings");
+    let file = dir.join("data/settings.json");
+    let dist = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/desktop/dist"
+    ));
+    // A host of its own each time: everything one `App` loads shares its
+    // store, as a dev reload does.
+    let open = |file: &Path| {
+        let host = sepal::App::new()
+            .command(
+                "put",
+                |call: &sepal::Call, (key, value): (String, Value)| {
+                    call.settings().set(&key, &value)
+                },
+            )
+            .command("read", |call: &sepal::Call, key: String| {
+                call.settings().get::<Value>(&key)
+            });
+        let mut app = host.load(dist).unwrap();
+        app.manifest.permissions = Permissions {
+            settings: true,
+            ..Default::default()
+        };
+        app.commands.keep_settings_in(file.to_owned());
+        let mut doc = SvelteDocument::for_app(&app).unwrap();
+        doc.layout(640, 520);
+        doc
+    };
+    let mut doc = open(&file);
+    let stored = || -> Value { serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap() };
+
+    // Nothing yet, and no file until a change.
+    assert_eq!(run(&mut doc, "__api.settings.get('theme')"), "undefined");
+    assert!(!file.exists());
+    run(&mut doc, "__api.settings.set('theme', 'dark')");
+    assert_eq!(stored(), json!({ "theme": "dark" }));
+    assert_eq!(
+        fs::read_dir(file.parent().unwrap()).unwrap().count(),
+        1,
+        "no temporary file left"
+    );
+    assert_eq!(
+        run(&mut doc, "__api.native.invoke('read', 'theme')"),
+        r#""dark""#
+    );
+    run(&mut doc, "__api.native.invoke('put', ['size', 14])");
+    assert_eq!(run(&mut doc, "__api.settings.get('size')"), "14");
+    // A stored null is not a missing setting; undefined removes.
+    run(&mut doc, "__api.settings.set('none', null)");
+    assert_eq!(run(&mut doc, "__api.settings.get('none')"), "null");
+    run(&mut doc, "__api.settings.set('none', undefined)");
+    assert_eq!(run(&mut doc, "__api.settings.get('none')"), "undefined");
+    assert_eq!(stored(), json!({ "theme": "dark", "size": 14 }));
+
+    // Past 1 MB: refused, and the file is as it was.
+    let refused = run(&mut doc, "__api.settings.set('big', 'x'.repeat(1100000))");
+    assert!(refused.contains("over the limit of 1048576"), "{refused}");
+    assert_eq!(stored(), json!({ "theme": "dark", "size": 14 }));
+
+    // Read from the file by a store that starts afresh.
+    let mut again = open(&file);
+    assert_eq!(
+        run(&mut again, "__api.settings.all()"),
+        json!({ "size": 14, "theme": "dark" }).to_string()
+    );
+
+    // A file that is not a JSON object is an error, and is left alone.
+    let broken = dir.join("broken/settings.json");
+    fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    fs::write(&broken, "[1]").unwrap();
+    let mut doc = open(&broken);
+    let error = run(&mut doc, "__api.settings.set('theme', 'dark')");
+    assert!(error.contains("is not a JSON object"), "{error}");
+    assert_eq!(fs::read_to_string(&broken).unwrap(), "[1]");
 }
 
 /// With permission, the window and clipboard calls reach the shell. There is

@@ -17,10 +17,12 @@ mod command;
 mod events;
 mod hud;
 mod page;
+mod settings;
 mod timers;
 
 pub use command::{App, Call, Plugin, Setup};
 pub use events::{Emitted, Events};
+pub use settings::Settings;
 
 #[doc(hidden)]
 pub mod api;

@@ -2224,7 +2224,51 @@ Built as designed:
   workflow's host job next runs.
 - **Tests:** the refusal lines (`os`, `os.env`) in desktop.rs and the
   stem's; `the_system_and_the_environment_variables_listed`;
-  `the_stem_has_the_locales`; the strict reading of the key.
+  `the_stem_has_navigator`; the strict reading of the key;
+  `linux_locales_from_the_environment` (Linux only: a child process with
+  `LANG`, `LC_ALL` and `LANGUAGE` set).
+
+##### 6.2 `settings` (30 Nov, branch `settings`)
+
+Built as designed, with one difference: `Settings::all()` returns a
+`Result`, as `get` does, since reading the file can fail.
+- **The store** (`src/settings.rs`): one per `App`, in `Commands` next
+  to the hub, so the page, the stem, Rust and a dev reload share it. The
+  file is `settings.json` in the data directory; `cli.rs` gives it from
+  the app's id when the app starts, and nothing is read until the first
+  use. A change is refused past 1 MB; otherwise it is written (a
+  temporary file, `sync_all`, renamed over) and only then put in memory
+  and broadcast, all under the store's lock. A change to the value it
+  already has writes nothing and sends nothing. A file that is not a JSON
+  object is an error, and is left as it is: it may be the user's to
+  recover.
+- **JavaScript:** `settings.get`, `set`, `remove`, `all` under
+  `permissions.settings`, on a worker thread. `get` answers `{ value }` or
+  `{}`, so a stored `null` and a missing key differ; `set(key,
+  undefined)` removes, as JSON drops it. `onChange((key, value))` is
+  `on('settings.change')`; listening needs the key as well. On a drop
+  notice it is called with `key` null: read `all()` again.
+- **Rust:** `Call::settings()` and `Setup::settings()`, a `Settings`
+  handle (`get::<T>`, `set`, `remove`, `all`), with no key. A change
+  from Rust reaches every runtime that listens, the caller's included;
+  one from a runtime reaches the others (`Hub::broadcast` with
+  `except`).
+- **Tests never touch the real data directory:** `Commands::keep_settings_in`
+  and `App::keep_settings_in` (hidden) give the file first, and the first
+  place given wins.
+- **Size:** the release host on darwin-arm64 went from 18,983,376 (`os`'s
+  head) to 19,032,992 bytes (+49,616: the `__TEXT` segment grew by three
+  16 KB pages). The code is about 35 KB of it (`__text` +33,108,
+  `__cstring` +1,144, `__const` +592), over the 20 KB estimated: serde's
+  generic code for the store's `get::<T>` and `set`, and the pretty
+  printer the file is written with. linux-x64-gnu at the next release.
+- **Tests:** the refusal lines (page and stem), and the listening one;
+  `the_settings_are_a_file_the_apps_rust_shares` (the file, the atomic
+  write, a stored `null`, removal, the 1 MB bound, a fresh store reading
+  the file, a broken file left alone);
+  `settings_changes_reach_the_other_runtimes` (page to stem, stem to page,
+  Rust to both, a removal, neither hearing its own);
+  `setups_run_before_the_app_and_teardowns_after` (a setup's write).
 
 #### 7. Publish the `sepal` crate
 

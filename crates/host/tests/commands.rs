@@ -456,12 +456,19 @@ fn setups_run_before_the_app_and_teardowns_after() {
         dir.display().to_string(),
     ];
 
-    App::new()
+    let app = App::new()
         .plugin(plugin("first", false))
         .plugin(plugin("second", false))
-        .run_args(&args)
-        .unwrap();
+        // A setup has the app's settings, the store the page reads.
+        .plugin(Plugin::new("third").setup(|setup| setup.settings().set("set up", &true)));
+    let settings = dir.join("data/settings.json");
+    app.keep_settings_in(settings.clone());
+    app.run_args(&args).unwrap();
     assert!(shot.is_file(), "the app ran between them");
+    assert_eq!(
+        fs::read_to_string(&settings).unwrap(),
+        "{\n  \"set up\": true\n}"
+    );
     assert_eq!(
         *log.lock().unwrap(),
         [

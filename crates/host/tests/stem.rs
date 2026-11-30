@@ -279,6 +279,7 @@ fn the_stem_is_refused_what_the_manifest_does_not_allow() {
     says("window", "changing the window is not allowed");
     says("clipboard", "using the clipboard is not allowed");
     says("os", "reading the system's details is not allowed");
+    says("settings", "using the app's settings is not allowed");
     says("network", "a request to https://example.com is not allowed");
     says("node:fs", "there is no Node here");
     says("page module", "server code loads only from _server/");

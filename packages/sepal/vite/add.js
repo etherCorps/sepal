@@ -24,7 +24,7 @@ import { init, native_manifest, tag_problem, VERSION } from './native.js';
 export const FIRST_PARTY = /** @type {Record<string, string>} */ ({ watch: 'sepal-watch' });
 
 /** The keys the host reads itself (`BUILT_IN` in crates/host/src/api/mod.rs). */
-const BUILT_IN = ['http', 'fs', 'dialog', 'clipboard', 'open', 'window', 'os'];
+const BUILT_IN = ['http', 'fs', 'dialog', 'clipboard', 'open', 'window', 'os', 'settings'];
 
 /** @typedef {{ crate: string, init: string, permission: { key: string, default?: unknown } }} PluginInfo */
 
