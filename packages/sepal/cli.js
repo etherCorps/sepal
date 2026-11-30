@@ -23,6 +23,7 @@ const USAGE = `usage:
   sepal native init                         write native/: the app's own host, in Rust
   sepal native build [--profile dev|dist]   build it (dev and bundle do this too); prints the binary
   sepal native update                       point native/ at this release of sepal
+  sepal native clean                        remove the build cache every app on this machine shares
 
 Build first with \`vite build\`. For dev, \`vite build --watch\` opens the app
 and reloads it on every save. With native/, run, screenshot, bundle and dev
@@ -96,7 +97,7 @@ function bundled(bin, dir) {
 
 /** `sepal native …`. @param {string[]} args @returns {Promise<never>} */
 async function native(args) {
-	const { build_or_exit, crate_name, init, native_manifest, update_tag, VERSION } = await native_tools();
+	const { build_or_exit, clean, crate_name, init, native_manifest, update_tag, VERSION } = await native_tools();
 	const manifest = native_manifest(process.cwd());
 	switch (args[0]) {
 		case 'init': {
@@ -130,6 +131,9 @@ async function native(args) {
 			);
 			process.exit(0);
 		}
+		case 'clean':
+			console.log(`sepal: removed ${clean()}. The next build of any app's native/ compiles everything again.`);
+			process.exit(0);
 		default:
 			fail(USAGE);
 	}

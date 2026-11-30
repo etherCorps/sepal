@@ -146,7 +146,7 @@ export function dev_window(project) {
 		}
 		let built_at = 0;
 		const run = async () => {
-			announce('dev');
+			announce(manifest, 'dev');
 			const started = Date.now();
 			const built = await build(manifest, 'dev');
 			if ('error' in built) {

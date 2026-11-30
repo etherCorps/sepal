@@ -5,16 +5,19 @@
 // (HANDOVER, step 4), and crates/host/tests/native.rs runs its plugin.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
 	PATCHED,
 	REPOSITORY,
 	VERSION,
+	clean,
+	compiler_dir,
 	crate_name,
 	init,
 	init_files,
+	prune,
 	tag_problem,
 	toolchain_problem,
 	update_tag,
@@ -107,6 +110,33 @@ try {
 	await sleep(400);
 	assert.equal(changes.length, 1, `one rebuild for a burst: ${changes}`);
 	stop();
+
+	// The shared build directory: one subdirectory per compiler.
+	assert.equal(
+		compiler_dir('rustc 1.95.0 (59807616e 2026-04-14)\nbinary: rustc\ncommit-hash: 59807616e1b1c3c7c5e2a0d8c3b8b0f6d8f9b2a1\nrelease: 1.95.0\n'),
+		'rustc-1.95.0-59807616e'
+	);
+	assert.equal(compiler_dir(''), 'rustc-unknown-unknown');
+	// Another compiler's, unused for 30 days, goes; a recent one, the one in
+	// use and anything not ours stay.
+	const base = join(scratch, 'cache');
+	const day = 24 * 60 * 60 * 1000;
+	for (const dir of ['rustc-1.90.0-aaaaaaaaa', 'rustc-1.94.0-bbbbbbbbb', 'rustc-1.95.0-ccccccccc', 'someone-else']) {
+		mkdirSync(join(base, dir), { recursive: true });
+		writeFileSync(join(base, dir, '.sepal-used'), '');
+	}
+	const old_time = new Date(Date.now() - 31 * day);
+	for (const dir of ['rustc-1.90.0-aaaaaaaaa', 'rustc-1.95.0-ccccccccc', 'someone-else']) {
+		utimesSync(join(base, dir, '.sepal-used'), old_time, old_time);
+		utimesSync(join(base, dir), old_time, old_time);
+	}
+	assert.deepEqual(prune(base, 'rustc-1.95.0-ccccccccc'), ['rustc-1.90.0-aaaaaaaaa']);
+	assert.ok(existsSync(join(base, 'rustc-1.94.0-bbbbbbbbb')), 'used 0 days ago');
+	assert.ok(existsSync(join(base, 'rustc-1.95.0-ccccccccc')), 'in use');
+	assert.ok(existsSync(join(base, 'someone-else')), 'not ours');
+	// `sepal native clean`: all of it.
+	assert.match(clean({ ...process.env, SEPAL_CARGO_DIR: base }), /cache/);
+	assert.ok(!existsSync(base));
 
 	console.log('native: ok');
 } finally {

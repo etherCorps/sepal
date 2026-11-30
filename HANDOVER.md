@@ -1460,6 +1460,14 @@ above, with these notes:
     JavaScript edit reloads without cargo, on the same pid.
   - `sepal bundle` gives a `Native.app` whose notices list `sepal-delay`,
     and whose signature verifies.
+- **The cache is kept per compiler** (Shivam, 30 Nov: cargo keys its
+  artifacts by rustc version, so every toolchain update added about 5 GB
+  and nothing removed the old ones). Each compiler gets a subdirectory
+  (`rustc-1.95.0-59807616e`, from `rustc -vV` run in `native/`, so a
+  rust-toolchain file there counts). Each build touches a stamp in its own
+  and removes the other compilers' that no build has used for 30 days. A
+  `CARGO_BUILD_BUILD_DIR` the user set is left alone. `sepal native clean`
+  removes the whole cache.
 - **Not run:** Linux; an app outside this repository, whose lines name a
   git tag, which needs a release with steps 2 to 4 in it; `pnpm create
   sepal` followed by `native init` (the starter is unchanged).

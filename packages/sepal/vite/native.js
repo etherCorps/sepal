@@ -6,12 +6,16 @@
 //
 // Every app on a machine shares one Cargo build directory (`cargo_dir()`),
 // so Blitz, Stylo and wgpu compile once per profile; each app's own binary
-// goes to its own target directory, `node_modules/.sepal/native`.
+// goes to its own target directory, `node_modules/.sepal/native`. Cargo
+// keys what it builds by the compiler, so each compiler gets a subdirectory
+// of its own (`rustc-<release>-<commit>`, about 5 GB with both profiles):
+// a Rust update starts a new one, and one no build has used for 30 days is
+// removed by the next build. `sepal native clean` removes them all.
 
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 export const REPOSITORY = 'https://github.com/etherCorps/sepal';
 
@@ -33,7 +37,13 @@ export function native_manifest(root) {
 	return existsSync(manifest) ? manifest : null;
 }
 
-/** The build directory every app on this machine shares. */
+/** How long another compiler's build directory is kept unused. */
+const KEEP_DAYS = 30;
+
+/** Touched by every build in a compiler's build directory: when it was last used. */
+const STAMP = '.sepal-used';
+
+/** The build directory every app on this machine shares: one subdirectory per compiler. */
 export function cargo_dir(env = process.env) {
 	if (env.SEPAL_CARGO_DIR) return resolve(env.SEPAL_CARGO_DIR);
 	if (process.platform === 'darwin') return join(homedir(), 'Library/Caches/sepal/cargo');
@@ -162,10 +172,65 @@ export function update_tag(manifest, version) {
 	return changed;
 }
 
-/** @param {string} command @param {string[]} args @param {NodeJS.ProcessEnv} env */
-function works(command, args, env) {
-	const done = spawnSync(command, args, { encoding: 'utf8', env });
+/** @param {string} command @param {string[]} args @param {NodeJS.ProcessEnv} env @param {string} [cwd] */
+function works(command, args, env, cwd) {
+	const done = spawnSync(command, args, { encoding: 'utf8', env, cwd });
 	return done.error || done.status !== 0 ? null : done.stdout;
+}
+
+/**
+ * The subdirectory for a compiler, from `rustc -vV`: `rustc-1.95.0-59807616e`.
+ * The commit tells nightlies of one release apart.
+ * @param {string} verbose
+ */
+export function compiler_dir(verbose) {
+	const field = (/** @type {string} */ name) => verbose.match(new RegExp(`^${name}: (.+)$`, 'm'))?.[1].trim();
+	return `rustc-${field('release') ?? 'unknown'}-${(field('commit-hash') ?? 'unknown').slice(0, 9)}`;
+}
+
+/**
+ * The build directory for `native/`: the shared one's subdirectory for the
+ * compiler cargo uses there (rustup picks it from the directory, with its
+ * rust-toolchain file).
+ * @param {string} manifest @param {NodeJS.ProcessEnv} [env]
+ */
+export function build_dir(manifest, env = process.env) {
+	return join(cargo_dir(env), compiler_dir(works('rustc', ['-vV'], env, dirname(manifest)) ?? ''));
+}
+
+/**
+ * Remove the other compilers' build directories that no build has used for
+ * 30 days. Only `rustc-*` directories: nothing else in `base` is ours.
+ * @param {string} base @param {string} keep the one in use @param {number} [now]
+ * @returns {string[]} what was removed
+ */
+export function prune(base, keep, now = Date.now()) {
+	/** @type {string[]} */
+	const removed = [];
+	let entries;
+	try {
+		entries = readdirSync(base, { withFileTypes: true });
+	} catch {
+		return removed;
+	}
+	for (const entry of entries) {
+		if (!entry.isDirectory() || !entry.name.startsWith('rustc-') || entry.name === keep) continue;
+		const dir = join(base, entry.name);
+		const used = existsSync(join(dir, STAMP)) ? statSync(join(dir, STAMP)).mtimeMs : statSync(dir).mtimeMs;
+		if (now - used > KEEP_DAYS * 24 * 60 * 60 * 1000) {
+			rmSync(dir, { recursive: true, force: true });
+			removed.push(entry.name);
+		}
+	}
+	return removed;
+}
+
+/** `sepal native clean`: the whole shared directory, every compiler's. @returns {string} what was removed */
+export function clean(env = process.env) {
+	const base = cargo_dir(env);
+	const size = works('du', ['-sh', base], env)?.split('\t')[0];
+	rmSync(base, { recursive: true, force: true });
+	return size ? `${base} (${size})` : base;
 }
 
 /**
@@ -212,9 +277,8 @@ export function toolchain_problem(env = process.env) {
 	);
 }
 
-/** Whether this machine has built a host before: the first build compiles everything. */
-export function first_build(env = process.env) {
-	const dir = cargo_dir(env);
+/** Whether this compiler has built a host here before: the first build compiles everything. @param {string} dir */
+function first_build(dir) {
 	return !existsSync(join(dir, 'debug')) && !existsSync(join(dir, 'dist'));
 }
 
@@ -238,7 +302,7 @@ export function build(manifest, profile) {
 		// Diagnostics as cargo prints them, on stderr; on stdout, the binary's path.
 		'--message-format=json-render-diagnostics'
 	];
-	const env = { ...process.env, CARGO_BUILD_BUILD_DIR: process.env.CARGO_BUILD_BUILD_DIR ?? cargo_dir() };
+	const env = { ...process.env, CARGO_BUILD_BUILD_DIR: process.env.CARGO_BUILD_BUILD_DIR ?? shared(manifest) };
 	return new Promise((done) => {
 		const cargo = spawn('cargo', args, { stdio: ['ignore', 'pipe', 'inherit'], env });
 		/** @type {string | null} */
@@ -334,7 +398,7 @@ export async function build_or_exit(manifest, profile) {
 		console.error(problem);
 		process.exit(1);
 	}
-	announce(profile);
+	announce(manifest, profile);
 	const started = Date.now();
 	const built = await build(manifest, profile);
 	if ('error' in built) {
@@ -346,13 +410,29 @@ export async function build_or_exit(manifest, profile) {
 	return built.binary;
 }
 
-/** The line before a build, and what a first one costs. @param {'dev' | 'dist'} profile */
-export function announce(profile) {
+/**
+ * The shared build directory for `native/`, made ready: its compiler's
+ * subdirectory, stamped as used now, with other compilers' unused ones
+ * removed. A `CARGO_BUILD_BUILD_DIR` the user set is theirs to manage.
+ * @param {string} manifest
+ */
+function shared(manifest) {
+	const dir = build_dir(manifest);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, STAMP), `${new Date().toISOString()}\n`);
+	const removed = prune(dirname(dir), basename(dir));
+	if (removed.length > 0) console.error(`sepal: removed builds no compiler here has used for ${KEEP_DAYS} days: ${removed.join(', ')}`);
+	return dir;
+}
+
+/** The line before a build, and what a first one costs. @param {string} manifest @param {'dev' | 'dist'} profile */
+export function announce(manifest, profile) {
 	console.error(`sepal: building native/ (${profile} profile)`);
-	if (first_build()) {
+	const dir = process.env.CARGO_BUILD_BUILD_DIR ?? build_dir(manifest);
+	if (first_build(dir)) {
 		console.error(
-			`sepal: the first build on this machine compiles Blitz, Stylo and wgpu, once per profile, and takes several\n` +
-				`minutes; later builds, of this app or another, take seconds. They share ${cargo_dir()}.`
+			`sepal: the first build with this Rust compiler compiles Blitz, Stylo and wgpu, once per profile, and takes\n` +
+				`several minutes; later builds, of this app or another, take seconds. They share ${dir}.`
 		);
 	}
 }

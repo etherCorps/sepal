@@ -833,6 +833,7 @@ pnpm dev                   # vite build --watch: builds native/ too, then opens 
 pnpm sepal native build    # the same build on its own (prints the binary)
 pnpm bundle                # vite build && sepal bundle: builds native/ for the release
 pnpm sepal native update   # after upgrading sepal: points native/ at the new release
+pnpm sepal native clean    # removes the build cache every app on this machine shares
 ```
 
 - **`native/Cargo.toml`** takes `sepal` and Sepal's five patched crates from
@@ -847,10 +848,14 @@ pnpm sepal native update   # after upgrading sepal: points native/ at the new re
   before, without cargo. A build that fails keeps the last good host running.
 - **`sepal bundle`** builds with `dist`, as calyx is built, and puts the
   notices of everything in that binary, plugins included, in the bundle.
-- **Every app on the machine shares one build directory**
+- **Every app on the machine shares one build cache**
   (`~/Library/Caches/sepal/cargo`, `~/.cache/sepal/cargo` on Linux;
   `SEPAL_CARGO_DIR` moves it), so a second app mostly links. Each app's own
-  binary is in its `node_modules/.sepal/native`.
+  binary is in its `node_modules/.sepal/native`. The cache has a directory
+  per Rust compiler, about 5 GB with both profiles (3.9 GB for `dev`, 1.4 GB
+  for `dist` on macOS). A Rust update starts a new one, and the next build
+  removes any other that no build has used for 30 days. `sepal native
+  clean` removes it all.
 - **The host and the JavaScript are released together:** a `native/` that
   names another release's tag stops dev and `bundle` until `sepal native
   update`. `SEPAL_HOST`, when set, is the host to run, and nothing is built.

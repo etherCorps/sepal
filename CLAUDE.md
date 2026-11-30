@@ -665,7 +665,11 @@ at the size when a change adds crates or features.
   `native/`. Every app shares one Cargo build directory
   (`CARGO_BUILD_BUILD_DIR`, `cargo_dir()`), each its binary in its own
   `node_modules/.sepal/native`: one shared target directory would let two
-  apps overwrite each other's `target/debug/<name>`. `SEPAL_CRATES=<repo>/crates`
+  apps overwrite each other's `target/debug/<name>`. The build directory is
+  one subdirectory per compiler (`rustc-<release>-<commit>`, from `rustc
+  -vV` run in `native/`, about 5 GB each), stamped by each build; a build
+  removes the other compilers' that are unused for 30 days, and `sepal
+  native clean` removes the cache. `SEPAL_CRATES=<repo>/crates`
   makes `native init` write path lines, for this repository's examples;
   otherwise the lines name the tag `v<sepal's version>`, and another
   release's tag stops dev and `bundle` (`sepal native update`).

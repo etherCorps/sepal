@@ -70,7 +70,9 @@ Also:
   Cargo build directory, so the first build takes minutes and the next app's
   seconds. It needs Rust 1.91 or later; without it, dev says what to install.
   `sepal native update` moves `native/` to a new release of sepal, which dev
-  and `bundle` ask for when it names an older one.
+  and `bundle` ask for when it names an older one. The shared cache is about
+  5 GB per Rust compiler; a build removes another compiler's after 30 days
+  unused, and `sepal native clean` removes it all.
 - **Every `.app` carries the third-party notices.** `sepal bundle` put the
   host binary in the bundle without `THIRD-PARTY-LICENSES.txt`, which the
   licences of the crates inside it ask to travel with it (Stylo's, MPL-2.0,
