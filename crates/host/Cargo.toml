@@ -105,6 +105,11 @@ screenshot = ["dep:blitz-paint", "dep:anyrender", "dep:anyrender_vello_cpu", "de
 engine-v8 = ["dep:v8"]
 
 # The prebuilt host is named calyx; the library stays `sepal` for tests and examples.
+# examples/native's plugin, a crate of its own that depends on this one
+# (tests/native.rs). Not linked into calyx.
+[dev-dependencies]
+sepal-delay = { path = "../../examples/native/delay" }
+
 [[bin]]
 name = "calyx"
 path = "src/main.rs"

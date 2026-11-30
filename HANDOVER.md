@@ -1143,6 +1143,339 @@ rule: listening for a plugin's events needs its key.
 builds and runs through the CLI. Record two times: the cold build, and the build of a
 second app with the same versions on the shared target directory.
 
+##### Design (30 Nov, branch `native-cli`)
+
+This sets what app authors type and what their `native/` folder holds.
+Shivam's answers to the five questions are at the end; his three changes are
+written into the design here.
+
+**What an author types:**
+
+```sh
+pnpm sepal native init     # writes native/
+pnpm dev                   # vite build --watch: builds native/ too, then opens the window
+pnpm sepal native build    # the same build, on its own: errors, CI (prints the binary's path)
+pnpm sepal native update   # after upgrading sepal: points native/ at this release
+pnpm bundle                # vite build && sepal bundle: builds native/ with `dist`
+```
+
+An app without `native/` changes in nothing.
+
+**`sepal native init`** stops if `native/` exists. It writes three files.
+The crate name comes from the app's `id` in `sepal.config.ts` (`app.sepal.tracker`
+becomes `app-sepal-tracker`; without an `id`, from package.json's `name`).
+
+`native/Cargo.toml`:
+
+```toml
+# This app's own host: everything calyx does, plus the commands and plugins in
+# src/. `pnpm dev` and `sepal bundle` build it; `sepal native build` on its own.
+[package]
+name = "app-sepal-tracker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sepal = { git = "https://github.com/etherCorps/sepal", tag = "v0.2.0-alpha.1", features = ["screenshot"] }
+
+# Sepal's patched crates, from the same release (see each one's PATCH.md).
+# Keep them: without them sepal stops the build and says what is missing.
+[patch.crates-io]
+blitz-dom = { git = "https://github.com/etherCorps/sepal", tag = "v0.2.0-alpha.1" }
+anyrender_vello_hybrid = { git = "https://github.com/etherCorps/sepal", tag = "v0.2.0-alpha.1" }
+vello_gpu = { git = "https://github.com/etherCorps/sepal", tag = "v0.2.0-alpha.1" }
+wgpu-hal = { git = "https://github.com/etherCorps/sepal", tag = "v0.2.0-alpha.1" }
+rquickjs-sys = { git = "https://github.com/etherCorps/sepal", tag = "v0.2.0-alpha.1" }
+
+# Cargo reads profiles from this file only, so these are calyx's own.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2
+[profile.release]
+lto = "thin"
+strip = true
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+```
+
+- **The tag is the CLI's own version** (`v` + sepal's package version). The
+  release workflow tags every release, and the patch guard (step 1) stops a
+  build whose patch lines name another release's copies. `features =
+  ["screenshot"]` is what calyx ships with, so `sepal screenshot` and
+  `drive` work on an app's own host too.
+- **The profiles have to be in this file:** Cargo ignores a dependency's
+  profiles, and without them a dev build of Stylo is unoptimised and the
+  bundle is not the size calyx is.
+- **Until step 7 publishes the crate,** `sepal` comes from the same tag as
+  the patches (question 4). Afterwards init writes `sepal = { version =
+  "=0.x.y", features = ["screenshot"] }` and keeps the patch lines on the tag.
+
+`native/src/main.rs`, the app's own; init never touches it again:
+
+```rust
+//! This app's own host. JavaScript calls a command with `invoke('hello',
+//! 'world')` from `sepal/native`; see https://github.com/etherCorps/sepal.
+mod plugins;
+
+fn main() -> std::process::ExitCode {
+    plugins::add(sepal::App::new())
+        .command("hello", |_call: &sepal::Call, name: String| Ok(format!("Hello, {name}!")))
+        .run()
+}
+```
+
+`native/src/plugins.rs`, the CLI's: it says so on its first line, and step 5's
+`sepal add` rewrites it from the plugins the app has. Until then:
+
+```rust
+// Written by `sepal add`: it lists the app's plugins, and is written again
+// when one is added or removed. Edits here are lost.
+pub fn add(app: sepal::App) -> sepal::App {
+    app
+}
+```
+
+**Building** (`packages/sepal/vite/native.js`, used by the Vite plugin and
+the CLI alike):
+- **Found by** `<project>/native/Cargo.toml`, the project being Vite's root
+  in dev and the working directory for `sepal run`, `screenshot` and
+  `bundle`. A `SEPAL_HOST` already set wins: then nothing is built.
+- **Built with** `cargo build --manifest-path native/Cargo.toml --profile
+  <dev|dist> --target-dir node_modules/.sepal/native`, with
+  `CARGO_BUILD_BUILD_DIR` set to the shared directory. That is Cargo's split,
+  stable since 1.91: intermediate artifacts (every dependency) go to the
+  shared build directory, and the app's own binary to its own target
+  directory. Two apps never overwrite each other's binary, which they would
+  in one shared target directory (`target/debug/<name>`).
+- **Handed over** by setting `SEPAL_HOST` to that binary in the process
+  (the Vite plugin's, or the CLI's) before anything asks `find_host()`, so
+  the dev window, `sepal run`, `screenshot` and `bundle` use it unchanged,
+  without the version check, as the plan says.
+- **Bytecode stays as it is:** `--compile` reads no manifest, and a calyx
+  of the same version writes the header the app's own host accepts
+  (version, QuickJS-ng, target). `--bundle` compiles again inside the bundle
+  with the app's own binary, as it does today.
+- **The shared directory** is `~/Library/Caches/sepal/cargo` on macOS and
+  `$XDG_CACHE_HOME/sepal/cargo` (default `~/.cache/sepal/cargo`) on Linux;
+  `SEPAL_CARGO_DIR` moves it. Cargo locks it while it builds, so two apps
+  building at once take turns.
+
+**Dev:**
+- `vite build --watch` builds the JavaScript as now, and the native build
+  runs beside it (question 1). The window opens once both are done.
+- **A change in `native/` or in any crate it has by path** starts `cargo
+  build`. The crates come from `cargo metadata` (every package without a
+  registry or git source), so a plugin crate kept elsewhere in the app's
+  repository rebuilds too; it is read again when one of their
+  `Cargo.toml`s changes. Each is watched with `fs.watch(dir, { recursive:
+  true })`, which the OS tells (FSEvents, inotify), so nothing polls. Paths
+  under a `target/` directory are ignored. Changes within 100 ms are one
+  build. If the binary changed, the window restarts on it
+  (the host's stdin is closed, it quits, the new one starts and loads the
+  app as it was built last). The page starts over; there is no way to keep
+  its state across two processes.
+- **A JavaScript edit** reloads the page through the host's stdin, as
+  today. Cargo does not run.
+- **Another release's tag stops dev and `bundle`.** Before building, the
+  `sepal` line and the patch lines in `native/Cargo.toml` must name
+  `v<sepal's version>`. The npm packages and the host are released
+  together, and a host from another release running this one's JavaScript
+  is a pair nobody tests. The message gives the fix, one command: `pnpm
+  sepal native update` rewrites the tag in the lines init wrote and touches
+  nothing else. Path lines (`SEPAL_CRATES`) are not checked.
+
+**`sepal bundle`** builds `dist` (question 3), writes the licence file
+(below), and runs `--bundle` with the app's own binary.
+
+**Missing toolchain.** Before the first build, `cargo --version` (and on
+macOS `xcode-select -p`, on Linux `cc --version`). If something is missing,
+one message:
+
+```
+sepal: this app has native/ (its own host, in Rust), and building it needs Rust 1.91 or later,
+which this machine does not have. To install it:
+
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh     (https://rustup.rs)
+  xcode-select --install                                             (macOS: the linker)
+
+Then run this again. An app without native/ runs on the prebuilt calyx and needs none of this.
+```
+
+On Linux the second line is the system libraries the build needs, the ones
+`.github/actions/setup` installs. Without them the author gets a -sys
+crate's pkg-config error instead. They are checked with `pkg-config
+--exists` (fontconfig, wayland-client, xkbcommon, x11, xcursor, xi,
+xrandr) and `cc --version`:
+
+```
+  sudo apt install build-essential pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev \
+    libx11-dev libxcursor-dev libxi-dev libxrandr-dev                (Debian, Ubuntu)
+  sudo dnf install gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel \
+    libX11-devel libXcursor-devel libXi-devel libXrandr-devel         (Fedora)
+```
+
+A Rust older than 1.91 gets `rustup update` instead. Windows is on hold.
+
+**Licences** (done first, on branch `licences`: no bundle carried the
+notices before, the prebuilt calyx's included):
+- The generator is `packages/sepal/vite/licenses.js`, in the package,
+  since an app has no `scripts/`.
+- `--bundle` puts the notices in `Contents/SharedSupport/`, outside the app
+  folder (`Contents/Resources`): the file `--licenses` names, or the one next
+  to the binary (calyx's, from its platform package).
+- `sepal bundle` writes the file for `native/Cargo.toml`, with the plugins'
+  crates included, and passes it as `--licenses <file>`.
+
+**`sepal add` and `sepal check`, later:** one CLI with the sv-style shape.
+- `sepal add <name>…` resolves each name to an add-on. An add-on is an npm
+  package that describes itself (a `sepal` key in its package.json).
+- A plugin is an add-on with a crate, its `init()` call and its permission
+  key. Adding one installs the package, runs `sepal native init` if there is
+  no `native/`, `cargo add`s the crate, rewrites `plugins.rs` from every
+  plugin add-on the app has, and adds the key to `sepal.config.ts`.
+- An add-on without a crate (styling, a component library) does only the
+  JavaScript part, as `sv add` does. Taking sv's add-on API as it is, once
+  it is stable, keeps the two compatible.
+- `sepal check` runs `svelte-check` and Sepal's own checks:
+  - `native/`'s tag is sepal's version;
+  - every plugin's key is in `permissions`, and every key in `permissions`
+    is a plugin's or built in;
+  - `plugins.rs` matches the plugin add-ons installed.
+- Because `plugins.rs` is the CLI's file and `main.rs` is the author's,
+  `sepal add` never edits Rust someone wrote.
+
+**The check's example, `examples/native`:**
+- A page with a button. The app's own command, `hello`, answers it.
+- A small plugin in a crate of its own, `examples/native/delay/`: one
+  command, `delay.after({ ms, value })`, that sends `delay.done` back
+  through `call.events()` once, `ms` later. A one-shot thread is all it
+  needs, so it has nothing on an interval (invariant 7). It is gated by
+  `permissions.delay`.
+- `native/Cargo.toml` uses path dependencies on `crates/host` and the five
+  patched crates, as an app can't. `SEPAL_CRATES=<repo>/crates` makes `sepal
+  native init` write those for this repo's own examples and tests.
+- **Measured:**
+  - a cold build: the shared build directory empty, through `pnpm dev` and
+    `sepal bundle`;
+  - a second app's build with the same versions: a copy of the starter,
+    with `native/` from init.
+- **Tested:**
+  - `packages/sepal/test/native.test.js`: what init writes (the tag, the
+    crate name, refusing an existing `native/`), the toolchain messages
+    (with a `PATH` that has no cargo), and the build arguments;
+  - a Rust test runs the example's command and the plugin's event, as
+    `tests/commands.rs` does.
+
+**Questions for Shivam,** each with the recommendation, as they were asked:
+1. **What does dev show while cargo builds, and during a cold build of
+   minutes?** Recommended: the terminal, and no window until the app's own
+   host exists. Dev prints one line first: "building native/ (dev profile)".
+   When the shared directory is empty, the line also says the first build on
+   this machine compiles Blitz, Stylo and wgpu, and takes several minutes
+   once. Then cargo's own progress, on the same terminal, and the time when
+   it is done. Vite's JavaScript build runs meanwhile. Opening the prebuilt
+   calyx first would not work: an app whose `permissions` grant a plugin's
+   key stops at launch there, and its commands would be missing.
+2. **Does a cargo error stop dev, or keep the last good host?** Recommended:
+   keep the last good host, and never stop dev for it.
+   - **Once running:** a failed rebuild prints cargo's error, the window
+     stays on the last good host, JavaScript edits still reload, and the next
+     save under `native/` tries again.
+   - **At the start, with nothing built yet:** no window; the error is
+     printed, and dev keeps watching both the JavaScript and `native/`.
+3. **Which profile does `--bundle` build, and what does the shared
+   directory cache?** Recommended: `dist`, what calyx ships, so a bundle
+   gets calyx's size, the budget and the speed `compare/` measures. The
+   cost is a slower bundle: fat LTO relinks the whole program each time,
+   about a minute and a half here. The shared directory caches two
+   profiles, `dev` and `dist`, with one feature set (calyx's `window` and
+   `screenshot`), so every dependency is built at most twice per Rust
+   version on a machine. Tests and other features are not built there.
+   Old versions pile up as apps upgrade; `sepal native clean` (deleting the
+   directory) can come when someone needs it.
+4. **Until step 7, where does `sepal` itself come from?** Recommended: the
+   same tag as the patches (git), so `native init` works from the next
+   release on, before the crate is on crates.io. Cargo fetches the repository
+   once per tag (14 MB with its history) and caches it.
+5. **Where do plugins go in `native/`?** Recommended: `plugins.rs`, written
+   by the CLI and never by hand, called from `main.rs`, as above. The other
+   way, `sepal add` inserting `.plugin()` lines into `main.rs`, means
+   editing Rust someone wrote, which breaks on the first unusual `main`.
+
+**Answers (Shivam, 30 Nov):** all five as recommended: the terminal only
+while cargo builds; keep the last good host on a cargo error; `dist` for
+`--bundle`, with only `dev` and `dist` cached; `sepal` from the same tag as
+the patch lines until step 7; the CLI-owned `plugins.rs`. Three changes,
+written in above:
+- the Linux toolchain message lists the system libraries the build needs;
+- another release's tag stops dev and `bundle`, and `sepal native update`
+  fixes it;
+- dev watches every path dependency of `native/Cargo.toml`, not only
+  `native/`.
+
+The licence file came first, in a PR of its own.
+
+**Done (30 Nov, branch `native-cli`, on top of `licences`).** As designed
+above, with these notes:
+- **`packages/sepal/vite/native.js`** has init, the release check and its
+  update, the toolchain check, the build and what dev watches.
+  `cli.js` has `sepal native init | build [--profile dev|dist] | update`,
+  and `run`, `screenshot` (`dev`) and `bundle` (`dist`) build first.
+  `vite/app.js`'s `dev_window` keeps the host built, and restarts it by
+  closing its stdin.
+- **The binary's path comes from cargo** (`--message-format=json-render-diagnostics`,
+  the `compiler-artifact` of `native/Cargo.toml`), so a renamed `[[bin]]`
+  still works; diagnostics print as cargo prints them.
+- **The config's type is still closed:** `permissions: { delay: true }` in
+  `examples/native/sepal.config.ts` is an error to an editor. That file is
+  outside svelte-check's `include`, as every example's config is. Step 5
+  opens the type for plugin packages to add their keys.
+- **`crates/host` has `examples/native/delay` as a dev-dependency**, for
+  `tests/native.rs` (the example's page, command and plugin, on both
+  engines). It is not linked into calyx, and the licence list counts
+  ordinary dependencies only.
+- **Measured** on this Mac (Apple silicon), with every crate already
+  downloaded, through the CLI:
+
+  | build | wall | CPU | notes |
+  |---|---:|---:|---|
+  | `examples/native`, cold, `dev` (`sepal native build`) | 139.5 s | 1,103 s | shared directory 3.9 GB after |
+  | `examples/native`, cold, `dist` (`sepal bundle`) | 136.9 s | 404 s | 5.3 GB after; fat LTO in one unit is mostly one core |
+  | a second app, same versions, `dev` | 4.2 s | 1.3 s | only its own crate compiled |
+  | a second app, same versions, `dist` | 84.8 s | 83.8 s | its crate and the whole-program relink |
+  | a change to `main.rs` in dev | 0.5 s | | then the window restarts |
+
+  The bundle's binary is 18,905,936 bytes with the plugin, against 18.97
+  MB for calyx.
+- **Checked by hand through the CLI** (`examples/native`):
+  - `sepal screenshot` runs the app's own host; the prebuilt calyx refuses
+    the app, naming `permissions.delay`.
+  - `pnpm dev` opens the window on the app's own host. A Rust edit rebuilds
+    in 0.5 s and restarts it (a new pid). A broken edit prints cargo's error
+    and keeps the window on the last good host, and fixing it restarts it. A
+    JavaScript edit reloads without cargo, on the same pid.
+  - `sepal bundle` gives a `Native.app` whose notices list `sepal-delay`,
+    and whose signature verifies.
+- **The cache is kept per compiler** (Shivam, 30 Nov: cargo keys its
+  artifacts by rustc version, so every toolchain update added about 5 GB
+  and nothing removed the old ones). Each compiler gets a subdirectory
+  (`rustc-1.95.0-59807616e`, from `rustc -vV` run in `native/`, so a
+  rust-toolchain file there counts). Each build touches a stamp in its own
+  and removes the other compilers' that no build has used for 30 days. A
+  `CARGO_BUILD_BUILD_DIR` the user set is left alone. `sepal native clean`
+  removes the whole cache.
+- **Not run:** Linux; an app outside this repository, whose lines name a
+  git tag, which needs a release with steps 2 to 4 in it; `pnpm create
+  sepal` followed by `native init` (the starter is unchanged).
+- **Tests:** `packages/sepal/test/native.test.js` (what init writes, by tag
+  and by path; the release check and `update`; the toolchain message; one
+  rebuild per burst of changes, none for `target/`) and
+  `crates/host/tests/native.rs`.
+
 #### 5. First plugin end to end: file watching
 
 Secrets moved into calyx (decided 24 Nov), so file watching is the plugin that

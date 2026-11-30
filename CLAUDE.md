@@ -66,6 +66,7 @@ pnpm dev:tracker            # the same for examples/tracker. A plain `vite build
                             # an example runs packages/calyx-<platform>'s binary, which is stale
                             # until `pnpm run build:host`: new host features are missing
 pnpm run bundle             # examples/counter/bundle/Counter.app (release host)
+pnpm --filter native dev    # examples/native on its own host: builds native/ with cargo first
 
 pnpm --filter icons build # build another example by workspace name
 cargo run --manifest-path crates/host/Cargo.toml --features screenshot -- \
@@ -112,7 +113,9 @@ at the size when a change adds crates or features.
   as SvelteKit writes it, plus `app.json`), `page.js` (what a page and its
   stylesheets may load: the app folder only), `app.js` (config file,
   manifest, `compile_bytecode` and the dev window), `licenses.js` (a host
-  binary's `THIRD-PARTY-LICENSES.txt`, from `cargo metadata`), `head.js` and `bindings.js` (preprocessors for
+  binary's `THIRD-PARTY-LICENSES.txt`, from `cargo metadata`), `native.js`
+  (an app's own host: `native init`, the release check, the toolchain
+  check, the cargo build, what dev watches), `head.js` and `bindings.js` (preprocessors for
   what Svelte refuses), `sveltekit.js` (`sepalKit()`, a stub that throws the
   new setup; goes a release after 0.2.0-alpha.0). All of it runs in Node.
   `icon.png` is the Sepal icon for apps without one. Pages in `src/routes`
@@ -165,6 +168,10 @@ at the size when a change adds crates or features.
   `examples/bind-rest/` — `bind:` through `{...rest}` with Svelte imported
   before Sepal (`tests/bind_rest.rs`).
   `examples/router-dom-probe/` — SvelteKit's router and Bits UI together.
+  `examples/native/` — an app with its own host: `native/` (written by
+  `sepal native init` with `SEPAL_CRATES`, so by path), its command, and
+  `delay/`, a plugin in a crate of its own (`tests/native.rs`, through a
+  dev-dependency of `crates/host`).
   `examples/stem/` — a page and a hand-built `_server/index.js`, built by a
   second Vite config (`vite.server.config.ts`): the fixture of `tests/stem.rs`,
   not a pattern for apps. Only SvelteKit apps have a stem.
@@ -651,6 +658,21 @@ at the size when a change adds crates or features.
   Both are joined before they are needed and leave nothing running. The
   event loop is made before the document now, so the page's JavaScript
   runs after it. Headless documents (`for_app`) list fonts as before.
+- **An app with `native/` runs its own host** (`vite/native.js`): dev,
+  `sepal run`, `screenshot` and `bundle` build it with cargo and set
+  `SEPAL_HOST` to it. A `SEPAL_HOST` already set wins and nothing is built,
+  so the root `pnpm dev` (which sets it) never builds an example's
+  `native/`. Every app shares one Cargo build directory
+  (`CARGO_BUILD_BUILD_DIR`, `cargo_dir()`), each its binary in its own
+  `node_modules/.sepal/native`: one shared target directory would let two
+  apps overwrite each other's `target/debug/<name>`. The build directory is
+  one subdirectory per compiler (`rustc-<release>-<commit>`, from `rustc
+  -vV` run in `native/`, about 5 GB each), stamped by each build; a build
+  removes the other compilers' that are unused for 30 days, and `sepal
+  native clean` removes the cache. `SEPAL_CRATES=<repo>/crates`
+  makes `native init` write path lines, for this repository's examples;
+  otherwise the lines name the tag `v<sepal's version>`, and another
+  release's tag stops dev and `bundle` (`sepal native update`).
 - **Tests must not open dialogs, write the clipboard or open links.** They
   would act on the machine of whoever runs them.
 - **App settings live in `sepal.config.ts`**, loaded by the preset with

@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-// The sepal command: run, bundle and screenshot an app.
-// Building is Vite's job (`vite build`, and `vite build --watch` for dev).
+// The sepal command: run, bundle and screenshot an app, and write and build
+// its own host (`native/`). Building the JavaScript is Vite's job (`vite
+// build`, and `vite build --watch` for dev).
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { find_host, platform_package } from '@ethercorps/calyx';
+
+// What native/ needs is loaded only for an app that has it.
+const native_tools = () => import('./vite/native.js');
 
 const own = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 
@@ -16,9 +20,14 @@ const USAGE = `usage:
                                             build a macOS .app; with a key, also the signed update
   sepal signer generate <private-key-file>  make the key pair updates are signed with
   sepal screenshot <out.png> [dist] [WIDTHxHEIGHT]
+  sepal native init                         write native/: the app's own host, in Rust
+  sepal native build [--profile dev|dist]   build it (dev and bundle do this too); prints the binary
+  sepal native update                       point native/ at this release of sepal
+  sepal native clean                        remove the build cache every app on this machine shares
 
 Build first with \`vite build\`. For dev, \`vite build --watch\` opens the app
-and reloads it on every save.
+and reloads it on every save. With native/, run, screenshot, bundle and dev
+build the app's own host first, with cargo.
 To start a project: pnpm create sepal my-app`;
 
 /** @param {string} message @returns {never} */
@@ -86,20 +95,89 @@ function bundled(bin, dir) {
 	return join(bundle, 'Contents/MacOS', basename(bundle, '.app'));
 }
 
+/** `sepal native …`. @param {string[]} args @returns {Promise<never>} */
+async function native(args) {
+	const { build_or_exit, clean, crate_name, init, native_manifest, update_tag, VERSION } = await native_tools();
+	const manifest = native_manifest(process.cwd());
+	switch (args[0]) {
+		case 'init': {
+			const { load_config } = await import('./vite/app.js');
+			const { config } = await load_config(process.cwd(), { command: 'build', mode: 'production' });
+			/** @type {{ name?: string }} */
+			let pkg = {};
+			try {
+				pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+			} catch {}
+			try {
+				const written = init(process.cwd(), crate_name(config.app?.id, pkg.name));
+				console.log(`sepal: wrote ${written.join(', ')}. \`vite build --watch\` builds it from now on.`);
+			} catch (error) {
+				fail(`sepal: ${/** @type {Error} */ (error).message}`);
+			}
+			process.exit(0);
+		}
+		case 'build': {
+			if (!manifest) fail('sepal: there is no native/Cargo.toml here; `sepal native init` writes one');
+			const profile = args[1] === '--profile' ? args[2] : 'dev';
+			if (profile !== 'dev' && profile !== 'dist') fail(USAGE);
+			console.log(await build_or_exit(manifest, profile));
+			process.exit(0);
+		}
+		case 'update': {
+			if (!manifest) fail('sepal: there is no native/Cargo.toml here');
+			const changed = update_tag(manifest, VERSION);
+			console.log(
+				changed > 0 ? `sepal: native/Cargo.toml now builds from sepal v${VERSION} (${changed} lines)` : `sepal: native/Cargo.toml already builds from sepal v${VERSION}`
+			);
+			process.exit(0);
+		}
+		case 'clean':
+			console.log(`sepal: removed ${clean()}. The next build of any app's native/ compiles everything again.`);
+			process.exit(0);
+		default:
+			fail(USAGE);
+	}
+}
+
+/**
+ * Before `run`, `screenshot` and `bundle`: an app with native/ runs its own
+ * host, built now, unless `SEPAL_HOST` names one already.
+ * @param {'dev' | 'dist'} profile
+ * @returns {Promise<string | null>} the native/ manifest, if it was built
+ */
+async function own_host(profile) {
+	const manifest = resolve('native/Cargo.toml');
+	if (process.env.SEPAL_HOST || !existsSync(manifest)) return null;
+	await (await native_tools()).build_or_exit(manifest, profile);
+	return manifest;
+}
+
 const [command, ...args] = process.argv.slice(2);
 // `bundle --sign x` with no directory still means `dist`.
 const dist = args[0] !== undefined && !args[0].startsWith('--') ? args : ['dist', ...args];
 
 switch (command) {
+	case 'native':
+		await native(args);
 	case 'run':
+		await own_host('dev');
 		start(bundled(calyx(), dist[0]), dist);
-	case 'bundle':
-		host(['--bundle', ...dist]);
+	case 'bundle': {
+		const manifest = await own_host('dist');
+		if (manifest === null) host(['--bundle', ...dist]);
+		// The notices of this binary, plugins included: calyx's own file is not it.
+		const notices = resolve('node_modules/.sepal/THIRD-PARTY-LICENSES.txt');
+		mkdirSync(resolve('node_modules/.sepal'), { recursive: true });
+		const { third_party_licenses } = await import('./vite/licenses.js');
+		writeFileSync(notices, third_party_licenses(manifest).text);
+		host(['--bundle', ...dist, '--licenses', notices]);
+	}
 	case 'signer':
 		if (args[0] !== 'generate' || !args[1]) fail(USAGE);
 		host(['--updater-keygen', args[1]]);
 	case 'screenshot':
 		if (!args[0]) fail(USAGE);
+		await own_host('dev');
 		host(['--screenshot', args[0], ...(args.length > 1 ? args.slice(1) : ['dist'])]);
 	default:
 		fail(USAGE);

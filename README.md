@@ -821,6 +821,49 @@ What to know:
 
 `examples/desktop` has a button for each.
 
+## Your own host: `native/`
+
+When an app needs Rust (a command of its own, a plugin), it builds its own
+host: calyx with the app's commands and plugins linked in. `native/` is that
+Rust crate.
+
+```sh
+pnpm sepal native init     # writes native/
+pnpm dev                   # vite build --watch: builds native/ too, then opens the window
+pnpm sepal native build    # the same build on its own (prints the binary)
+pnpm bundle                # vite build && sepal bundle: builds native/ for the release
+pnpm sepal native update   # after upgrading sepal: points native/ at the new release
+pnpm sepal native clean    # removes the build cache every app on this machine shares
+```
+
+- **`native/Cargo.toml`** takes `sepal` and Sepal's five patched crates from
+  this release's tag of the repository (`[patch.crates-io]`), and calyx's
+  profiles, which Cargo only reads from this file. **`native/src/main.rs`**
+  is yours: `sepal::App::new().command(…).plugin(…).run()`.
+  **`native/src/plugins.rs`** is the CLI's, for `sepal add` to come.
+- **Dev** builds with the `dev` profile before the window opens; the first
+  build on a machine takes a few minutes (2 min 20 s on the Mac it was measured on), later
+  ones seconds. A change in `native/`, or in a crate it has by path, builds
+  again and restarts the window on the new binary; JavaScript edits reload as
+  before, without cargo. A build that fails keeps the last good host running.
+- **`sepal bundle`** builds with `dist`, as calyx is built, and puts the
+  notices of everything in that binary, plugins included, in the bundle.
+- **Every app on the machine shares one build cache**
+  (`~/Library/Caches/sepal/cargo`, `~/.cache/sepal/cargo` on Linux;
+  `SEPAL_CARGO_DIR` moves it), so a second app mostly links. Each app's own
+  binary is in its `node_modules/.sepal/native`. The cache has a directory
+  per Rust compiler, about 5 GB with both profiles (3.9 GB for `dev`, 1.4 GB
+  for `dist` on macOS). A Rust update starts a new one, and the next build
+  removes any other that no build has used for 30 days. `sepal native
+  clean` removes it all.
+- **The host and the JavaScript are released together:** a `native/` that
+  names another release's tag stops dev and `bundle` until `sepal native
+  update`. `SEPAL_HOST`, when set, is the host to run, and nothing is built.
+- It needs Rust 1.91 or later, and Xcode's command line tools on macOS or a C
+  compiler and the window's system libraries on Linux; without them, dev says
+  what to install. `examples/native` is an app with a command and a plugin of
+  its own.
+
 ## Server code: the stem
 
 An app can have server code that runs inside it: on a second engine, on a
@@ -920,6 +963,8 @@ packages/sepal/           sepal: the runtime, the preset and the command
   vite/adapter.js         sepal/adapter: SvelteKit's output as SvelteKit writes it, plus app.json
   vite/page.js            what index.html and stylesheets may load: the app folder only
   vite/sveltekit.js       sepal/sveltekit: sepalKit(), which only says how to move
+  vite/native.js          native/: init, the release check, the toolchain check, building it with cargo
+  vite/licenses.js        a host binary's THIRD-PARTY-LICENSES.txt, from cargo metadata
   cli.js                  the sepal command
   test/                   a host written in JS, for testing without Rust, and the preset's tests
 packages/create/          create-sepal
@@ -971,6 +1016,7 @@ examples/sveltekit/       a SvelteKit app: links, goto, load, back
 examples/tracker/         the Tracker, a SvelteKit app with shadcn-svelte (the benchmark app)
 examples/quakes/          live earthquake feeds on a map, a SvelteKit app made from the starter
 examples/stem/            the stem's tests' fixture: a page and a hand-built _server/
+examples/native/          an app with its own host: native/ (a command), delay/ (a plugin in a crate of its own)
 ```
 
 ## How it works

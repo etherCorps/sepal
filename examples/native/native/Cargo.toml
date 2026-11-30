@@ -1,0 +1,40 @@
+# This app's own host: everything calyx does, plus the commands and plugins in
+# src/. `vite build --watch` (dev) and `sepal bundle` build it, and so does
+# `sepal native build` on its own.
+[package]
+name = "app-sepal-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sepal = { path = "../../../crates/host", features = ["screenshot"] }
+# A plugin kept in this repository, next to native/ (../delay).
+sepal-delay = { path = "../delay" }
+
+# Sepal's patched crates, from the same release (each one's PATCH.md says
+# what it changes). Keep them: without them sepal stops the build and names
+# what is missing. `sepal native update` moves all of these to a new release.
+[patch.crates-io]
+blitz-dom = { path = "../../../crates/blitz-dom" }
+anyrender_vello_hybrid = { path = "../../../crates/anyrender_vello_hybrid" }
+vello_gpu = { path = "../../../crates/vello_gpu" }
+wgpu-hal = { path = "../../../crates/wgpu-hal" }
+rquickjs-sys = { path = "../../../crates/rquickjs-sys" }
+
+# Cargo reads profiles from this file only: these are calyx's own, so a dev
+# build is fast enough to use and a bundle is the size calyx is.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
