@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use keyboard_types::Modifiers;
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 
 /// The tracker with a data directory of its own, removed when dropped.
 struct Tracker {
@@ -95,7 +95,7 @@ fn dist() -> PathBuf {
 /// The app under a given id: a second load with the same id sees the first one's files.
 fn load_as(id: String) -> Tracker {
     let mut app =
-        App::from_dir(&dist()).expect("run `pnpm run build` in the repository root first");
+        AppDir::from_dir(&dist()).expect("run `pnpm run build` in the repository root first");
     let data_dir = data_dir(&id);
     app.manifest.id = Some(id);
     let mut doc = SvelteDocument::for_app(&app).unwrap();

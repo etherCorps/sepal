@@ -13,7 +13,7 @@ mod fs;
 mod http;
 mod open;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Sender;
@@ -70,12 +70,26 @@ pub struct Permissions {
     pub clipboard: bool,
     pub open: bool,
     pub window: bool,
+    /// The entries of the keys this host's plugins claim, as written: what
+    /// they mean is each plugin's (`Call::permission`). Absent or `false` is
+    /// not granted.
+    pub plugins: BTreeMap<String, Value>,
 }
 
+/// The keys the host itself reads.
+pub const BUILT_IN: [&str; 6] = ["http", "fs", "dialog", "clipboard", "open", "window"];
+
 impl Permissions {
-    /// Read the block. A value of the wrong type is an error: a typo here must
-    /// not quietly turn into "allowed" or "not allowed".
+    /// Read the block, with no plugin keys. See [`Permissions::parse_claiming`].
     pub fn parse(block: &Value) -> Result<Self, String> {
+        Self::parse_claiming(block, &[])
+    }
+
+    /// Read the block, keeping the entries of the keys in `claimed` (the
+    /// plugins'). A value of the wrong type, or a key nothing reads, is an
+    /// error: a typo here must not quietly turn into "allowed" or "not
+    /// allowed".
+    pub fn parse_claiming(block: &Value, claimed: &[&str]) -> Result<Self, String> {
         let scope = |name: &str| -> Result<Scope, String> {
             match &block[name] {
                 Value::Null | Value::Bool(false) => Ok(Scope::None),
@@ -105,6 +119,21 @@ impl Permissions {
         if !block.is_null() && !block.is_object() {
             return Err("app.json: permissions must be an object".into());
         }
+        let mut plugins = BTreeMap::new();
+        for (key, value) in block.as_object().into_iter().flatten() {
+            if claimed.contains(&key.as_str()) {
+                plugins.insert(key.clone(), value.clone());
+            } else if !BUILT_IN.contains(&key.as_str()) {
+                let from_plugins = match claimed {
+                    [] => "none".to_owned(),
+                    keys => keys.join(", "),
+                };
+                return Err(format!(
+                    "app.json: `permissions.{key}` is not a permission this host knows (built in: {}; from plugins: {from_plugins}). If it is a plugin's, the app needs a `native/` build that adds the plugin",
+                    BUILT_IN.join(", ")
+                ));
+            }
+        }
         Ok(Self {
             http: scope("http")?,
             fs: scope("fs")?,
@@ -112,7 +141,15 @@ impl Permissions {
             clipboard: flag("clipboard")?,
             open: flag("open")?,
             window: flag("window")?,
+            plugins,
         })
+    }
+
+    /// Whether the app grants a plugin's key, and with what.
+    pub fn plugin(&self, key: &str) -> Option<&Value> {
+        self.plugins
+            .get(key)
+            .filter(|value| !matches!(value, Value::Null | Value::Bool(false)))
     }
 }
 
@@ -142,6 +179,8 @@ pub struct Api {
     next_request: AtomicU64,
     /// Ends the app (`app.quit()`): set by the window's event loop.
     quit: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// The app's own commands and its plugins' (`native.*`).
+    commands: Arc<crate::command::Commands>,
 }
 
 impl Api {
@@ -158,6 +197,44 @@ impl Api {
             stem: OnceLock::new(),
             next_request: AtomicU64::new(1),
             quit: Mutex::default(),
+            commands: Arc::default(),
+        }
+    }
+
+    /// Answer `native.*` calls with these commands.
+    pub fn with_commands(mut self, commands: Arc<crate::command::Commands>) -> Self {
+        self.commands = commands;
+        self
+    }
+
+    /// Whether a host call is a command that runs on the main thread.
+    pub fn runs_on_main_thread(&self, name: &str) -> bool {
+        self.commands.on_main_thread(name)
+    }
+
+    /// The work behind the command `name` (the part after `native.`), and
+    /// whether it runs on the main thread; or why it is refused.
+    pub(crate) fn command(
+        &self,
+        name: &str,
+        args: &str,
+        from_stem: bool,
+    ) -> Result<(bool, Work), String> {
+        let args: Value =
+            serde_json::from_str(args).map_err(|e| format!("{name}: bad arguments: {e}"))?;
+        self.commands
+            .prepare(name, args, &self.permissions, from_stem)
+    }
+
+    /// End the app as `app.quit()` does. False when there is no event loop
+    /// to end.
+    pub(crate) fn quit(&self) -> bool {
+        match &*self.quit.lock().unwrap() {
+            Some(quit) => {
+                quit();
+                true
+            }
+            None => false,
         }
     }
 
@@ -188,6 +265,15 @@ impl Api {
     /// The work behind a host call, or the reason it is refused. Refusals that
     /// need no I/O happen here, before a thread is started.
     pub fn call(self: &Arc<Self>, name: &str, args: &str) -> Result<Work, String> {
+        self.call_as(name, args, false)
+    }
+
+    /// [`call`](Self::call), made by the stem.
+    pub fn call_from_stem(self: &Arc<Self>, name: &str, args: &str) -> Result<Work, String> {
+        self.call_as(name, args, true)
+    }
+
+    fn call_as(self: &Arc<Self>, name: &str, args: &str, from_stem: bool) -> Result<Work, String> {
         let args: Value =
             serde_json::from_str(args).map_err(|e| format!("{name}: bad arguments: {e}"))?;
         let api = self.clone();
@@ -206,12 +292,16 @@ impl Api {
                     return Err("this host has no event loop to quit".into());
                 }
                 Ok(Box::new(move || {
-                    if let Some(quit) = &*api.quit.lock().unwrap() {
-                        quit();
-                    }
+                    api.quit();
                     Ok("null".to_owned())
                 }))
             }
+            // Main-thread commands are the document's (`host_work`), which
+            // the stem sends them to; what reaches this is a worker's.
+            "native" => self
+                .commands
+                .prepare(&action, args, &self.permissions, from_stem)
+                .map(|(_, work)| work),
             "fs" => Ok(Box::new(move || fs::call(&api, &action, &args))),
             "dialog" => {
                 if !self.permissions.dialog {

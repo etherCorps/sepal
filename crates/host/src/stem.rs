@@ -454,7 +454,7 @@ fn handle_calls(
                     Answer::Now(result) => js.resolve_call(call.id, result),
                     Answer::Held => {}
                 }
-            } else if on_main_thread(&call.name) {
+            } else if on_main_thread(&call.name) || api.runs_on_main_thread(&call.name) {
                 let id = call.id;
                 let reply = me.clone();
                 if main.calls.send(MainCall { call, reply }).is_ok() {
@@ -468,7 +468,7 @@ fn handle_calls(
                     );
                 }
             } else {
-                match api.call(&call.name, &call.args) {
+                match api.call_from_stem(&call.name, &call.args) {
                     Ok(work) => {
                         let (id, me) = (call.id, me.clone());
                         crate::api::spawn(&call.name, work, move |result| {

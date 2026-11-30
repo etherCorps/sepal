@@ -33,7 +33,7 @@ use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{WindowAttributes, WindowId};
 
 use crate::SvelteDocument;
-use crate::app::App;
+use crate::app::AppDir;
 use crate::stem::Stem;
 
 /// `app.quit()`, on its way to the event loop.
@@ -44,7 +44,7 @@ struct Quit;
 const IDLE_RELEASE: Duration = Duration::from_secs(2);
 
 /// Loads the app again from wherever it came from. Present in dev only.
-pub type Reload = Box<dyn Fn() -> Result<App, String>>;
+pub type Reload = Box<dyn Fn() -> Result<AppDir, String>>;
 
 enum Dev {
     Reload,
@@ -141,7 +141,7 @@ fn font_context() -> FontContext {
 
 /// Run an app until its window is closed. With `reload`, also follow stdin:
 /// every line reloads the app, end of input quits.
-pub fn run(app: App, reload: Option<Reload>) -> Result<(), String> {
+pub fn run(app: AppDir, reload: Option<Reload>) -> Result<(), String> {
     // The renderer draws each glyph once and reuses it (a patch to the vendored
     // anyrender_vello_hybrid). If text ever looks wrong on some GPU, this turns
     // that off and tells us whether the atlas is to blame.

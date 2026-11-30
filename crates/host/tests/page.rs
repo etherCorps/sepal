@@ -6,11 +6,11 @@
 use std::path::Path;
 
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 
 fn open() -> SvelteDocument {
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/pages/basic"));
-    SvelteDocument::for_app(&App::from_dir(dir).unwrap()).unwrap()
+    SvelteDocument::for_app(&AppDir::from_dir(dir).unwrap()).unwrap()
 }
 
 #[test]

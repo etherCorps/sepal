@@ -21,7 +21,7 @@ use blitz_traits::events::{
 use keyboard_types::{Key, NamedKey};
 
 use crate::api::{Api, Work, denied};
-use crate::app::App;
+use crate::app::AppDir;
 use crate::hud::{AppNumbers, Hud};
 use crate::js::{EventDetail, HostCall, JsEngine, Mods};
 use crate::net::{AppResources, ORIGIN};
@@ -271,7 +271,7 @@ pub(crate) fn trace_enabled() -> bool {
 impl SvelteDocument {
     /// Create the document for an app, able to load the app's own files and
     /// `data:` URLs. This is what screenshots and tests use.
-    pub fn for_app(app: &App) -> Result<Self, String> {
+    pub fn for_app(app: &AppDir) -> Result<Self, String> {
         Self::for_app_in(app, false, None)
     }
 
@@ -280,23 +280,27 @@ impl SvelteDocument {
     ///
     /// An app may call the host while it starts up. There is no window and
     /// no running event loop yet. A call that needs the window (window
-    /// controls, dialogs, the clipboard: see [`needs_window`]) is kept until
+    /// controls, dialogs, the clipboard: see [`needs_window`]; and the app's
+    /// main-thread commands) is kept until
     /// the window polls the document for the first time, and starts then;
     /// any other (files, `fetch`, opening a link, the updater) starts at the
     /// end of the turn that made it, as it would later. Its answer waits in
     /// the channel for the next turn, the window's first poll at the latest.
-    pub fn for_window(app: &App) -> Result<Self, String> {
+    pub fn for_window(app: &AppDir) -> Result<Self, String> {
         Self::for_app_in(app, true, None)
     }
 
     /// [`for_window`](Self::for_window), with the fonts already listed
     /// (see `window::start_fonts`). Blitz lists them itself otherwise.
-    pub fn for_window_with_fonts(app: &App, fonts: blitz_dom::FontContext) -> Result<Self, String> {
+    pub fn for_window_with_fonts(
+        app: &AppDir,
+        fonts: blitz_dom::FontContext,
+    ) -> Result<Self, String> {
         Self::for_app_in(app, true, Some(fonts))
     }
 
     fn for_app_in(
-        app: &App,
+        app: &AppDir,
         hold_host_calls: bool,
         fonts: Option<blitz_dom::FontContext>,
     ) -> Result<Self, String> {
@@ -312,7 +316,8 @@ impl SvelteDocument {
             Arc::new(Updater::new(config, version, app.bundle.clone()))
         });
         let api = Api::new(app.manifest.permissions.clone(), app.manifest.app_id())
-            .with_folder(resources.folder().clone());
+            .with_folder(resources.folder().clone())
+            .with_commands(app.commands.clone());
         Self::create(app, config, Some(resources), updater, api, hold_host_calls)
     }
 
@@ -330,7 +335,7 @@ impl SvelteDocument {
     /// Parse the page into the document, then run its scripts, which mount
     /// the app.
     fn create(
-        app: &App,
+        app: &AppDir,
         config: DocumentConfig,
         resources: Option<Arc<AppResources>>,
         updater: Option<Arc<Updater>>,
@@ -925,9 +930,10 @@ impl SvelteDocument {
                 .map(|main| (main.call, Some(main.reply))),
         );
         if self.hold_host_calls {
-            let (wait, now) = calls
-                .into_iter()
-                .partition(|(call, _)| needs_window(&call.name));
+            let api = &self.api;
+            let (wait, now) = calls.into_iter().partition(|(call, _)| {
+                needs_window(&call.name) || api.runs_on_main_thread(&call.name)
+            });
             self.held.extend::<Vec<_>>(wait);
             calls = now;
         } else if !self.held.is_empty() {
@@ -941,7 +947,7 @@ impl SvelteDocument {
                     let _ = stem.send(stem::Message::Answer(id, result));
                 }
             };
-            let work = match self.host_work(&call.name, &call.args) {
+            let work = match self.host_work(&call.name, &call.args, stem.is_some()) {
                 Ok(Plan::Later(work)) => work,
                 Ok(Plan::Now(json)) => {
                     answer_now(&self.js, Ok(json));
@@ -971,9 +977,21 @@ impl SvelteDocument {
     }
 
     /// What a host call does, or why it is refused.
-    fn host_work(&self, name: &str, args: &str) -> Result<Plan, String> {
+    fn host_work(&self, name: &str, args: &str, from_stem: bool) -> Result<Plan, String> {
         let (group, action) = name.split_once('.').unwrap_or((name, ""));
         match group {
+            // The app's own commands and its plugins': on a thread, or here
+            // for a main-thread one, where a panic must not take the window
+            // down with it.
+            "native" => {
+                let (main_thread, work) = self.api.command(action, args, from_stem)?;
+                if !main_thread {
+                    return Ok(Plan::Later(work));
+                }
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                    .unwrap_or_else(|_| Err("the host failed while handling this call".into()))
+                    .map(Plan::Now)
+            }
             "updater" => self.updater_work(name, action).map(Plan::Later),
             // These need the window and are quick, so they run right here.
             "window" => self.window_call(name, action, args).map(Plan::Now),
@@ -1008,12 +1026,24 @@ impl SvelteDocument {
                 })
             }),
             "download" => Box::new(move || updater.download().map(|()| "null".to_owned())),
-            "install" => Box::new(move || {
-                let bundle = updater.install()?;
-                crate::updater::relaunch(&bundle)?;
-                // The new version is starting; this one is done.
-                std::process::exit(0)
-            }),
+            "install" => {
+                let api = self.api.clone();
+                Box::new(move || {
+                    let bundle = updater.install()?;
+                    // This version ends the way `app.quit()` ends it, and
+                    // the new one starts only after that (`App::run`).
+                    // Recorded first: the loop may end before `quit`
+                    // returns.
+                    crate::updater::relaunch_at_exit(Some(bundle.clone()));
+                    if !api.quit() {
+                        // No event loop to end: relaunch and exit now.
+                        crate::updater::relaunch_at_exit(None);
+                        crate::updater::relaunch(&bundle)?;
+                        std::process::exit(0);
+                    }
+                    Ok("null".to_owned())
+                })
+            }
             _ => return Err(format!("this host has no call named {name}")),
         })
     }

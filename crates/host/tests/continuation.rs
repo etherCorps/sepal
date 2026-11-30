@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
@@ -40,7 +40,7 @@ fn open(name: &str) -> SvelteDocument {
         dir.join("async-context.js"),
     )
     .unwrap();
-    let app = App::from_dir(&dir).expect("run `pnpm run build` in the repository root first");
+    let app = AppDir::from_dir(&dir).expect("run `pnpm run build` in the repository root first");
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     doc.layout(400, 300);
     doc

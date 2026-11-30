@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 
 use blitz_dom::Document;
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 
 const COUNTER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter/dist");
 const HUD: &str = "[data-sepal-hud]";
 
 #[test]
 fn the_overlay_is_the_hosts_and_the_app_never_sees_it() {
-    let app = App::from_dir(Path::new(COUNTER)).expect("run `pnpm run build` first");
+    let app = AppDir::from_dir(Path::new(COUNTER)).expect("run `pnpm run build` first");
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     doc.layout(800, 600);
     let children = doc.query_all("body > *").len();
@@ -95,7 +95,7 @@ fn the_overlay_wakes_the_loop_only_while_shown() {
     let (sender, woken) = mpsc::channel();
     let waker = Waker::from(Arc::new(Notify(sender)));
 
-    let app = App::from_dir(Path::new(COUNTER)).unwrap();
+    let app = AppDir::from_dir(Path::new(COUNTER)).unwrap();
     let mut doc = SvelteDocument::for_window(&app).unwrap();
     doc.layout(800, 600);
     doc.poll(Some(Context::from_waker(&waker)));

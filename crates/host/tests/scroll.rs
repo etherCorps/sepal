@@ -266,7 +266,7 @@ fn scroll_into_view_scrolls_the_box_around_a_node() {
 #[test]
 fn onscroll_in_a_plain_app() {
     let dist = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter/dist");
-    let app = sepal::app::App::from_dir(Path::new(dist))
+    let app = sepal::app::AppDir::from_dir(Path::new(dist))
         .expect("run `pnpm run build` in the repository root first");
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     doc.layout(800, 600);

@@ -79,7 +79,8 @@ fn icns_entries(file: &[u8]) -> Vec<(String, Vec<u8>)> {
 fn bundles_the_counter_example() {
     let dir = scratch("bundle");
     let host = fake_host(&dir);
-    let bundle = bundle_macos(counter_dist(), &dir, &host).expect("run `pnpm run build` first");
+    let bundle = bundle_macos(counter_dist(), &dir, &host, Default::default())
+        .expect("run `pnpm run build` first");
     assert_eq!(bundle, dir.join("Counter.app"));
 
     let contents = bundle.join("Contents");
@@ -157,7 +158,7 @@ fn bundles_the_counter_example() {
 
     // Building again replaces our own bundle.
     fs::write(bundle.join("stale.txt"), "").unwrap();
-    bundle_macos(counter_dist(), &dir, &host).unwrap();
+    bundle_macos(counter_dist(), &dir, &host, Default::default()).unwrap();
     assert!(!bundle.join("stale.txt").exists());
 }
 
@@ -177,7 +178,7 @@ fn replaces_a_bundle_from_before_index_html() {
         fs::write(old.join("Resources").join(file), "").unwrap();
     }
 
-    bundle_macos(counter_dist(), &dir, &host).unwrap();
+    bundle_macos(counter_dist(), &dir, &host, Default::default()).unwrap();
     assert!(old.join("Resources/index.html").is_file());
     assert!(
         !old.join("Resources/app.js").exists(),
@@ -193,7 +194,9 @@ fn never_replaces_an_app_it_did_not_build() {
     fs::create_dir_all(&foreign).unwrap();
     fs::write(foreign.join("Counter"), "someone else's app").unwrap();
 
-    let error = bundle_macos(counter_dist(), &dir, &host).err().unwrap();
+    let error = bundle_macos(counter_dist(), &dir, &host, Default::default())
+        .err()
+        .unwrap();
     assert!(error.contains("not replacing it"), "{error}");
     assert_eq!(
         fs::read_to_string(foreign.join("Counter")).unwrap(),
@@ -210,7 +213,7 @@ fn defaults_and_escaping() {
 
     // No id, version or icon: derived id, default version, no icon key.
     let dist = dist_with(&dir, r#"{ "name": "Tom & Jerry <3" }"#);
-    let bundle = bundle_macos(&dist, &dir, &host).unwrap();
+    let bundle = bundle_macos(&dist, &dir, &host, Default::default()).unwrap();
     let plist = fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap();
     assert!(
         plist.contains("<string>Tom &amp; Jerry &lt;3</string>"),
@@ -237,7 +240,9 @@ fn rejects_what_cannot_become_a_bundle() {
     ];
     for (manifest, expected) in cases {
         let dist = dist_with(&dir, manifest);
-        let error = bundle_macos(&dist, &dir, &host).err().unwrap();
+        let error = bundle_macos(&dist, &dir, &host, Default::default())
+            .err()
+            .unwrap();
         assert!(error.contains(expected), "{manifest}: {error}");
     }
 
@@ -247,7 +252,9 @@ fn rejects_what_cannot_become_a_bundle() {
         image::RgbaImage::new(width, height)
             .save(dist.join("icon.png"))
             .unwrap();
-        let error = bundle_macos(&dist, &dir, &host).err().unwrap();
+        let error = bundle_macos(&dist, &dir, &host, Default::default())
+            .err()
+            .unwrap();
         assert!(error.contains(expected), "{width}x{height}: {error}");
     }
 }

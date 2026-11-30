@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sepal::SvelteDocument;
-use sepal::app::{App, Manifest};
+use sepal::app::{AppDir, Manifest};
 use sepal::updater::{
     self, Config, Updater, generate_keypair, parse_feed, platform, sign, verify, write_update,
 };
@@ -491,7 +491,8 @@ fn the_app_drives_the_update_from_javascript() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/updater/dist"
     ));
-    let mut app = App::from_dir(dist).expect("run `pnpm run build` in the repository root first");
+    let mut app =
+        AppDir::from_dir(dist).expect("run `pnpm run build` in the repository root first");
     // The example is built with a placeholder feed; point it at the test server.
     app.manifest.updater = Some(Config {
         url: server.feed_url(),
@@ -538,7 +539,7 @@ fn without_updater_settings_the_api_rejects() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/updater/dist"
     ));
-    let mut app = App::from_dir(dist).unwrap();
+    let mut app = AppDir::from_dir(dist).unwrap();
     app.manifest.updater = None;
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     doc.layout(520, 360);

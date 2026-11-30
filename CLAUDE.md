@@ -95,7 +95,8 @@ at the size when a change adds crates or features.
   `host-call.js` (async calls to the host), `updater.js` (the update API),
   `web.js` (the web platform's globals for every app: `fetch.js` with
   `form-data.js`, `url.js`, `text.js`, `abort.js`, web-streams-polyfill and
-  formdata-node), `async-context.js` (`AsyncLocalStorage`), `fs.js`, `dialog.js`, `clipboard.js`,
+  formdata-node), `async-context.js` (`AsyncLocalStorage`), `native.js`
+  (`invoke()`: commands written in Rust), `fs.js`, `dialog.js`, `clipboard.js`,
   `shell.js`, `window.js`, `app.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
@@ -139,8 +140,14 @@ at the size when a change adds crates or features.
   publishes the packed tarballs: order, waiting for tarballs to download,
   skipping what is already up, dist-tags. `check-versions.js` keeps the
   host crate at the packages' version, which `calyx --version` prints.
-- `crates/host/` — the Rust host: crate `sepal`, binary `calyx`. `app.rs` (app directory, `app.json`
-  manifest, icon), `bundle.rs` (macOS `.app`), `bytecode.rs` (modules
+- `crates/host/` — the Rust host: crate `sepal`, binary `calyx`. Its API is
+  `sepal::App` (`command.rs`: `App`, `Plugin`, `Call`, `Setup`, and the
+  registry of commands), an app's own host with its commands and plugins;
+  `main.rs` is one line, `sepal::App::new().run()`, and `cli.rs` is the
+  command line every host takes (every mode: the window, `--watch`,
+  `--screenshot`, `--bundle`, `--compile`, …). The other modules are `pub`
+  for the tests but `#[doc(hidden)]`. `app.rs` (`AppDir`: an app folder,
+  loaded: page, `app.json` manifest, icon, its commands), `bundle.rs` (macOS `.app`), `bytecode.rs` (modules
   compiled to `.qbc`: the header, and when the loader may use one), `net.rs` (resource loading:
   data: URLs and the app directory only), `updater.rs` (self-update and the
   build side of it), `api/` (desktop APIs and their permission checks), `stem.rs` (the stem:
@@ -592,6 +599,21 @@ at the size when a change adds crates or features.
   built with `denied()`, and a line in the "refused without permission" test.
   `app.quit` is the exception, and needs none: an app can always end
   itself, and one running in the background has no other way to.
+- **Commands are `native.<name>` host calls** (`invoke()` in `sepal/native`,
+  `src/command.rs`), the same from the page and the stem: on a worker
+  thread, or a main-thread command in the document's turn, held until the
+  window exists like the window's calls, and caught if it panics. A
+  plugin's commands run only when its key (its name) is granted; an app's
+  own need none. Plugins may not take a built-in key or a reserved one
+  (`RESERVED`, the keys of the prebuilt additions to come). Setups run in
+  `run()` before any JavaScript, teardowns after the event loop and the
+  stem stop, on `app.quit()` and `updater.install` alike. An installed
+  update starts after all that, as `App::run`'s last step
+  (`relaunch_installed`), never next to the old version.
+- **An unknown permission key stops the app** (`Permissions::parse_claiming`),
+  so every load in `cli.rs` goes through `AppDir::load` with the app's
+  commands, claiming the plugins' keys: in a window, from inside a bundle,
+  for `--bundle`. `AppDir::from_dir` claims none, and is for tests.
 - **Host calls that need the window are held during startup** until the
   window polls the document (`SvelteDocument::for_window`, `needs_window`):
   window controls, dialogs and the clipboard. Before that there is no window
@@ -610,6 +632,15 @@ at the size when a change adds crates or features.
   Both are joined before they are needed and leave nothing running. The
   event loop is made before the document now, so the page's JavaScript
   runs after it. Headless documents (`for_app`) list fonts as before.
+- **Stopping a stem within milliseconds of its start aborts the process**
+  (found 29 Nov 2026, on main since the stem landed; not fixed yet):
+  QuickJS's `JS_FreeRuntime` asserts that its objects are gone, and they
+  are not. Half a second after the start the same stop is clean, so the
+  likely cause is the interrupt landing while `_server/` still loads. The
+  assertions are on in shipped builds too. A test that drops a document
+  with server code within milliseconds of making it (a second document
+  in the same test, a screenshot) hits it; let the stem answer one
+  request first, or give the fixture `server: false`.
 - **Tests must not open dialogs, write the clipboard or open links.** They
   would act on the machine of whoever runs them.
 - **App settings live in `sepal.config.ts`**, loaded by the preset with

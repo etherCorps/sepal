@@ -26,6 +26,7 @@ v8 = { version = "152", optional = true }
 keyboard-types = "0.8"
 # `image` and `data-url` are already in the tree through blitz-dom.
 image = { version = "0.25", default-features = false, features = ["png"] }
+serde = "1"
 serde_json = "1"
 data-url = "0.3"
 

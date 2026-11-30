@@ -763,6 +763,7 @@ permissions: {
 | `open(linkOrPath)` | `sepal/shell` | `open` |
 | `setTitle`, `minimize`, `maximize`, `unmaximize`, `isMaximized`, `setDecorations`, `startDragging`, `close` | `sepal/window` | `window` |
 | `quit()` | `sepal/app` | none |
+| `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
 
 ```ts
 import { writeTextFile, readTextFile } from 'sepal/fs';
@@ -790,6 +791,9 @@ How the permissions work:
   relative to a named directory given as `{ dir }`.
 - **`open`** opens `http:`, `https:` and `mailto:` links, and files the app may
   read. Every other kind of link is refused.
+- **Any other key stops the app at launch,** naming it, unless a plugin the
+  host was built with claims it. A plugin's key is the plugin's name, and
+  its value is the plugin's to read.
 
 What to know:
 
@@ -901,6 +905,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/async-context.js    AsyncLocalStorage, on the value the host carries through promise jobs
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
+  src/native.js           sepal/native: invoke(), commands written in Rust
   src/fs.js, dialog.js, clipboard.js, shell.js, window.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
@@ -924,6 +929,9 @@ scripts/build-host-package.js   builds the host into packages/calyx-<platform>/b
 scripts/check-versions.js       all packages must share one version
 scripts/publish.js              publishes the packed tarballs: order, dist-tags
 crates/host/              the `sepal` crate; its binary is calyx
+  src/main.rs             calyx: sepal::App::new().run()
+  src/command.rs          sepal::App, Plugin, Call, Setup: an app's own host, its commands and plugins
+  src/cli.rs              the command line every host takes: the window, --watch, --bundle, …
   src/js.rs               QuickJS embedding
   src/ops.rs              applies op batches to blitz-dom
   src/scroll.rs           scrolls the app asks for, and what it is told when one happens
@@ -949,6 +957,7 @@ crates/host/              the `sepal` crate; its binary is calyx
   tests/updater.rs        updates against a local server, tampering, the JS API
   tests/desktop.rs        desktop APIs from JS: fetch, files, permissions
   tests/stem.rs           server code: routing, streams, permissions, sleep, lifetime (examples/stem)
+  tests/commands.rs       commands and plugins: from the page and the stem, permission keys, setup and teardown
 crates/blitz-dom/         blitz-dom 0.3.0-beta.4 with nine changes (see PATCH.md)
 crates/anyrender_vello_hybrid/   the window's renderer, 0.11.0, with two (see PATCH.md)
 examples/counter/         Svelte 5 + Tailwind 4 + TypeScript example

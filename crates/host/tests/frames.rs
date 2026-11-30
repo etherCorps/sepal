@@ -17,7 +17,7 @@ use sepal::SvelteDocument;
 const COUNTER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter/dist");
 
 fn load() -> SvelteDocument {
-    let app = sepal::app::App::from_dir(Path::new(COUNTER))
+    let app = sepal::app::AppDir::from_dir(Path::new(COUNTER))
         .expect("run `pnpm run build` in the repository root first");
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     doc.layout(800, 600);
@@ -117,7 +117,7 @@ fn a_hidden_window_draws_no_frames() {
 /// and `performance.now()` inside a callback is on the same clock, a little later.
 #[test]
 fn in_a_window_the_timestamp_is_performance_now() {
-    let app = sepal::app::App::from_dir(Path::new(COUNTER)).unwrap();
+    let app = sepal::app::AppDir::from_dir(Path::new(COUNTER)).unwrap();
     let mut doc = SvelteDocument::for_window(&app).unwrap();
     doc.layout(800, 600);
     run(
@@ -143,7 +143,7 @@ fn windowed() -> (SvelteDocument, Waker, mpsc::Receiver<()>) {
     }
     let (sender, woken) = mpsc::channel();
     let waker = Waker::from(Arc::new(Notify(sender)));
-    let app = sepal::app::App::from_dir(Path::new(COUNTER)).unwrap();
+    let app = sepal::app::AppDir::from_dir(Path::new(COUNTER)).unwrap();
     let mut doc = SvelteDocument::for_window(&app).unwrap();
     doc.layout(800, 600);
     doc.poll(Some(Context::from_waker(&waker)));

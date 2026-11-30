@@ -624,6 +624,266 @@ sepal::App::new()
 **Check:** the prebuilt release binary stays the same size, within a few KB.
 All host tests pass on both engines.
 
+##### Design (29 Nov, branch `host-library`), for Shivam's review
+
+This is the API the `sepal` crate publishes in step 7. Not built yet; the
+three questions at the end wait for Shivam.
+
+**The public types,** at the crate root:
+
+```rust
+pub struct App;    // the builder
+impl App {
+    pub fn new() -> Self;
+    pub fn plugin(self, plugin: Plugin) -> Self;
+    /// An app's own command, on a worker thread.
+    pub fn command<T: DeserializeOwned, U: Serialize>(
+        self, name: &str,
+        run: impl Fn(&Call, T) -> Result<U, String> + Send + Sync + 'static,
+    ) -> Self;
+    /// The same, run on the main thread in the document's turn: for what
+    /// needs the window or AppKit. Keep it quick: the page waits.
+    pub fn main_thread_command<T, U>(self, name: &str, run: impl Fn(&Call, T) -> …) -> Self;
+    /// Everything `calyx` does today, with these commands and plugins.
+    pub fn run(self) -> std::process::ExitCode;
+}
+
+pub struct Plugin;
+impl Plugin {
+    /// `name` is the plugin's namespace and its permission key.
+    pub fn new(name: &'static str) -> Self;
+    pub fn command<T, U>(self, name: &str, run: …) -> Self;             // `<plugin>.<name>`
+    pub fn main_thread_command<T, U>(self, name: &str, run: …) -> Self;
+    pub fn setup(self, run: impl FnOnce(&Setup) -> Result<(), String> + 'static) -> Self;
+    pub fn teardown(self, run: impl FnOnce() + 'static) -> Self;
+}
+
+/// What a command gets besides its argument (question 3).
+pub struct Call;
+impl Call {
+    pub fn from_stem(&self) -> bool;
+    /// The plugin's entry in `permissions`, as written; `None` for an app's
+    /// own command.
+    pub fn permission(&self) -> Option<&serde_json::Value>;
+}
+
+pub struct Setup;
+impl Setup {
+    pub fn permission(&self) -> Option<&serde_json::Value>;
+}
+```
+
+- Commands are closures, so a plugin keeps its state in what they capture
+  (an `Arc` made in its `init()`); there is no state registry. All of them
+  are `Send + Sync`, main-thread ones included: the registry is shared with
+  the stem's thread, which has to know where each command runs.
+- `Call` and `Setup` have methods, not public fields, so step 3 can add
+  `events()` to both without breaking anything.
+
+**Setup and teardown.**
+- `setup` runs once per process, in `run()`, on the main thread: after the
+  manifest is read, before the document and the stem start, so before any
+  JavaScript. Plugins run it in the order they were added. It gets the
+  plugin's permission value, to check it; an `Err` stops the app with its
+  message, as a bad manifest does. In step 3 it also gets an event handle,
+  for what outlives a call (a tray icon, a watcher).
+- `teardown` runs once, in reverse order, after the event loop has ended
+  (the last window closed, `app.quit()`, or `updater.install`) and the
+  stem has stopped. It gets nothing. It does not run when the process
+  crashes.
+- Neither runs for `--bundle`, `--compile`, `--version` or
+  `--updater-keygen`. A dev reload restarts the page and the stem, not the
+  plugins: their state outlives it.
+- Invariant 7 binds them: a plugin never starts a thread that wakes on an
+  interval.
+
+**From JavaScript,** the same in the page and in the stem:
+
+```js
+import { invoke } from 'sepal/native';
+const repo = await invoke('tracker.import', { url });
+```
+
+- `invoke(name, args)` is `host_call('native.' + name, args)`. Every command
+  is under the host call group `native`, so no command can collide with a
+  built-in, today's or step 6's. A plugin's npm package wraps it
+  (`watch(path)` calls `invoke('watch.start', …)`).
+- **From the page:** `host_work` sends `native.*` to the registry. A
+  worker command is `Plan::Later`, through `Api::call`; a main-thread
+  command is `Plan::Now`, and before the window exists it waits like the
+  window's calls (`needs_window`).
+- **From the stem:** `handle_calls` sends a main-thread command to the
+  document as a `MainCall` (`on_main_thread` asks the registry), and runs a
+  worker command through its `Api`, answering on its channel, as it does
+  for `fs`. `call.from_stem()` is true.
+- **Refusals:** "this host has no command named tracker.import" (the
+  prebuilt calyx adds: an app's own commands need a `native/` build);
+  "tracker.import: bad arguments: …" from serde. A panic in a command still
+  answers, as `api::spawn` does today; a main-thread command is caught
+  the same way, so it cannot take the window down.
+
+**Namespaces.**
+- A plugin's name is its namespace and its permission key:
+  `Plugin::new("watch").command("start", …)` is `watch.start`, gated by
+  `permissions.watch`. Names are lowercase letters, digits and `-`.
+- A plugin may not take a built-in permission key (`http`, `fs`, `dialog`,
+  `clipboard`, `open`, `window`) or one step 6 will add (`process`,
+  `settings`, `os`, `secrets`, `notifications`: reserved now, so that step 6
+  breaks no app).
+- An app's own commands take any name whose first segment is not a
+  plugin's (`tracker.import`).
+- Two commands of one name, an app command in a plugin's namespace, or two
+  plugins of one name stop `run()` with an error, before anything starts.
+
+**Permissions.**
+- `Permissions` gets `plugins: BTreeMap<String, Value>`, the entries of the
+  keys the registered plugins claim, as written.
+  `Permissions::parse(block, claimed)` reads the built-in keys as today and
+  keeps a claimed key's value. Any other key is an error: "app.json:
+  `permissions.watch` is not a permission this host knows (built in: …;
+  from plugins: …)".
+- **That is new.** Today only a wrong type is an error, and an unknown key
+  is ignored, so a typo in a key quietly means "not allowed". After this,
+  an app with a stray key stops at launch, on the prebuilt calyx too (where
+  a plugin's key without a `native/` build is the likeliest one).
+- A plugin's command runs only when its key is granted: anything but
+  absent or `false`. Otherwise it is refused with `denied("watch.start",
+  "watch")`: "… is not allowed: add it to `permissions.watch` in
+  sepal.config". What the value means (a list of folders, an object) is the
+  plugin's: `call.permission()` hands it over, and its `setup` can reject a
+  value it cannot read.
+- `run()` loads the app with the plugins' keys. Plain `App::from_dir`
+  (tests, `--bundle`) claims none.
+- The config's TypeScript type (`Permissions` in `vite/vite.js`) is closed.
+  Step 5, with the first plugin's npm package, opens it as an interface
+  that plugin packages augment. Not in this step.
+
+**What moves.**
+- **`main.rs` (355 lines) → `src/cli.rs`:** the argument parsing and every
+  mode (the window, `--watch`, `--screenshot`, `--bundle` with signing and
+  notarising, `--compile`, `--updater-keygen`, `--version`, the launch from
+  inside a bundle). A per-app binary needs them all: the CLI runs `--watch`,
+  `--compile` and `--bundle` with whatever binary `SEPAL_HOST` names, and
+  `--bundle` copies `current_exe()`.
+- **`main.rs` becomes one line,** `fn main() -> ExitCode {
+  sepal::App::new().run() }`: that is the prebuilt calyx, built-ins
+  included.
+- **New `src/command.rs`:** `App`, `Plugin`, `Call`, `Setup`, and the
+  registry. The registry maps each name to an erased
+  `Arc<dyn Fn(&Call, Value) -> Result<String, String> + Send + Sync>`, with
+  the thread it runs on and the plugin that owns it.
+- **`Api`** holds the registry, so the page and the stem see the same
+  commands. `Api::call` is told who is calling (page or stem) and routes
+  `native.*`.
+- **`SvelteDocument`:** `host_work` and `needs_window` know main-thread
+  commands. The window's constructors get the registry from
+  `window::run`. `for_app` stays as it is, with no commands. Tests, and
+  plugin authors in their own crates, get a headless document with
+  commands from `App::document(dir)`.
+- **`stem.rs`:** `on_main_thread` asks the registry.
+- **Renamed:** today's `sepal::app::App` (a loaded app folder: page,
+  manifest, paths) becomes `sepal::app::AppDir`, so that `sepal::App` is
+  only the builder. A mechanical rename in about 25 files, most of them
+  tests.
+- **`lib.rs`:** `pub use command::{App, Call, Plugin, Setup}`. The other
+  modules stay `pub`, because the tests and `examples/drive.rs` use them,
+  but are `#[doc(hidden)]`: the builder is the documented API that step 7
+  publishes.
+- **Cargo:** `serde = "1"` becomes a direct dependency, because the bounds
+  name its traits. It is already in the tree through `serde_json`, so
+  there are no new crates.
+- **Size:** the code is the same code moved, plus a small registry. The
+  generics are only compiled into a binary that registers commands, which
+  calyx does not.
+
+**Tests:** in a new `tests/commands.rs`, on both engines:
+- an app command called from the page and from the stem (`from_stem()`
+  reports which);
+- a main-thread command, held until the window exists;
+- a plugin command refused without its key, and run with it, seeing the
+  value;
+- an unknown permission key stopping the load;
+- the name collisions stopping `run()`;
+- bad arguments, and a command that panics;
+- `idle_turns_do_no_work` with a plugin registered.
+
+**Left out:** events (step 3), async commands, TypeScript types generated
+from Rust, which window called, and permission keys for an app's own
+commands (questions 1 to 3).
+
+**Questions for Shivam,** each with the recommendation:
+1. **Does an app's own command need a permission key?** Recommended: no;
+   plugin commands always do. An app's commands are its author's own code,
+   linked into its own binary, and the author would grant the key anyway.
+   The manifest guards the OS from what the app's JavaScript may do, and
+   an app command already is that decision.
+2. **Async commands now, or sync only?** Recommended: sync only. Each
+   worker command already runs on a thread of its own (`api::spawn`), so it
+   can block, and its answer wakes the loop as a host call's does. Async
+   needs an executor. Tokio would be a new dependency, megabytes in size,
+   with threads of its own: against the size check and invariant 7. The
+   ceiling is a thread for each call in flight: fine for dozens, not
+   thousands. Revisit when a plugin needs many waits at once (a socket
+   server), as a `command_async` on a runtime the app brings.
+3. **What does a command get besides its argument?** Recommended: `&Call`
+   now, with `from_stem()` and `permission()`. Step 3 adds `call.events()`,
+   and `Setup::events()` for listeners that outlive a call. There is no
+   window id while there is one window; `call.window()` comes with the
+   second one. Main-thread commands get the same `&Call` and no window
+   handle yet: they reach AppKit themselves, and a handle comes when a
+   plugin needs one.
+
+**Answers (Shivam, 29 Nov):** 1. no key for an app's own commands; 2. sync
+only for now; 3. `&Call` with `from_stem()` and `permission()`, as above.
+Yes to the `AppDir` rename and to the unknown-key rule, with three
+changes: every load inside `run()` claims the plugins' keys (the launch
+from inside a bundle and `--bundle` included); teardowns run on the
+updater's relaunch too; the unknown-key error says a plugin's key needs a
+`native/` build that adds the plugin.
+
+**Done (29 Nov, branch `host-library`).** As designed, with these
+differences:
+- **Every load in `run()` claims the plugins' keys:** `AppDir::load(dir,
+  commands)` in `cli.rs` for the window, `--watch` and its reloads,
+  `--screenshot`, the launch from inside a bundle, and both reads of
+  `--bundle` (`bundle_macos` takes the commands). Only tests use
+  `AppDir::from_dir`, which claims none.
+- **The commands travel on `AppDir`** (`commands: Arc<Commands>`), so
+  `window::run`, the dev reload and the document's constructors needed no
+  new parameters.
+- **`App::load(dir)`** instead of `App::document(dir)`: it returns the
+  `AppDir`, so a test can change the manifest before it makes the
+  document.
+- **The updater relaunches last:** `updater.install` installs, records
+  the bundle and ends the app through `app.quit()`'s hook; the event loop
+  ends, the stem stops, the teardowns run, and only then does `App::run`
+  start the new version (`open -n`), its very last step. Two versions on
+  one data folder at once would break once `localStorage` saves on close
+  and single-instance exist. A relaunch that fails then is printed; the
+  update is installed either way. Without an event loop (headless) it
+  relaunches and exits at once, as before.
+- **Found, not fixed:** stopping a stem within milliseconds of its start
+  aborts the process in `JS_FreeRuntime` (CLAUDE.md, "Stopping a stem
+  …"). It is on main too: two documents with server code in one test,
+  the second dropped at once, abort the same way without this branch.
+  The new tests let each stem answer before its document goes.
+
+**Size:** the release host (`--profile dist`, darwin-arm64) is 18,950,096
+bytes, 16 more than main at `a3c8d56` (18,950,080). In code it is about
+6.8 KB more (`__text` +5,064 bytes, the rest unwind tables and strings),
+which still fits in the same 16 KB page of `__TEXT`; on Linux, with 4 KB
+pages, expect the file to grow by about that much. The first build was
++16,544 bytes (`__text` +12,040): the registration checks ran in `run()`,
+with a sort, and `with_plugins` was generic, inlined once for each mode.
+Now each check runs when something is registered, so calyx, which
+registers nothing, has no code for them, and `with_plugins` takes a boxed
+body.
+
+**Tests:** `tests/commands.rs`, 10 tests: those in the design, plus a
+bundle that grants a plugin's key and the load a bundled launch does, the
+setups and teardowns around `--screenshot`, and a host with no commands. `pnpm test` passes (193 host tests), and so does the V8
+suite (185).
+
 #### 3. Events from Rust to JS
 
 - Add `emit(name, json)`, callable from any thread. It delivers to JS listeners

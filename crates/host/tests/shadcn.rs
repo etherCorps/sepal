@@ -6,14 +6,14 @@
 use std::path::Path;
 
 use sepal::SvelteDocument;
-use sepal::app::App;
+use sepal::app::AppDir;
 
 fn load() -> SvelteDocument {
     let dist = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/shadcn/dist"
     ));
-    let app = App::from_dir(dist).expect("run `pnpm run build` in the repository root first");
+    let app = AppDir::from_dir(dist).expect("run `pnpm run build` in the repository root first");
     let mut doc = SvelteDocument::for_app(&app).unwrap();
     doc.layout(900, 700);
     doc

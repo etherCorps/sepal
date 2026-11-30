@@ -178,7 +178,7 @@ fn bench() {
         let dist = dist();
         let id = new_id();
         let started = Instant::now();
-        let mut app = App::from_dir(&dist).unwrap();
+        let mut app = AppDir::from_dir(&dist).unwrap();
         app.manifest.id = Some(id.clone());
         let mut doc = SvelteDocument::for_app(&app).unwrap();
         let mounted = started.elapsed().as_secs_f64() * 1000.0;

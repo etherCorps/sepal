@@ -3471,6 +3471,7 @@ dependencies = [
  "rquickjs",
  "rquickjs-sys",
  "semver",
+ "serde",
  "serde_json",
  "tar",
  "ureq",
