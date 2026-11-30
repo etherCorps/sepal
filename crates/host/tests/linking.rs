@@ -6,8 +6,10 @@ use std::collections::HashMap;
 
 use sepal::js::JsEngine;
 
-/// Import `http://app.localhost/a.js` twice from `modules`, then free the
-/// engine. The test passes if the process is still there.
+/// Import `http://app.localhost/a.js` twice from `modules`, one import
+/// after the other, then free the engine. Each import must fail with the
+/// engine's error for the import `missing`: the second link reports it
+/// again. The process must still be there after the engine is freed.
 fn import_twice_and_free(modules: &[(&str, &str)]) {
     let modules: HashMap<String, String> = modules
         .iter()
@@ -18,8 +20,25 @@ fn import_twice_and_free(modules: &[(&str, &str)]) {
         Box::new(move |url| modules.get(url).cloned().ok_or(format!("no {url}"))),
         None,
     );
+    js.eval("globalThis.outcomes = []").unwrap();
     for _ in 0..2 {
-        let _ = js.run_module("http://app.localhost/a.js", None);
+        js.eval(
+            "import('http://app.localhost/a.js').then(
+                () => outcomes.push('imported'),
+                (error) => outcomes.push(String(error)),
+            )",
+        )
+        .unwrap();
+        js.run_jobs();
+    }
+    let outcomes: Vec<String> =
+        serde_json::from_str(&js.eval_string("JSON.stringify(outcomes)").unwrap()).unwrap();
+    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+    for outcome in &outcomes {
+        assert!(
+            outcome.contains("SyntaxError") && outcome.contains("'missing'"),
+            "{outcomes:?}"
+        );
     }
     drop(js);
 }
