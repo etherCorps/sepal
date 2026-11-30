@@ -62,6 +62,13 @@ Also:
   now the old one ends as `app.quit()` ends it (its stem stopped, its
   plugins torn down) before the new one starts, so the two never run at
   once.
+- **Every `.app` carries the third-party notices.** `sepal bundle` put the
+  host binary in the bundle without `THIRD-PARTY-LICENSES.txt`, which the
+  licences of the crates inside it ask to travel with it (Stylo's, MPL-2.0,
+  also asks that its source can be found). It is now in
+  `Contents/SharedSupport/`, sealed by the signature with the rest. A
+  signed bundle (`--sign`, `--notarize`) stops without it; an unsigned one,
+  for this machine, says so and goes on.
 - **The `sepal` crate refuses to build without Sepal's patched crates.**
   Built against the stock `blitz-dom`, `anyrender_vello_hybrid`,
   `vello_gpu`, `wgpu-hal` or `rquickjs-sys` from crates.io, it would lose

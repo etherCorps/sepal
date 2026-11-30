@@ -1131,7 +1131,10 @@ rule: listening for a plugin's events needs its key.
   rustup, plus Xcode Command Line Tools on macOS or a C compiler on Linux.
   Windows is on hold.
 - **Licences:** a per-app binary needs its own `THIRD-PARTY-LICENSES.txt`,
-  because Stylo is MPL-2.0. `--bundle` runs `scripts/third-party-licenses.js`
+  because Stylo is MPL-2.0. (Done first, on branch `licences`: the
+  generator is `packages/sepal/vite/licenses.js`, and `--bundle` puts the
+  file in `Contents/SharedSupport/`, calyx's own from beside its binary or
+  the one `--licenses` names.) `--bundle` runs `scripts/third-party-licenses.js`
   against `native/Cargo.toml`. Today that script always reads
   `crates/host/Cargo.toml` and writes into this machine's
   `packages/calyx-<platform>/`; both paths become arguments.

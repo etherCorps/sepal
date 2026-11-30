@@ -111,7 +111,8 @@ at the size when a change adds crates or features.
   `sepalPreprocess()`), `adapter.js` (`sepal/adapter`: SvelteKit's output
   as SvelteKit writes it, plus `app.json`), `page.js` (what a page and its
   stylesheets may load: the app folder only), `app.js` (config file,
-  manifest, `compile_bytecode` and the dev window), `head.js` and `bindings.js` (preprocessors for
+  manifest, `compile_bytecode` and the dev window), `licenses.js` (a host
+  binary's `THIRD-PARTY-LICENSES.txt`, from `cargo metadata`), `head.js` and `bindings.js` (preprocessors for
   what Svelte refuses), `sveltekit.js` (`sepalKit()`, a stub that throws the
   new setup; goes a release after 0.2.0-alpha.0). All of it runs in Node.
   `icon.png` is the Sepal icon for apps without one. Pages in `src/routes`
@@ -126,7 +127,8 @@ at the size when a change adds crates or features.
   is missing. It lists the platform packages as optionalDependencies.
 - `packages/calyx-<platform>/` — `@ethercorps/calyx-darwin-arm64`,
   `-darwin-x64`, `-linux-x64-gnu`, `-linux-arm64-gnu`: `bin/calyx`, `LICENSE`
-  and `THIRD-PARTY-LICENSES.txt`, with `os`/`cpu`/`libc` so only the
+  and `THIRD-PARTY-LICENSES.txt` (which `--bundle` copies into every `.app`,
+  in `Contents/SharedSupport/`), with `os`/`cpu`/`libc` so only the
   matching one installs. `scripts/build-host-package.js` fills this
   machine's; the release builds each on its own runner. A stale binary there
   is used by anything that does not set `SEPAL_HOST`; the root scripts set it
