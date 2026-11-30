@@ -379,13 +379,16 @@ impl App {
     /// these commands and plugins.
     pub fn run(self) -> ExitCode {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        match self.run_args(&args) {
+        let code = match self.run_args(&args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("{message}");
                 ExitCode::FAILURE
             }
-        }
+        };
+        // Last of all: the version an update installed, if one did.
+        crate::updater::relaunch_installed();
+        code
     }
 
     /// [`run`](Self::run) with these arguments.

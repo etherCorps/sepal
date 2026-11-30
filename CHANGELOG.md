@@ -46,6 +46,11 @@ Also:
   the plugin's permission key. They come from an app's own host,
   `sepal::App::new().plugin(…).command(…).run()`; the prebuilt calyx has
   none, and the CLI builds an app's own host in a later release.
+- **An installed update starts once the old version has ended.**
+  `updater.install()` used to start the new version first and then exit;
+  now the old one ends as `app.quit()` ends it (its stem stopped, its
+  plugins torn down) before the new one starts, so the two never run at
+  once.
 - **The `sepal` crate refuses to build without Sepal's patched crates.**
   Built against the stock `blitz-dom`, `anyrender_vello_hybrid`,
   `vello_gpu`, `wgpu-hal` or `rquickjs-sys` from crates.io, it would lose

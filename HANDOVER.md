@@ -688,9 +688,9 @@ impl Setup {
   message, as a bad manifest does. In step 3 it also gets an event handle,
   for what outlives a call (a tray icon, a watcher).
 - `teardown` runs once, in reverse order, after the event loop has ended
-  (the last window closed, or `app.quit()`) and the stem has stopped. It
-  gets nothing. It does not run when the process ends by itself
-  (`updater.install` relaunches and exits) or crashes.
+  (the last window closed, `app.quit()`, or `updater.install`) and the
+  stem has stopped. It gets nothing. It does not run when the process
+  crashes.
 - Neither runs for `--bundle`, `--compile`, `--version` or
   `--updater-keygen`. A dev reload restarts the page and the stem, not the
   plugins: their state outlives it.
@@ -854,12 +854,14 @@ differences:
 - **`App::load(dir)`** instead of `App::document(dir)`: it returns the
   `AppDir`, so a test can change the manifest before it makes the
   document.
-- **The updater's relaunch ends like `app.quit()`:** `updater.install`
-  installs, starts the new version (`open -n`) and then calls the same
-  quit hook, so the event loop ends, the stem stops and the teardowns
-  run. Only without an event loop (headless) does it still
-  `process::exit(0)`. Not run end to end here: that needs a signed update
-  of a bundle, as before.
+- **The updater relaunches last:** `updater.install` installs, records
+  the bundle and ends the app through `app.quit()`'s hook; the event loop
+  ends, the stem stops, the teardowns run, and only then does `App::run`
+  start the new version (`open -n`), its very last step. Two versions on
+  one data folder at once would break once `localStorage` saves on close
+  and single-instance exist. A relaunch that fails then is printed; the
+  update is installed either way. Without an event loop (headless) it
+  relaunches and exits at once, as before.
 - **Found, not fixed:** stopping a stem within milliseconds of its start
   aborts the process in `JS_FreeRuntime` (CLAUDE.md, "Stopping a stem
   …"). It is on main too: two documents with server code in one test,

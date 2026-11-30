@@ -44,7 +44,7 @@
 		if (!update) return;
 		status = 'installing';
 		try {
-			// Replaces the app and starts the new version; this never returns on success.
+			// Replaces the app and ends it; the new version starts once it has.
 			await update.install();
 		} catch (error) {
 			failed(error);

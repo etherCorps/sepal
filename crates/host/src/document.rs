@@ -1030,11 +1030,15 @@ impl SvelteDocument {
                 let api = self.api.clone();
                 Box::new(move || {
                     let bundle = updater.install()?;
-                    crate::updater::relaunch(&bundle)?;
-                    // The new version is starting; this one ends the way
-                    // `app.quit()` ends it, so that the plugins' teardowns
-                    // run. Without an event loop to end, it just exits.
+                    // This version ends the way `app.quit()` ends it, and
+                    // the new one starts only after that (`App::run`).
+                    // Recorded first: the loop may end before `quit`
+                    // returns.
+                    crate::updater::relaunch_at_exit(Some(bundle.clone()));
                     if !api.quit() {
+                        // No event loop to end: relaunch and exit now.
+                        crate::updater::relaunch_at_exit(None);
+                        crate::updater::relaunch(&bundle)?;
                         std::process::exit(0);
                     }
                     Ok("null".to_owned())

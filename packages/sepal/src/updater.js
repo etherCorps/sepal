@@ -27,8 +27,9 @@ import { host_call } from './host-call.js';
  *
  * `download()` fetches the update and verifies its signature; nothing on disk
  * changes. `install()` downloads if that has not happened yet, replaces the
- * app and relaunches it, so on success its promise never settles. It rejects
- * when the app is not running from a bundle (in dev, for instance).
+ * app and ends it; the new version starts once it has ended. Code after a
+ * successful `install()` may not run. It rejects when the app is not running
+ * from a bundle (in dev, for instance).
  */
 
 /**

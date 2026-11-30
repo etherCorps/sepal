@@ -607,7 +607,9 @@ at the size when a change adds crates or features.
   own need none. Plugins may not take a built-in key or a reserved one
   (`RESERVED`, the keys of the prebuilt additions to come). Setups run in
   `run()` before any JavaScript, teardowns after the event loop and the
-  stem stop, on `app.quit()` and the updater's relaunch alike.
+  stem stop, on `app.quit()` and `updater.install` alike. An installed
+  update starts after all that, as `App::run`'s last step
+  (`relaunch_installed`), never next to the old version.
 - **An unknown permission key stops the app** (`Permissions::parse_claiming`),
   so every load in `cli.rs` goes through `AppDir::load` with the app's
   commands, claiming the plugins' keys: in a window, from inside a bundle,

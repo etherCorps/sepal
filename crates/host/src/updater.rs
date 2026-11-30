@@ -343,12 +343,33 @@ pub fn install_archive(archive: &[u8], bundle: &Path) -> Result<(), String> {
     result
 }
 
+/// The bundle an installed update put in place, started by
+/// [`relaunch_installed`] once this process has ended everything else.
+static INSTALLED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Start `bundle` (or nothing, for `None`) as the last thing `App::run`
+/// does: after the event loop, the stem and the plugins' teardowns, so the
+/// new version never runs next to the old one on the same data folder.
+pub(crate) fn relaunch_at_exit(bundle: Option<PathBuf>) {
+    *INSTALLED.lock().unwrap() = bundle;
+}
+
+/// The end of `App::run`. The update is installed either way, so a failed
+/// relaunch is only reported: the next launch starts the new version.
+pub(crate) fn relaunch_installed() {
+    if let Some(bundle) = INSTALLED.lock().unwrap().take()
+        && let Err(error) = relaunch(&bundle)
+    {
+        eprintln!("{error}; the update is installed and starts at the next launch");
+    }
+}
+
 /// Start the app again from its (new) bundle. The caller exits afterwards.
 pub fn relaunch(bundle: &Path) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Err("relaunching is only implemented for macOS app bundles so far".into());
     }
-    // `-n`: a new instance, even though this one is still running for a moment.
+    // `-n`: a new instance, though this one has not quite exited yet.
     std::process::Command::new("open")
         .arg("-n")
         .arg(bundle)
