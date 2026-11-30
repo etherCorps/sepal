@@ -1229,4 +1229,5 @@ a distributed binary has to say so and point at their source:
 `THIRD-PARTY-LICENSES.txt` in the host package lists every crate in the
 binary with its licence and where its source is, followed by the licence
 texts. `pnpm run build:host` writes it, and `calyx --bundle` copies it into
-each `.app` (`Contents/SharedSupport/`, or the file `--licenses` names).
+each `.app` (`Contents/SharedSupport/`, or the file `--licenses` names). A
+signed bundle, which is for others, stops when there is none to copy.

@@ -9,7 +9,8 @@
 //!                                        write <name>.app (default: next to <dist>, in bundle/),
 //!                                        and with a key also the signed update for it; the
 //!                                        third-party notices go in Contents/SharedSupport
-//!                                        (default: the THIRD-PARTY-LICENSES.txt next to calyx)
+//!                                        (default: the THIRD-PARTY-LICENSES.txt next to calyx;
+//!                                        without one, a signed bundle stops)
 //! `calyx --compile <dist>`               compile the app's modules to bytecode, next to them
 //!                                        (QuickJS only)
 //! `calyx --updater-keygen <file>`        make an update signing key; prints the public half
@@ -31,7 +32,7 @@ use std::sync::Arc;
 use std::{env, fs};
 
 use crate::app::AppDir;
-use crate::bundle::{LICENSES, add_licenses, bundle_macos};
+use crate::bundle::{LICENSES, add_licenses, bundle_macos, find_licenses};
 use crate::command::{Commands, Hooks, with_plugins};
 use crate::updater;
 
@@ -188,9 +189,18 @@ fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, Strin
     };
 
     let host = env::current_exe().map_err(|e| format!("cannot find the host binary: {e}"))?;
+    // A signed bundle is for others: it does not leave without the notices.
+    // Checked before anything is written.
+    let notices = find_licenses(&host, licenses);
+    if notices.is_none() && identity.is_some() {
+        return Err(format!(
+            "no {LICENSES} next to {}, and a signed bundle is for others: the licences of the crates in the binary ask for their notices to travel with it. Pass --licenses <file>",
+            host.display()
+        ));
+    }
     let bundle = bundle_macos(dist, &out, &host, commands.clone())?;
     // Before signing: the signature seals it with the rest.
-    if !add_licenses(&bundle, &host, licenses)? {
+    if !add_licenses(&bundle, &host, notices.as_deref())? {
         eprintln!(
             "calyx: no {LICENSES} next to {}, so the bundle ships without the third-party notices; pass --licenses <file>",
             host.display()

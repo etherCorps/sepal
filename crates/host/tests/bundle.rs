@@ -367,3 +367,33 @@ fn bundle_puts_the_notices_in_before_it_signs() {
         );
     }
 }
+
+#[test]
+fn a_signed_bundle_does_not_leave_without_the_notices() {
+    // The test binary is the host here, with no notices beside it.
+    let dir = scratch("licenses-signed");
+    let out = dir.join("out");
+    let bundle = |extra: &[&str]| {
+        let mut args = vec![
+            "--bundle".to_owned(),
+            counter_dist().display().to_string(),
+            out.display().to_string(),
+        ];
+        args.extend(extra.iter().map(|arg| arg.to_string()));
+        sepal::App::new().run_args(&args)
+    };
+    for signed in [
+        &["--sign", "Developer ID Application: Someone"][..],
+        &["--sign", "x", "--notarize", "profile"],
+    ] {
+        let error = bundle(signed).unwrap_err();
+        assert!(
+            error.contains("THIRD-PARTY-LICENSES.txt") && error.contains("--licenses"),
+            "{error}"
+        );
+        assert!(!out.exists(), "nothing written");
+    }
+    // Unsigned, for this machine: it warns and goes on.
+    bundle(&[]).unwrap();
+    assert!(out.join("Counter.app/Contents/MacOS/Counter").is_file());
+}
