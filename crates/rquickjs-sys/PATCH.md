@@ -2,14 +2,14 @@
 
 This is the crates.io source of `rquickjs-sys` 0.14.0 (MIT,
 https://github.com/DelSkayn/rquickjs), which carries QuickJS-ng 0.16.2 (MIT,
-https://github.com/quickjs-ng/quickjs) in `quickjs/`, with two changes, in
+https://github.com/quickjs-ng/quickjs) in `quickjs/`, with three changes, in
 `quickjs/quickjs.c` and `quickjs/quickjs.h`. `crates/host/Cargo.toml` swaps it
 in through `[patch.crates-io]`. The changes are marked `sepal patch` (the
-second `sepal patch 2`).
+second `sepal patch 2`, the third `sepal patch 3`).
 
 **Drop this copy** only once rquickjs ships a QuickJS-ng release that has
-both quickjs-ng PR #1931 (change 1) and PR #1920 (change 2), and the
-release's continuation API is the one change 2 backports (it was not
+quickjs-ng PR #1931 (change 1), PR #1920 (change 2) and a fix for the leak
+change 3 fixes, and the release's continuation API is the one change 2 backports (it was not
 reviewed when it was taken, and may change before it is merged): remove the
 `[patch.crates-io]` line and this folder together, and bump rquickjs as its
 own commit.
@@ -95,10 +95,42 @@ JavaScript as `__sb_host.continuation()` and `__sb_host.set_continuation(value)`
 `crates/host/tests/continuation.rs` has a test for each rule above, on both
 engines (the `FinalizationRegistry` one on QuickJS only).
 
+**3. A module linked again after its link failed.** `quickjs/quickjs.c`,
+`js_inner_module_linking`. Linking takes a reference to each var_ref it puts
+in a module's import slots (the `var_refs` of the module's function) and in
+its local export entries. When the link fails, the modules it was linking go
+back to unlinked but keep those references. It fails on an import that the
+other module does not export, or on an exception in the call that sets up the
+module's functions, which is where the stem's stop lands when it interrupts
+the loading of `_server/` (the interrupt is polled every 10,000 calls and
+jumps, so where it lands varies). Linking the same modules again, as the
+next `import` of them does, takes the references again and overwrites the
+slots. Each slot set before the failure is then one reference short of
+being freed, and `JS_FreeRuntime`'s `assert(list_empty(&rt->gc_obj_list))`
+aborts the process.
+
+Now each of the three places that sets a slot releases what it held, after
+taking the new reference: on a relink the slot holds the same var_ref, and
+releasing it first could free it before it is set again.
+
+Found with QuickJS's leak dump (`CFLAGS=-DENABLE_DUMPS` and
+`JS_SetDumpFlags(rt, JS_DUMP_LEAKS)`): what was left were the two export
+var_refs of the stem's `node:async_hooks` (`AsyncLocalStorage` and
+`default`), one reference each. `crates/host/tests/linking.rs` imports two
+module graphs whose link fails, twice each, and frees the runtime;
+`tests/stem.rs` (`many_stems_stopped_right_after_they_start`) stops stems
+at every point of their start. Both run on both engines. The stem also runs
+no more JavaScript once it has been stopped (`stem.rs`), so it no longer
+imports its entry a second time; this change covers every other way of
+linking a module twice.
+
+**Upstream.** quickjs-ng master has the same code (30 Nov 2026). Not
+reported yet.
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, upstream's, prints one more line:
-`cargo:patched=2`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=3`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-rquickjs-sys"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_RQUICKJS_SYS_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock
@@ -116,7 +148,7 @@ in the same commit. It is not the number of changes: an edited change
 keeps the count, and an app whose `sepal` resolves to a newer 0.x.y while
 its patch lines still point at an older tag would build against the old
 code without a word. The first revision, 2, was the count of changes on
-29 Nov 2026.
+29 Nov 2026; revision 3 added change 3 (30 Nov 2026).
 
 ## Editing it
 
