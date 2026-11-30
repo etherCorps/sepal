@@ -2206,6 +2206,17 @@ Built as designed:
   stopped at once does not wait for it: before that change
   `stopping_right_after_start_interrupts_an_entry_that_never_returns`
   failed under load (the stop took 392 ms), and after it passed every run.
+- **Start-up, probed** (`[probe]` lines in a worktree copy, the counter
+  bundled with each dist host, 10 launches each, alternating; the
+  probes were never in the tree): the locale read adds 0.71 ms on the UI
+  thread when the document is made (engine made to ready: 0.13 ms on main,
+  0.84 ms here), in every round. To the first frame: +2.0 ms (median,
+  245.3 against 247.3 ms) with the order alternating, +3.5 ms with main
+  always launched first. The rest of that difference falls before any of
+  this branch's code runs, in making the event loop (+1.3 ms, ranges
+  40-49 against 42-48 ms), and the other stages agree within 0.5 ms. The
+  read could move to the font thread, which runs while the event loop is
+  made; not done for 0.7 ms.
 - **Size:** the release host on darwin-arm64 went from 18,983,200 to
   18,983,344 bytes (+144). The code grew by about 9 KB (`__text` +8,384,
   `__cstring` +388, `__const` +216), which the `__TEXT` segment's padding
