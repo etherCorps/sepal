@@ -62,6 +62,15 @@ Also:
   now the old one ends as `app.quit()` ends it (its stem stopped, its
   plugins torn down) before the new one starts, so the two never run at
   once.
+- **An app can build its own host: `native/`.** `sepal native init` writes
+  a Rust crate that builds calyx with the app's own commands and plugins
+  (`sepal::App`). With it, `vite build --watch` builds that host first and
+  rebuilds it when `native/` (or a crate it has by path) changes, and `sepal
+  run`, `screenshot` and `bundle` use it. Every app on a machine shares one
+  Cargo build directory, so the first build takes minutes and the next app's
+  seconds. It needs Rust 1.91 or later; without it, dev says what to install.
+  `sepal native update` moves `native/` to a new release of sepal, which dev
+  and `bundle` ask for when it names an older one.
 - **Every `.app` carries the third-party notices.** `sepal bundle` put the
   host binary in the bundle without `THIRD-PARTY-LICENSES.txt`, which the
   licences of the crates inside it ask to travel with it (Stylo's, MPL-2.0,

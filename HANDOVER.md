@@ -1419,6 +1419,55 @@ written in above:
 
 The licence file came first, in a PR of its own.
 
+**Done (30 Nov, branch `native-cli`, on top of `licences`).** As designed
+above, with these notes:
+- **`packages/sepal/vite/native.js`** has init, the release check and its
+  update, the toolchain check, the build and what dev watches.
+  `cli.js` has `sepal native init | build [--profile dev|dist] | update`,
+  and `run`, `screenshot` (`dev`) and `bundle` (`dist`) build first.
+  `vite/app.js`'s `dev_window` keeps the host built, and restarts it by
+  closing its stdin.
+- **The binary's path comes from cargo** (`--message-format=json-render-diagnostics`,
+  the `compiler-artifact` of `native/Cargo.toml`), so a renamed `[[bin]]`
+  still works; diagnostics print as cargo prints them.
+- **The config's type is still closed:** `permissions: { delay: true }` in
+  `examples/native/sepal.config.ts` is an error to an editor. That file is
+  outside svelte-check's `include`, as every example's config is. Step 5
+  opens the type for plugin packages to add their keys.
+- **`crates/host` has `examples/native/delay` as a dev-dependency**, for
+  `tests/native.rs` (the example's page, command and plugin, on both
+  engines). It is not linked into calyx, and the licence list counts
+  ordinary dependencies only.
+- **Measured** on this Mac (Apple silicon), with every crate already
+  downloaded, through the CLI:
+
+  | build | wall | CPU | notes |
+  |---|---:|---:|---|
+  | `examples/native`, cold, `dev` (`sepal native build`) | 139.5 s | 1,103 s | shared directory 3.9 GB after |
+  | `examples/native`, cold, `dist` (`sepal bundle`) | 136.9 s | 404 s | 5.3 GB after; fat LTO in one unit is mostly one core |
+  | a second app, same versions, `dev` | 4.2 s | 1.3 s | only its own crate compiled |
+  | a second app, same versions, `dist` | 84.8 s | 83.8 s | its crate and the whole-program relink |
+  | a change to `main.rs` in dev | 0.5 s | | then the window restarts |
+
+  The bundle's binary is 18,905,936 bytes with the plugin, against 18.97
+  MB for calyx.
+- **Checked by hand through the CLI** (`examples/native`):
+  - `sepal screenshot` runs the app's own host; the prebuilt calyx refuses
+    the app, naming `permissions.delay`.
+  - `pnpm dev` opens the window on the app's own host. A Rust edit rebuilds
+    in 0.5 s and restarts it (a new pid). A broken edit prints cargo's error
+    and keeps the window on the last good host, and fixing it restarts it. A
+    JavaScript edit reloads without cargo, on the same pid.
+  - `sepal bundle` gives a `Native.app` whose notices list `sepal-delay`,
+    and whose signature verifies.
+- **Not run:** Linux; an app outside this repository, whose lines name a
+  git tag, which needs a release with steps 2 to 4 in it; `pnpm create
+  sepal` followed by `native init` (the starter is unchanged).
+- **Tests:** `packages/sepal/test/native.test.js` (what init writes, by tag
+  and by path; the release check and `update`; the toolchain message; one
+  rebuild per burst of changes, none for `target/`) and
+  `crates/host/tests/native.rs`.
+
 #### 5. First plugin end to end: file watching
 
 Secrets moved into calyx (decided 24 Nov), so file watching is the plugin that
