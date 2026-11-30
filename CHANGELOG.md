@@ -46,6 +46,12 @@ Also:
   the plugin's permission key. They come from an app's own host,
   `sepal::App::new().plugin(…).command(…).run()`; the prebuilt calyx has
   none, and the CLI builds an app's own host in a later release.
+- **A module imported again after its import failed no longer aborts the
+  app when it ends.** A module graph whose linking failed (an import of a
+  name the other module does not export) and was imported again kept
+  references QuickJS-ng no longer used, and freeing the engine then
+  stopped the process on QuickJS's own check. The same happened when an
+  app's server code was stopped within milliseconds of its start.
 - **An installed update starts once the old version has ended.**
   `updater.install()` used to start the new version first and then exit;
   now the old one ends as `app.quit()` ends it (its stem stopped, its

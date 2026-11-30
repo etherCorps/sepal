@@ -316,6 +316,11 @@ fn run(
         Some(crate::bytecode::finder(folder, dev)),
     );
     let mut failed = js.run_module(ENTRY, None).err();
+    // Stopped while the entry loaded: nothing more runs. Importing it again
+    // would link again what the interrupt left half linked.
+    if interrupt.interrupted() {
+        return;
+    }
     // A module that throws while it runs only rejects its promise, which
     // nothing reports before `__sb` exists. Importing it again says how it went.
     if failed.is_none() {

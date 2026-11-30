@@ -555,9 +555,13 @@ at the size when a change adds crates or features.
   Map and Set hash put numbers, objects and symbols in a few buckets, and
   the renderer keys its node maps by id; `map_hash_key` now mixes every key
   but a string. `tests/maps.rs` checks Map, Set and WeakMap semantics on
-  both engines. `build.rs` reruns only on environment changes: after
-  editing the C, `touch build.rs`. It goes once rquickjs ships a QuickJS-ng
-  with quickjs-ng #1931. See its `PATCH.md`. Same rules as below.
+  both engines. A module linked again after its link failed (a missing
+  import, or the stem's stop interrupting its loading) kept references it
+  no longer used, and freeing the runtime then aborted on QuickJS's
+  assertion, which is on in shipped builds: change 3 releases them
+  (`tests/linking.rs`). `build.rs` reruns only on environment changes:
+  after editing the C, `touch build.rs`. It goes once rquickjs ships a
+  QuickJS-ng with all three changes. See its `PATCH.md`. Same rules as below.
 - **`crates/wgpu-hal` is a patched copy as well**: on Apple GPUs, buffer
   clears and uploads run in render passes instead of blit encoders, because the
   first blit or compute work in a process costs ~80 MB of driver memory. A new
@@ -632,15 +636,6 @@ at the size when a change adds crates or features.
   Both are joined before they are needed and leave nothing running. The
   event loop is made before the document now, so the page's JavaScript
   runs after it. Headless documents (`for_app`) list fonts as before.
-- **Stopping a stem within milliseconds of its start aborts the process**
-  (found 29 Nov 2026, on main since the stem landed; not fixed yet):
-  QuickJS's `JS_FreeRuntime` asserts that its objects are gone, and they
-  are not. Half a second after the start the same stop is clean, so the
-  likely cause is the interrupt landing while `_server/` still loads. The
-  assertions are on in shipped builds too. A test that drops a document
-  with server code within milliseconds of making it (a second document
-  in the same test, a screenshot) hits it; let the stem answer one
-  request first, or give the fixture `server: false`.
 - **Tests must not open dialogs, write the clipboard or open links.** They
   would act on the machine of whoever runs them.
 - **App settings live in `sepal.config.ts`**, loaded by the preset with
