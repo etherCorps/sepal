@@ -71,4 +71,14 @@ if (typeof (/** @type {any} */ (globalThis).atob) !== 'function') {
 	};
 }
 
+// `navigator`, as a web worker's (and Node's) has it: every app's, page and
+// stem alike, with the user's locales, which the host hands each runtime
+// before its first script (`__sb_host.locales`).
+if (/** @type {any} */ (globalThis).navigator === undefined) {
+	/** @type {string[]} */
+	const locales = /** @type {any} */ (globalThis).__sb_host?.locales ?? [];
+	const languages = Object.freeze(locales.length > 0 ? [...locales] : ['en-US']);
+	/** @type {any} */ (globalThis).navigator = { userAgent: 'sepal', platform: '', language: languages[0], languages, maxTouchPoints: 0, onLine: true };
+}
+
 export { URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal, fetch, Headers, Request, Response, ReadableStream, WritableStream, TransformStream, Blob, File, FormData };

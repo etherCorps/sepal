@@ -2170,6 +2170,39 @@ permission" test, and a test of its own:
    listener if that one has gone.
 7. Notification buttons later.
 
+##### 6.1 `os` (30 Nov, branch `os`)
+
+Built as designed:
+- **`sepal/os`:** `info()` and `env(name)`, the host calls `os.info` and
+  `os.env` (`api/os.rs`), on a worker thread. `os` moved from `RESERVED`
+  to `BUILT_IN`.
+- **The key:** `Permissions::os` (`true`, or an object) and
+  `Permissions::os_env` (the names), read strictly: `os: ['HOME']`,
+  `os: { env: true }` and an unknown field are errors. `env` refuses a
+  name not listed with `permissions.os.env` in the message.
+- **`navigator`, for every app:** the host evaluates `__sb_host.locales =
+  [...]` in each runtime before its first script, and `web.js` installs
+  `navigator` (`language`, `languages`, `userAgent`, `onLine`) from it. The
+  DOM layer's own `navigator`, with `en-US` written in, is gone.
+- **`dark`:** `AppleInterfaceStyle` through `NSUserDefaults` on macOS (a
+  window build's `objc2-foundation`, one feature more); `null` on Linux
+  until the D-Bus stack.
+- **Measured:** `sys-locale`'s first call in a process costs 2.5 to 6 ms
+  headless (CoreFoundation reads the preferences; hundreds of ms on a
+  loaded machine), and 50 to 200 µs in a window, where AppKit has read them
+  already. The stem reads them after its early-stop check, so a stem
+  stopped at once does not wait for it: before that change
+  `stopping_right_after_start_interrupts_an_entry_that_never_returns`
+  failed under load (the stop took 392 ms), and after it passed every run.
+- **Size:** the release host on darwin-arm64 went from 18,983,200 to
+  18,983,344 bytes (+144). The code grew by about 9 KB (`__text` +8,384,
+  `__cstring` +388, `__const` +216), which the `__TEXT` segment's padding
+  to its 16 KB pages absorbed. linux-x64-gnu is measured when the release
+  workflow's host job next runs.
+- **Tests:** the refusal lines (`os`, `os.env`) in desktop.rs and the
+  stem's; `the_system_and_the_environment_variables_listed`;
+  `the_stem_has_the_locales`; the strict reading of the key.
+
 #### 7. Publish the `sepal` crate
 
 Publish to crates.io (claim the name early; it was free on 24 Nov), then add it

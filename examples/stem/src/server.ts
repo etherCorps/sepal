@@ -6,6 +6,7 @@ import { quit } from 'sepal/app';
 import { readTextFile } from 'sepal/fs';
 import { minimize } from 'sepal/window';
 import { readText } from 'sepal/clipboard';
+import { info } from 'sepal/os';
 import { invoke, on } from 'sepal/native';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -46,6 +47,7 @@ async function refusals() {
 	await attempt('fs', () => readTextFile('notes.txt', { dir: 'home' }));
 	await attempt('window', () => minimize());
 	await attempt('clipboard', () => readText());
+	await attempt('os', () => info());
 	await attempt('network', () => fetch('https://example.com/'));
 	await attempt('node:fs', () => import(/* @vite-ignore */ 'node:' + 'fs'));
 	await attempt('page module', () => import(/* @vite-ignore */ 'http://app.localhost/' + 'hello.txt'));
@@ -109,6 +111,8 @@ serve(async (request) => {
 			});
 		case '/api/storage':
 			return Response.json((globalThis as any).__sb.stores.get(url.searchParams.get('key')) ?? null);
+		case '/api/languages':
+			return Response.json(navigator.languages);
 		case '/api/refusals':
 			return Response.json(await refusals());
 		case '/api/timer':

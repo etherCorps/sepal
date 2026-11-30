@@ -278,9 +278,23 @@ fn the_stem_is_refused_what_the_manifest_does_not_allow() {
     // Run on the main thread, through the document, and refused there.
     says("window", "changing the window is not allowed");
     says("clipboard", "using the clipboard is not allowed");
+    says("os", "reading the system's details is not allowed");
     says("network", "a request to https://example.com is not allowed");
     says("node:fs", "there is no Node here");
     says("page module", "server code loads only from _server/");
+}
+
+/// The stem has `navigator.languages` too, the user's locales, without a
+/// permission.
+#[test]
+fn the_stem_has_the_locales() {
+    let app = fixture("locales", |_| {});
+    let mut doc = open(&app);
+    let seen = run(
+        &mut doc,
+        "seen.languages = await (await fetch('/api/languages')).json();",
+    );
+    assert_eq!(seen["languages"], serde_json::json!(sepal::api::locales()));
 }
 
 /// `calyx --compile` compiles `_server/` too, reading it as the stem does,
