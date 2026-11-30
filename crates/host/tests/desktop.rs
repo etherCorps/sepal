@@ -784,10 +784,12 @@ fn the_system_and_the_environment_variables_listed() {
     });
     let info: Value = serde_json::from_str(&run(&mut doc, "__api.os.info()")).unwrap();
     assert_eq!(info["platform"], std::env::consts::OS);
-    assert_eq!(info["arch"], std::env::consts::ARCH);
+    assert_eq!(info["arch"], sepal::updater::arch());
+    assert!(["arm64", "x64"].contains(&sepal::updater::arch()));
     let locales = sepal::api::locales();
+    assert!(!locales.is_empty());
     assert_eq!(info["locales"], json!(locales));
-    assert_eq!(info["locale"], locales[0]);
+    assert_eq!(info["locale"], info["locales"][0]);
     assert!(
         info["hostname"]
             .as_str()
@@ -817,7 +819,7 @@ fn the_system_and_the_environment_variables_listed() {
         "{refused}"
     );
 
-    // The locales are every app's, as on the web.
+    // The locales and the platform are every app's, as on the web.
     let mut doc = app_with(Permissions::default());
     assert_eq!(
         run(&mut doc, "navigator.languages"),
@@ -825,8 +827,75 @@ fn the_system_and_the_environment_variables_listed() {
     );
     assert_eq!(
         run(&mut doc, "navigator.language"),
-        json!(locales[0]).to_string()
+        info["locale"].to_string()
     );
+    assert_eq!(
+        run(&mut doc, "navigator.platform"),
+        json!(NAVIGATOR_PLATFORM).to_string()
+    );
+}
+
+/// What a browser's `navigator.platform` says on this system.
+const NAVIGATOR_PLATFORM: &str = if cfg!(target_os = "macos") {
+    "MacIntel"
+} else if cfg!(windows) {
+    "Win32"
+} else if cfg!(target_arch = "aarch64") {
+    "Linux aarch64"
+} else {
+    "Linux x86_64"
+};
+
+/// On Linux the locales come from `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and
+/// `LANG`. `C` and `POSIX` name no language, and nothing set means `en-US`.
+/// Each case runs in a child process (this test binary again), with only
+/// those variables: setting them here would race the other tests.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_locales_from_the_environment() {
+    let locales = |vars: &[(&str, &str)]| -> Value {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "locales_of_this_process",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("SEPAL_LOCALES_CHILD", "1");
+        for name in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
+            child.env_remove(name);
+        }
+        child.envs(vars.iter().copied());
+        let output = child.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let line = stdout
+            .lines()
+            // After libtest's own `test locales_of_this_process ... `.
+            .find_map(|line| line.split_once("LOCALES=").map(|(_, list)| list))
+            .unwrap_or_else(|| panic!("{vars:?}: {stdout}"));
+        serde_json::from_str(line).unwrap()
+    };
+    assert_eq!(locales(&[("LANG", "C.UTF-8")]), json!(["en-US"]));
+    assert_eq!(locales(&[("LC_ALL", "POSIX")]), json!(["en-US"]));
+    assert_eq!(locales(&[]), json!(["en-US"]));
+    assert_eq!(
+        locales(&[("LC_ALL", "C"), ("LANG", "de_DE.UTF-8")]),
+        json!(["de-DE"])
+    );
+    assert_eq!(
+        locales(&[("LANGUAGE", "fr_FR:C"), ("LANG", "C.UTF-8")]),
+        json!(["fr-FR"])
+    );
+}
+
+/// The child of `linux_locales_from_the_environment`; does nothing in a
+/// normal run.
+#[test]
+fn locales_of_this_process() {
+    if std::env::var_os("SEPAL_LOCALES_CHILD").is_some() {
+        println!("LOCALES={}", json!(sepal::api::locales()));
+    }
 }
 
 /// With permission, the window and clipboard calls reach the shell. There is

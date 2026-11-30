@@ -1,21 +1,53 @@
 //! `os.*`: the system the app runs on (`sepal/os`). `info()` under
 //! `permissions.os`; an environment variable only by name, listed in
 //! `permissions.os.env`. The locales are every runtime's, without a key, as
-//! `navigator.language` (`locales_script`).
+//! `navigator.language` (`navigator_script`).
 
 use serde_json::{Value, json};
 
 use super::{Api, denied};
 
-/// The user's preferred locales, in order, as BCP 47 tags (`en-IN`).
+/// The user's preferred locales, in order, as BCP 47 tags (`en-IN`); never
+/// empty, so `navigator.language` and `info().locale` always have one.
 pub fn locales() -> Vec<String> {
-    sys_locale::get_locales().collect()
+    usable(sys_locale::get_locales())
 }
 
-/// The script that hands a new runtime its locales, before any of its own
-/// (`web.js` makes `navigator` from them).
-pub fn locales_script() -> String {
-    format!("__sb_host.locales = {};", json!(locales()))
+/// Language tags only. On Linux sys-locale reads `LANG` and the `LC_*`
+/// variables, and `C.UTF-8` or `POSIX` come out as `C` and `POSIX`, which
+/// name no language; with none of them set it finds nothing. `en-US` then,
+/// as a browser with no preference says.
+fn usable(locales: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut tags: Vec<String> = locales
+        .into_iter()
+        .filter(|tag| !tag.is_empty() && tag != "C" && tag != "POSIX")
+        .collect();
+    if tags.is_empty() {
+        tags.push("en-US".to_owned());
+    }
+    tags
+}
+
+/// What `navigator.platform` says in a browser on this system: libraries
+/// read it to choose between Cmd and Ctrl. `MacIntel` on Apple silicon too.
+fn navigator_platform() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", _) => "MacIntel",
+        ("windows", _) => "Win32",
+        ("linux", "aarch64") => "Linux aarch64",
+        ("linux", _) => "Linux x86_64",
+        _ => "",
+    }
+}
+
+/// The script that hands a new runtime what `navigator` says, before any
+/// script of its own (`web.js` makes `navigator` from it).
+pub fn navigator_script() -> String {
+    format!(
+        "__sb_host.locales = {}; __sb_host.platform = {};",
+        json!(locales()),
+        json!(navigator_platform())
+    )
 }
 
 /// Refused here, before a thread starts: what the key does not allow.
@@ -57,10 +89,11 @@ fn info() -> Value {
     let (name, version) = system();
     json!({
         "platform": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
+        // The names the npm packages and the update feed use.
+        "arch": crate::updater::arch(),
         "name": name,
         "version": version,
-        "locale": locales.first().map_or("en-US", String::as_str),
+        "locale": locales[0],
         "locales": locales,
         "hostname": hostname(),
         "dark": dark(),
@@ -143,5 +176,19 @@ fn dark() -> Option<bool> {
     #[cfg(not(all(target_os = "macos", feature = "window")))]
     {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::usable;
+
+    #[test]
+    fn locales_are_language_tags_and_never_none() {
+        let tags = |list: &[&str]| usable(list.iter().map(|tag| tag.to_string()));
+        assert_eq!(tags(&["C"]), ["en-US"]);
+        assert_eq!(tags(&["POSIX"]), ["en-US"]);
+        assert_eq!(tags(&[]), ["en-US"]);
+        assert_eq!(tags(&["fr-FR", "", "C", "de-DE"]), ["fr-FR", "de-DE"]);
     }
 }

@@ -767,7 +767,7 @@ permissions: {
 | `setTitle`, `minimize`, `maximize`, `unmaximize`, `isMaximized`, `setDecorations`, `startDragging`, `close` | `sepal/window` | `window` |
 | `info()`: platform, arch, system name and version, locales, host name, dark mode | `sepal/os` | `os` |
 | `env(name)`: an environment variable | `sepal/os` | its name in `os.env` |
-| `navigator.language`, `navigator.languages`: the user's locales | a global, nothing to import | none |
+| `navigator.language`, `navigator.languages`: the user's locales; `navigator.platform` (`MacIntel`, `Linux x86_64`, `Win32`) | a global, nothing to import | none |
 | `quit()` | `sepal/app` | none |
 | `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
 | `on(name, listener)`: events a command or plugin sends from Rust; returns `off()` | `sepal/native` | none for the app's own; a plugin's, its key |
@@ -801,7 +801,15 @@ How the permissions work:
 - **`os`** is `true` for `info()`, or `{ env: [names] }` for `info()` and
   those environment variables. `true` opens none of them: they often hold
   tokens. The locale needs no key; it is `navigator.language`, as on the
-  web, in the page and the server code alike.
+  web, in the page and the server code alike (`en-US` when the system
+  names none, as Linux's `LANG=C.UTF-8` does). `arch` is `arm64` or `x64`,
+  the names the npm packages and the update feed use.
+- **`env()` answers from the app's own environment, which differs between
+  dev and a bundle.** Run from a terminal, the app inherits the shell's
+  variables; a bundle opened from Finder (or the Dock, or at login) gets
+  launchd's, without anything exported in `~/.zshrc` or another shell
+  profile. A variable set there is found in dev and `null` in the shipped
+  app.
 - **Any other key stops the app at launch,** naming it, unless a plugin the
   host was built with claims it. A plugin's key is the plugin's name, and
   its value is the plugin's to read.

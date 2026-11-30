@@ -8,7 +8,7 @@ import { host_call } from './host-call.js';
 /**
  * @typedef {object} Info
  * @property {string} platform `macos`, `linux` or `windows`
- * @property {string} arch `aarch64` or `x86_64`
+ * @property {string} arch `arm64` or `x64`, as the npm packages and the update feed name them
  * @property {string | null} name the system's name: `macOS`, or the Linux distribution's (`Ubuntu`)
  * @property {string | null} version the system's version: `15.3`, `24.04`
  * @property {string} locale the user's preferred locale, `en-IN`
@@ -24,7 +24,9 @@ export function info() {
 
 /**
  * An environment variable listed in `permissions.os.env`, or null when it
- * is not set.
+ * is not set. The app's own environment: a bundle opened from Finder does
+ * not see what a shell profile exports, so this can answer differently in
+ * dev and in the shipped app.
  * @param {string} name
  * @returns {Promise<string | null>}
  */

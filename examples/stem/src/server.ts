@@ -111,8 +111,8 @@ serve(async (request) => {
 			});
 		case '/api/storage':
 			return Response.json((globalThis as any).__sb.stores.get(url.searchParams.get('key')) ?? null);
-		case '/api/languages':
-			return Response.json(navigator.languages);
+		case '/api/navigator':
+			return Response.json({ languages: navigator.languages, platform: navigator.platform });
 		case '/api/refusals':
 			return Response.json(await refusals());
 		case '/api/timer':

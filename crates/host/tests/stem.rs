@@ -284,17 +284,30 @@ fn the_stem_is_refused_what_the_manifest_does_not_allow() {
     says("page module", "server code loads only from _server/");
 }
 
-/// The stem has `navigator.languages` too, the user's locales, without a
-/// permission.
+/// The stem has `navigator` too, the user's locales and the platform,
+/// without a permission.
 #[test]
-fn the_stem_has_the_locales() {
+fn the_stem_has_navigator() {
     let app = fixture("locales", |_| {});
     let mut doc = open(&app);
     let seen = run(
         &mut doc,
-        "seen.languages = await (await fetch('/api/languages')).json();",
+        "seen.navigator = await (await fetch('/api/navigator')).json();",
     );
-    assert_eq!(seen["languages"], serde_json::json!(sepal::api::locales()));
+    assert_eq!(
+        seen["navigator"]["languages"],
+        serde_json::json!(sepal::api::locales())
+    );
+    let platform = if cfg!(target_os = "macos") {
+        "MacIntel"
+    } else if cfg!(windows) {
+        "Win32"
+    } else if cfg!(target_arch = "aarch64") {
+        "Linux aarch64"
+    } else {
+        "Linux x86_64"
+    };
+    assert_eq!(seen["navigator"]["platform"], platform);
 }
 
 /// `calyx --compile` compiles `_server/` too, reading it as the stem does,

@@ -316,7 +316,7 @@ fn run(
     // After that check: the first read of the locales in a process without
     // AppKit asks CoreFoundation for the preferences (a few ms), which a
     // stop should not wait for.
-    if let Err(error) = js.eval(&crate::api::os::locales_script()) {
+    if let Err(error) = js.eval(&crate::api::os::navigator_script()) {
         return fail_all(inbox, &format!("the app's server code cannot run: {error}"));
     }
     let folder = Arc::new(folder);

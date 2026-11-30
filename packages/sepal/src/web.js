@@ -72,13 +72,15 @@ if (typeof (/** @type {any} */ (globalThis).atob) !== 'function') {
 }
 
 // `navigator`, as a web worker's (and Node's) has it: every app's, page and
-// stem alike, with the user's locales, which the host hands each runtime
-// before its first script (`__sb_host.locales`).
+// stem alike, with the user's locales and the system's `platform`
+// (`MacIntel`, `Linux x86_64`, `Win32`: libraries choose between Cmd and
+// Ctrl by it), which the host hands each runtime before its first script.
 if (/** @type {any} */ (globalThis).navigator === undefined) {
+	const host = /** @type {any} */ (globalThis).__sb_host;
 	/** @type {string[]} */
-	const locales = /** @type {any} */ (globalThis).__sb_host?.locales ?? [];
+	const locales = host?.locales ?? [];
 	const languages = Object.freeze(locales.length > 0 ? [...locales] : ['en-US']);
-	/** @type {any} */ (globalThis).navigator = { userAgent: 'sepal', platform: '', language: languages[0], languages, maxTouchPoints: 0, onLine: true };
+	/** @type {any} */ (globalThis).navigator = { userAgent: 'sepal', platform: host?.platform ?? '', language: languages[0], languages, maxTouchPoints: 0, onLine: true };
 }
 
 export { URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal, fetch, Headers, Request, Response, ReadableStream, WritableStream, TransformStream, Blob, File, FormData };

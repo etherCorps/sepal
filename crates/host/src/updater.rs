@@ -65,6 +65,16 @@ pub struct Update {
     pub signature: String,
 }
 
+/// This machine's architecture as the npm packages and the feed name it:
+/// `arm64`, `x64`.
+pub fn arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    }
+}
+
 /// The name this platform goes by in a feed: `darwin-arm64`, `linux-x64-gnu`,
 /// `win32-x64-msvc`. The same names the npm host package uses.
 pub fn platform() -> String {
@@ -73,11 +83,7 @@ pub fn platform() -> String {
         "windows" => "win32",
         other => other,
     };
-    let arch = match std::env::consts::ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "x64",
-        other => other,
-    };
+    let arch = arch();
     let abi = if cfg!(target_os = "windows") {
         "-msvc"
     } else if cfg!(all(target_os = "linux", target_env = "musl")) {

@@ -2181,9 +2181,21 @@ Built as designed:
   `os: { env: true }` and an unknown field are errors. `env` refuses a
   name not listed with `permissions.os.env` in the message.
 - **`navigator`, for every app:** the host evaluates `__sb_host.locales =
-  [...]` in each runtime before its first script, and `web.js` installs
-  `navigator` (`language`, `languages`, `userAgent`, `onLine`) from it. The
-  DOM layer's own `navigator`, with `en-US` written in, is gone.
+  [...]; __sb_host.platform = ...` in each runtime before its first
+  script, and `web.js` installs `navigator` (`language`, `languages`,
+  `platform`, `userAgent`, `onLine`) from it. The DOM layer's own
+  `navigator`, with `en-US` written in, is gone.
+- **Fixed on review:** sys-locale turns Linux's `LANG=C.UTF-8` or `POSIX`
+  into `C` or `POSIX`, no language tag, and finds nothing with no variable
+  set; `locales()` drops those and falls back to `en-US`, so
+  `navigator.languages`, `info().locales` and `info().locale` agree (the
+  Linux cases run in a child process, `linux_locales_from_the_environment`).
+  `arch` is `arm64` or `x64`, as the packages and the feed name it
+  (`updater::arch`). `navigator.platform` says what a browser does
+  (`MacIntel`, `Linux x86_64`, `Linux aarch64`, `Win32`), for libraries
+  that choose between Cmd and Ctrl. The docs say that `env()` answers from
+  the app's own environment, which a bundle opened from Finder gets from
+  launchd, without the shell profile's exports.
 - **`dark`:** `AppleInterfaceStyle` through `NSUserDefaults` on macOS (a
   window build's `objc2-foundation`, one feature more); `null` on Linux
   until the D-Bus stack.
