@@ -433,11 +433,8 @@ fn an_app_granting_a_plugins_key_bundles_and_launches() {
 
 #[test]
 fn setups_run_before_the_app_and_teardowns_after() {
-    // Without its server code: the screenshot is taken, and its document
-    // dropped, before a stem would have finished loading (see HANDOVER).
     let dir = fixture("hooks", |m| {
-        m["permissions"] = json!({ "first": { "x": 1 } });
-        m["server"] = json!(false);
+        m["permissions"] = json!({ "first": { "x": 1 } })
     });
     let shot = dir.join("shot.png");
     let log = Arc::new(Mutex::new(Vec::<String>::new()));

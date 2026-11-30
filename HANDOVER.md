@@ -535,9 +535,10 @@ patch lines, it compiles against the stock crates and quietly loses what each
 `anyrender_vello_hybrid` (the glyph atlas, damage tracking), the GPU
 memory fixes in `vello_gpu` (two) and `wgpu-hal` (three; without them the
 first blit costs about 80 MB of driver memory), and the Map and Set hash in
-`rquickjs-sys` (two: without the first the Board's first visit is about 25 ms
+`rquickjs-sys` (three: without the first the Board's first visit is about 25 ms
 slower, without the second `AsyncLocalStorage` loses its value at the first
-`await`).
+`await`, without the third a module linked again after a failed link aborts
+the app when it ends).
 Step 1 makes that impossible.
 
 ### Order of work
@@ -862,11 +863,12 @@ differences:
   and single-instance exist. A relaunch that fails then is printed; the
   update is installed either way. Without an event loop (headless) it
   relaunches and exits at once, as before.
-- **Found, not fixed:** stopping a stem within milliseconds of its start
-  aborts the process in `JS_FreeRuntime` (CLAUDE.md, "Stopping a stem
-  …"). It is on main too: two documents with server code in one test,
-  the second dropped at once, abort the same way without this branch.
-  The new tests let each stem answer before its document goes.
+- **Found here, fixed on branch `stem-early-stop`:** stopping a stem
+  within milliseconds of its start aborted the process in
+  `JS_FreeRuntime`. The stop interrupted the linking of `_server/`, the
+  stem imported its entry again, and QuickJS-ng's second link of the same
+  modules kept references the first had taken (rquickjs-sys change 3,
+  `PATCH.md`). A link that fails on a missing import does the same.
 
 **Size:** the release host (`--profile dist`, darwin-arm64) is 18,950,096
 bytes, 16 more than main at `a3c8d56` (18,950,080). In code it is about

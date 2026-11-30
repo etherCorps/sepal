@@ -425,6 +425,20 @@ fn stopping_right_after_start_interrupts_an_entry_that_never_returns() {
     assert!(!status.running());
 }
 
+/// Stopped at every point of its start: before its thread has an engine,
+/// while `_server/` loads and links, and once it runs. A stop that
+/// interrupted the linking used to abort the process when the runtime was
+/// freed (`crates/rquickjs-sys/PATCH.md`, change 3).
+#[test]
+fn many_stems_stopped_right_after_they_start() {
+    let app = fixture("many", |_| {});
+    for i in 0..100 {
+        let doc = SvelteDocument::for_app(&app).unwrap();
+        std::thread::sleep(Duration::from_micros(i % 20 * 500));
+        drop(doc);
+    }
+}
+
 #[test]
 fn an_entry_that_throws_while_it_loads_leaves_the_app_running() {
     let app = fixture("broken-entry", |_| {});

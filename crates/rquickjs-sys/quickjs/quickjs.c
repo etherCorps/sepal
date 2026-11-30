@@ -31631,6 +31631,8 @@ static int js_inner_module_linking(JSContext *ctx, JSModuleDef *m,
                         goto fail;
                     }
                     set_value(ctx, &var_ref->value, val);
+                    /* sepal patch 3: a failed link may have set the slot already */
+                    free_var_ref(ctx->rt, var_refs[mi->var_idx]);
                     var_refs[mi->var_idx] = var_ref;
 
                     module_trace(ctx, "namespace from\n");
@@ -31649,6 +31651,8 @@ static int js_inner_module_linking(JSContext *ctx, JSModuleDef *m,
                         goto fail;
                     }
                     JS_REF_COUNT(var_ref)++;
+                    /* sepal patch 3: a failed link may have set the slot already, to the same var_ref: released after the new reference is taken */
+                    free_var_ref(ctx->rt, var_refs[mi->var_idx]);
                     var_refs[mi->var_idx] = var_ref;
 
                     module_trace(ctx, "local export (var_ref=%p)\n", (void *)var_ref);
@@ -31664,6 +31668,8 @@ static int js_inner_module_linking(JSContext *ctx, JSModuleDef *m,
             if (me->export_type == JS_EXPORT_TYPE_LOCAL) {
                 var_ref = var_refs[me->u.local.var_idx];
                 JS_REF_COUNT(var_ref)++;
+                /* sepal patch 3: as above, for the export entry */
+                free_var_ref(ctx->rt, me->u.local.var_ref);
                 me->u.local.var_ref = var_ref;
             }
         }
