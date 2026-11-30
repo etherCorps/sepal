@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+use crate::events::Sink;
 
 use serde_json::Value;
 
@@ -181,6 +183,10 @@ pub struct Api {
     quit: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// The app's own commands and its plugins' (`native.*`).
     commands: Arc<crate::command::Commands>,
+    /// The page's events and the stem's, which a command's `events()` is
+    /// aimed at. Weak: each is its runtime's.
+    page_events: OnceLock<Weak<Sink>>,
+    stem_events: OnceLock<Weak<Sink>>,
 }
 
 impl Api {
@@ -198,6 +204,8 @@ impl Api {
             next_request: AtomicU64::new(1),
             quit: Mutex::default(),
             commands: Arc::default(),
+            page_events: OnceLock::new(),
+            stem_events: OnceLock::new(),
         }
     }
 
@@ -222,8 +230,62 @@ impl Api {
     ) -> Result<(bool, Work), String> {
         let args: Value =
             serde_json::from_str(args).map_err(|e| format!("{name}: bad arguments: {e}"))?;
-        self.commands
-            .prepare(name, args, &self.permissions, from_stem)
+        self.commands.prepare(
+            name,
+            args,
+            &self.permissions,
+            from_stem,
+            self.events_of(from_stem),
+        )
+    }
+
+    /// The events of a new runtime of this app, the page's or the stem's,
+    /// woken with `wake`. The caller keeps it for as long as the runtime runs.
+    pub(crate) fn events_sink(
+        &self,
+        from_stem: bool,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Arc<Sink> {
+        let sink = self.commands.hub().sink(wake);
+        let slot = if from_stem {
+            &self.stem_events
+        } else {
+            &self.page_events
+        };
+        let _ = slot.set(Arc::downgrade(&sink));
+        sink
+    }
+
+    fn events_of(&self, from_stem: bool) -> Weak<Sink> {
+        let slot = if from_stem {
+            &self.stem_events
+        } else {
+            &self.page_events
+        };
+        slot.get().cloned().unwrap_or_default()
+    }
+
+    /// `events.listen`: `{ name, listening }`. Listening for a plugin's
+    /// events needs its key, as its commands do; an app's own need none.
+    pub(crate) fn listen(&self, args: &str, from_stem: bool) -> Result<String, String> {
+        // Read through `Value`, which the host has anyway: a derive here
+        // costs calyx about 10 KB.
+        let args: Value =
+            serde_json::from_str(args).map_err(|e| format!("events.listen: bad arguments: {e}"))?;
+        let (Some(name), Some(listening)) = (args["name"].as_str(), args["listening"].as_bool())
+        else {
+            return Err("events.listen: bad arguments: expected { name, listening }".into());
+        };
+        if listening
+            && let Some(key) = self.commands.event_owner(&name)
+            && self.permissions.plugin(key).is_none()
+        {
+            return Err(denied(&format!("the event {name}"), key));
+        }
+        if let Some(sink) = self.events_of(from_stem).upgrade() {
+            sink.listen(name, listening);
+        }
+        Ok("null".to_owned())
     }
 
     /// End the app as `app.quit()` does. False when there is no event loop
@@ -300,7 +362,13 @@ impl Api {
             // the stem sends them to; what reaches this is a worker's.
             "native" => self
                 .commands
-                .prepare(&action, args, &self.permissions, from_stem)
+                .prepare(
+                    &action,
+                    args,
+                    &self.permissions,
+                    from_stem,
+                    self.events_of(from_stem),
+                )
                 .map(|(_, work)| work),
             "fs" => Ok(Box::new(move || fs::call(&api, &action, &args))),
             "dialog" => {

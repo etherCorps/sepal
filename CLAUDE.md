@@ -96,7 +96,8 @@ at the size when a change adds crates or features.
   `web.js` (the web platform's globals for every app: `fetch.js` with
   `form-data.js`, `url.js`, `text.js`, `abort.js`, web-streams-polyfill and
   formdata-node), `async-context.js` (`AsyncLocalStorage`), `native.js`
-  (`invoke()`: commands written in Rust), `fs.js`, `dialog.js`, `clipboard.js`,
+  (`invoke()`: commands written in Rust; `on()`: their events, whose
+  listeners are in `host-call.js`), `fs.js`, `dialog.js`, `clipboard.js`,
   `shell.js`, `window.js`, `app.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
@@ -142,7 +143,7 @@ at the size when a change adds crates or features.
   host crate at the packages' version, which `calyx --version` prints.
 - `crates/host/` — the Rust host: crate `sepal`, binary `calyx`. Its API is
   `sepal::App` (`command.rs`: `App`, `Plugin`, `Call`, `Setup`, and the
-  registry of commands), an app's own host with its commands and plugins;
+  registry of commands; `events.rs`: `Events`, `emit()`), an app's own host with its commands and plugins;
   `main.rs` is one line, `sepal::App::new().run()`, and `cli.rs` is the
   command line every host takes (every mode: the window, `--watch`,
   `--screenshot`, `--bundle`, `--compile`, …). The other modules are `pub`
@@ -614,6 +615,18 @@ at the size when a change adds crates or features.
   stem stop, on `app.quit()` and `updater.install` alike. An installed
   update starts after all that, as `App::run`'s last step
   (`relaunch_installed`), never next to the old version.
+- **Events from Rust are queued per runtime, never polled** (`events.rs`).
+  `call.events()` reaches the runtime that made the call, `setup.events()`
+  every runtime that listens; a runtime gets a name's events only once
+  `on()` has told the host (`events.listen`, which needs a plugin's key for
+  its events), so an event nobody hears costs nothing. A runtime is woken
+  when its queue stops being empty (the page through the answers' waker,
+  the stem with `Message::Events`), takes at most `PER_TURN` (64) a turn
+  and wakes itself again for the rest. At most `LIMIT` (1 MB) of a name's
+  JSON waits per runtime; past it events are dropped and counted, and the
+  listeners get `listener(undefined, { dropped })` where they would have
+  been. `emit` never blocks: OS callback threads and main-thread commands
+  call it.
 - **An unknown permission key stops the app** (`Permissions::parse_claiming`),
   so every load in `cli.rs` goes through `AppDir::load` with the app's
   commands, claiming the plugins' keys: in a window, from inside a bundle,

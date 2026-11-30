@@ -897,6 +897,220 @@ suite (185).
 **Check:** `idle_turns_do_no_work` still passes. An event sent from another
 thread, with no window activity, reaches JS with one wake-up.
 
+##### Design (30 Nov, branch `events`)
+
+This adds to the API the `sepal` crate publishes in step 7. Shivam's
+answers to the four questions are at the end; three of them changed the
+design, and it is written here as changed.
+
+**From Rust:** a handle, `Events`, from `Call` and `Setup`. Both methods are
+new, so step 2's API stays as it is.
+
+```rust
+/// Sends events to JavaScript. Cheap to clone, `Send + Sync`: a command
+/// moves one into the thread it starts (a watcher's), a setup keeps one.
+#[derive(Clone)]
+pub struct Events;
+impl Events {
+    /// Send `value` as the event `name` (a plugin's handle prefixes its own
+    /// name: `change` is `watch.change`). From any thread; never blocks.
+    pub fn emit(&self, name: &str, value: &impl Serialize) -> Emitted;
+    /// The runtime this handle is aimed at has gone (question 4).
+    pub fn is_closed(&self) -> bool;
+}
+
+#[non_exhaustive]
+pub enum Emitted {
+    /// Queued for at least one runtime that listens for `name`.
+    Sent,
+    /// No runtime listens for `name` (yet, or any more): dropped.
+    Unheard,
+    /// Its queue is full in every runtime that listens for it: dropped,
+    /// and counted for JavaScript (question 3).
+    Full,
+    /// The runtime this handle is aimed at has gone: dropped (question 4).
+    Gone,
+}
+
+impl Call  { pub fn events(&self) -> Events; }   // aimed at the caller (question 1)
+impl Setup { pub fn events(&self) -> Events; }   // every runtime that listens
+```
+
+- `value` becomes JSON on the emitting thread, so the main thread never
+  serialises a watcher's events. A value that is not JSON (a map with
+  non-string keys) is logged and dropped, as `Unheard` is.
+- An app's own command's handle sends the name as given.
+- **Listening needs the key.** `events.listen` for a name in a plugin's
+  namespace (`watch.change`) is refused unless `permissions.watch` is
+  granted, with the message a refused command gets: "the event
+  watch.change is not allowed: add it to `permissions.watch` in
+  sepal.config". An app's own events need none.
+
+**From JavaScript,** next to `invoke` in `sepal/native`, the same in the
+page and in the stem:
+
+```js
+import { invoke, on } from 'sepal/native';
+const off = on('watch.change', (change) => { … });
+await invoke('watch.start', { path });
+off(); // removes this listener
+```
+
+- `on(name, fn)` keeps its listeners in `host-call.js`, which both runtimes
+  already share (`__sb.resolve` is there). The first listener for a name
+  tells the host with a host call, `events.listen` (`{ name, listening:
+  true }`); removing the last one sends `listening: false`. Host calls are
+  processed in order at the end of the turn, so `on(…)` then
+  `invoke('watch.start')` in the same turn cannot miss an event.
+- The listener gets the value, parsed. Each event is a task of its own: the
+  host delivers one per call into JavaScript and runs microtasks in between,
+  as it does for timers. A listener that throws is reported like any
+  callback, and the others still run. A refused `events.listen` removes the
+  name's listeners and prints the refusal (`console.error`).
+- **What the hub cut** reaches the same listeners, in order, as a call with
+  no value: `listener(undefined, { dropped: 12 })`, where the 12 events
+  would have been. JSON has no `undefined`, so no event looks like it.
+- `events.*` is a group of its own, not under `native.`, so no command name
+  can collide with it.
+
+**How an event gets there, never by polling.**
+- **The hub,** `Arc<Hub>`, is in `Commands`, so every `AppDir::load` shares
+  it and it outlives a dev reload, as the plugins do. It holds a weak
+  reference to each runtime's **sink**: a queue of `(name, json)`, the names
+  that runtime listens for, and how to wake it.
+- **The page's sink** is made by `SvelteDocument::new` and woken through the
+  same `waker` that call answers use (`answers` plus `waker` in
+  `document.rs`). `turn()` delivers the queue right after the answers,
+  one call to `__sb.event` per event (`js.deliver`, which both engines
+  have). Before the window's first poll there is no
+  waker yet; events wait in the queue for the first turn, as answers do.
+  Window calls are held at start-up (`needs_window`); events are not.
+- **The stem's sink** is made by `Stem::start` and woken with one
+  `Message::Events` on its channel. Its loop, which blocks in `recv`,
+  drains the queue and delivers to the stem's `__sb.event`. The stem
+  answers its own `events.listen` calls, on its thread, since the sink is
+  its own.
+- **One wake-up per burst:** `emit` wakes a runtime only when its queue goes
+  from empty to not empty. A thousand events while the page is busy cost one
+  wake-up.
+- **A long queue takes several turns:** a turn delivers at most 64 events,
+  and wakes the runtime again for the rest, so a burst does not hold up a
+  frame (or, in the stem, the requests behind it).
+- **The bound is per name, per runtime:** at most 1 MB of a name's event
+  JSON waits in a runtime's queue. A flooding watcher fills its own name's
+  share and cannot push out another plugin's events (a tray click). An
+  event past it is dropped and counted; the count waits in the queue as a
+  marker where the events would have been, and later drops before the next
+  event that gets in add to it. The order is kept per name, and across
+  names as they were sent.
+- `emit` takes a lock on the hub (the list of sinks) and one on the sink.
+  It never waits on JavaScript and never blocks a caller: an OS callback
+  thread (FSEvents) or a main-thread command can call it.
+- Nothing has a timer, so invariant 7 holds: an idle app with listeners and
+  a plugin's handle has nothing that wakes it.
+
+**Tests,** in a new `tests/events.rs`, on both engines:
+- an event from another thread, with no window activity, reaches the page
+  with exactly one wake-up (a counting waker, as
+  `timers_wake_the_event_loop` has) and reaches the stem with exactly one
+  (`Status::wakes`);
+- `call.events()` is aimed at the caller: started from the stem, the page's
+  listener hears nothing; `setup.events()` reaches both;
+- `Unheard` before `on`, `Sent` after, `Unheard` again after `off()`;
+- a burst past the bound: `Full`, another name still `Sent`, the page
+  gets the events up to the bound, at most 64 a turn, then
+  `{ dropped: n }` with the number `emit` reported `Full`, then what was
+  sent once there was room, in order;
+- a refused `events.listen`, with the message, and `Unheard` after it;
+- `Gone` and `is_closed()` once the document that called is dropped;
+- `idle_turns_do_no_work` with a listener and a plugin holding a handle.
+
+**Size:** the hub and the sinks are in calyx too (it has no plugins, but it
+is the same `run()`), a few KB. Measured on the dist build when built.
+
+**Questions for Shivam,** each with the recommendation:
+
+1. **Every runtime that listens, or the one that called?** Recommended:
+   `call.events()` is aimed at the runtime that made the call, and
+   `setup.events()` goes to every runtime that listens. What a command
+   starts (a watcher) belongs to its caller: if the page and the stem both
+   watch, each hears its own changes and not the other's, without the
+   plugin putting ids in every event. Something with no caller (a tray
+   click, a global shortcut) comes from `setup` and goes to whoever listens.
+   Aiming also answers question 4, because the handle knows its runtime. A
+   command that wants to tell everyone keeps the handle its plugin's
+   `setup` got (an `Arc<OnceLock<Events>>` its commands share).
+2. **An event nobody listens for, or one sent before the page exists?**
+   Recommended: dropped, never queued, and `emit` says so (`Unheard`). The
+   host knows which names each runtime listens for, so an event nobody hears
+   costs no wake-up and no memory. A setup runs before any JavaScript, so
+   anything it sends then is unheard by definition. What a page needs at
+   start is state, not an event: a plugin gives it with a command
+   (`invoke('tray.state')`), which also works after a reload. A queue for
+   the not-yet-listening would need a size and an age limit, and would
+   replay old events into a page that has moved on.
+3. **What bounds a burst?** Recommended: each runtime's queue holds at most
+   1 MB of event JSON (the stem's stream window is 256 KB a response; this
+   is a whole runtime's). An event that finds the queue at or over the
+   bound is dropped and `emit` returns `Full`, so the plugin knows and can
+   coalesce or send one "rescan" later, as inotify's overflow does; the host
+   prints one line per burst it cut. `emit` never blocks instead: the
+   sender may be an OS callback thread or the main thread. Delivery takes
+   the whole queue in one turn; if a burst of that size ever makes a turn
+   too long, a later change can cap a turn at part of it and wake again.
+4. **How does a plugin learn its page or stem has gone?** Recommended:
+   `emit` returns `Gone` from a handle aimed at a runtime that has gone (a
+   dev reload replaced the page and the stem, the window closed while the
+   stem runs on, or the stem stopped), and `is_closed()` says the same
+   without sending. A watcher drops itself at its next change. Nothing
+   changes in step 2's API: `Events` and both `events()` methods are new.
+   The catch: a watcher that sees no change keeps its OS watch until it does
+   or the app quits (teardown). That only happens in dev, across reloads,
+   because a page goes away for good only when the app ends. If a plugin
+   needs to let go at once, `Events::on_close(fn)` can come later, run on
+   the main thread when the runtime goes.
+
+**Answers (Shivam, 30 Nov):** 1. aimed: `call.events()` reaches the runtime
+that made the call, `setup.events()` every runtime that listens. 2.
+dropped: an event nobody listens for is never queued, and `emit` returns
+`Unheard`. 3. the 1 MB bound and a non-blocking `emit`, with three changes,
+written into the design above: the bound is per name, per runtime, so a
+flood cannot push out another plugin's events; the hub, not the plugin,
+tells JavaScript what it cut, in order, once there is room (a plugin told
+`Full` could only resend on a timer, which invariant 7 rules out:
+inotify's overflow, reported in-band); and a long queue is delivered over
+several turns. 4. `Gone` and `is_closed()` now, `on_close` later. Plus a
+rule: listening for a plugin's events needs its key.
+
+**Done (30 Nov, branch `events`).** As designed above, with these notes:
+- **`src/events.rs`:** `Hub`, `Sink`, `Events`, `Emitted`, `LIMIT` (1 MB)
+  and `PER_TURN` (64). A runtime's queue is one list in the order events
+  were sent, with each name's bytes and its open cut counted beside it, so
+  the order holds across names too. The cut is an entry in that list,
+  counted up by the drops that follow it until an event of its name gets
+  in again.
+- **`App::plugin_events(plugin)`,** `#[doc(hidden)]`: the handle a setup
+  gets, for tests, which run no setups.
+- **`off()` drops the listener at once.** Events already queued for it
+  still arrive and find no listener; the host stops queueing that name at
+  the end of the turn.
+- **`events.listen` arguments are read through `serde_json::Value`:** a
+  `#[derive(Deserialize)]` for them cost calyx about 10 KB.
+- **Size:** the release host (`--profile dist`, darwin-arm64) is
+  18,966,672 bytes, 16,560 more than main at `3b21b29`
+  (18,950,112): one more 16 KB page of `__TEXT`, for 14,336 bytes of code
+  (`Api::listen`, `Sink::take`, the sinks' set-up in the document and the
+  stem, a hash map and a deque of new types). The first build was
+  +33,136 bytes, the derive above and a second hash table for the names
+  listened for, now a field of each name's share.
+- **Tests:** `tests/events.rs`, 8 tests, on both engines: the page woken
+  once by an event from another thread (it first waits for the fixture's
+  own `fetch` at mount, which under load can answer after the first
+  poll), the stem woken once, aimed and to every runtime, `Unheard` and
+  `Sent` around `on` and `off()`, a burst (per-name bound, the cut in
+  order, 64 a turn), the refused listen, `Gone`, and idle turns with
+  listeners.
+
 #### 4. `native/` in the CLI
 
 - **`sepal native init`** writes `native/Cargo.toml`, depending on the `sepal`

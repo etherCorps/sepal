@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -28,6 +28,7 @@ use serde_json::Value;
 
 use crate::api::{BUILT_IN, Permissions, Work, denied};
 use crate::app::AppDir;
+use crate::events::{Events, Hub, Sink};
 
 /// Keys the host will read itself once its next APIs land (HANDOVER,
 /// "The prebuilt additions"). No plugin may take one, so that adding them
@@ -38,6 +39,7 @@ const RESERVED: [&str; 5] = ["process", "settings", "os", "secrets", "notificati
 pub struct Call {
     from_stem: bool,
     permission: Option<Value>,
+    events: Events,
 }
 
 impl Call {
@@ -51,11 +53,19 @@ impl Call {
     pub fn permission(&self) -> Option<&Value> {
         self.permission.as_ref()
     }
+
+    /// Events to the runtime that made this call (the page, or the stem):
+    /// what a command starts, a watcher, belongs to its caller. A plugin's
+    /// handle puts its name first.
+    pub fn events(&self) -> Events {
+        self.events.clone()
+    }
 }
 
 /// What a plugin's setup gets.
 pub struct Setup {
     permission: Option<Value>,
+    events: Events,
 }
 
 impl Setup {
@@ -63,6 +73,13 @@ impl Setup {
     /// can refuse one it cannot read.
     pub fn permission(&self) -> Option<&Value> {
         self.permission.as_ref()
+    }
+
+    /// Events to every runtime that listens, for what has no caller (a tray
+    /// click, a shortcut). Under the plugin's name. Nothing listens yet while
+    /// setup runs: keep the handle.
+    pub fn events(&self) -> Events {
+        self.events.clone()
     }
 }
 
@@ -100,12 +117,26 @@ where
 pub struct Commands {
     commands: HashMap<String, Command>,
     plugins: Vec<&'static str>,
+    /// Every runtime's events: shared by everything loaded with these
+    /// commands, so it outlives a dev reload.
+    hub: Arc<Hub>,
 }
 
 impl Commands {
     /// The permission keys the plugins claim.
     pub fn plugins(&self) -> &[&'static str] {
         &self.plugins
+    }
+
+    pub(crate) fn hub(&self) -> &Arc<Hub> {
+        &self.hub
+    }
+
+    /// The plugin whose events `name` is (`watch.change`), if any: listening
+    /// needs its key.
+    pub(crate) fn event_owner(&self, name: &str) -> Option<&'static str> {
+        let first = name.split('.').next()?;
+        self.plugins.iter().copied().find(|plugin| *plugin == first)
     }
 
     /// Whether a host call is a command that runs on the main thread.
@@ -123,6 +154,7 @@ impl Commands {
         args: Value,
         permissions: &Permissions,
         from_stem: bool,
+        caller: Weak<Sink>,
     ) -> Result<(bool, Work), String> {
         let Some(command) = self.commands.get(name) else {
             let none = if self.commands.is_empty() {
@@ -144,6 +176,7 @@ impl Commands {
         let call = Call {
             from_stem,
             permission,
+            events: Events::new(self.hub.clone(), Some(caller), command.plugin),
         };
         let run = command.run.clone();
         Ok((command.main_thread, Box::new(move || run(&call, args))))
@@ -233,6 +266,7 @@ pub(crate) struct Hooks {
 pub(crate) fn with_plugins(
     hooks: Vec<Hooks>,
     permissions: &Permissions,
+    hub: &Arc<Hub>,
     body: Box<dyn FnOnce() -> Result<(), String> + '_>,
 ) -> Result<(), String> {
     let mut teardowns = Vec::new();
@@ -241,6 +275,7 @@ pub(crate) fn with_plugins(
         if let Some(setup) = hook.setup {
             let setup_with = Setup {
                 permission: permissions.plugin(hook.name).cloned(),
+                events: Events::new(hub.clone(), None, Some(hook.name)),
             };
             if let Err(error) = setup(&setup_with) {
                 failed = Some(format!("the plugin {} did not start: {error}", hook.name));
@@ -373,6 +408,13 @@ impl App {
     pub fn load(&self, dir: &Path) -> Result<AppDir, String> {
         self.check()?;
         AppDir::load(dir, Arc::new(self.commands.clone()))
+    }
+
+    /// The handle `plugin`'s setup gets ([`Setup::events`]): to every
+    /// runtime that listens. For tests, which run no setups.
+    #[doc(hidden)]
+    pub fn plugin_events(&self, plugin: &'static str) -> Events {
+        Events::new(self.commands.hub.clone(), None, Some(plugin))
     }
 
     /// Everything `calyx` does (the modes are listed in `src/cli.rs`), with

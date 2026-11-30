@@ -13,7 +13,7 @@
 // app's manifest allows the page.
 
 import { run_timers, next_timer, track_rejection, report_rejections } from './shims.js';
-import { host_call, settle_call } from './host-call.js';
+import { host_call, settle_call, deliver_event } from './host-call.js';
 import { encode, decode, to_bytes } from './base64.js';
 import { Request, Response } from './web.js';
 
@@ -45,6 +45,7 @@ const stores = new Map();
 	timers: run_timers,
 	next_timer,
 	resolve: settle_call,
+	event: deliver_event,
 	rejection: track_rejection,
 	rejections: report_rejections,
 	/** A request, as JSON: `{ id, method, url, headers, body }`, the body in base64 or null. @param {string} json */

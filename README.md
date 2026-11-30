@@ -764,6 +764,7 @@ permissions: {
 | `setTitle`, `minimize`, `maximize`, `unmaximize`, `isMaximized`, `setDecorations`, `startDragging`, `close` | `sepal/window` | `window` |
 | `quit()` | `sepal/app` | none |
 | `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
+| `on(name, listener)`: events a command or plugin sends from Rust; returns `off()` | `sepal/native` | none for the app's own; a plugin's, its key |
 
 ```ts
 import { writeTextFile, readTextFile } from 'sepal/fs';
@@ -905,7 +906,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/async-context.js    AsyncLocalStorage, on the value the host carries through promise jobs
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
-  src/native.js           sepal/native: invoke(), commands written in Rust
+  src/native.js           sepal/native: invoke(), commands written in Rust, and on(), their events
   src/fs.js, dialog.js, clipboard.js, shell.js, window.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
@@ -931,6 +932,7 @@ scripts/publish.js              publishes the packed tarballs: order, dist-tags
 crates/host/              the `sepal` crate; its binary is calyx
   src/main.rs             calyx: sepal::App::new().run()
   src/command.rs          sepal::App, Plugin, Call, Setup: an app's own host, its commands and plugins
+  src/events.rs           Events, emit(): events from Rust to the page and the stem
   src/cli.rs              the command line every host takes: the window, --watch, --bundle, …
   src/js.rs               QuickJS embedding
   src/ops.rs              applies op batches to blitz-dom
@@ -958,6 +960,7 @@ crates/host/              the `sepal` crate; its binary is calyx
   tests/desktop.rs        desktop APIs from JS: fetch, files, permissions
   tests/stem.rs           server code: routing, streams, permissions, sleep, lifetime (examples/stem)
   tests/commands.rs       commands and plugins: from the page and the stem, permission keys, setup and teardown
+  tests/events.rs         events from Rust: one wake-up, aimed or to all, bounds and cuts, the listen key
 crates/blitz-dom/         blitz-dom 0.3.0-beta.4 with nine changes (see PATCH.md)
 crates/anyrender_vello_hybrid/   the window's renderer, 0.11.0, with two (see PATCH.md)
 examples/counter/         Svelte 5 + Tailwind 4 + TypeScript example

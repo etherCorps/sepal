@@ -6,7 +6,7 @@ import { quit } from 'sepal/app';
 import { readTextFile } from 'sepal/fs';
 import { minimize } from 'sepal/window';
 import { readText } from 'sepal/clipboard';
-import { invoke } from 'sepal/native';
+import { invoke, on } from 'sepal/native';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 const who = new AsyncLocalStorage<string>();
@@ -67,6 +67,10 @@ function events() {
 		}
 	});
 }
+
+// Events the stem listens for (`/api/on`, `/api/off`), and what it heard.
+const offs = new Map<string, () => void>();
+const heard: unknown[] = [];
 
 serve(async (request) => {
 	const url = new URL(request.url);
@@ -135,6 +139,22 @@ serve(async (request) => {
 				(error) => Response.json({ error: String((error as Error).message ?? error) })
 			);
 		}
+		case '/api/on': {
+			const { name } = await request.json();
+			offs.set(
+				name,
+				on(name, (value, cut) => heard.push(cut ? { name, dropped: cut.dropped } : { name, value }))
+			);
+			return Response.json({ listening: name });
+		}
+		case '/api/off': {
+			const { name } = await request.json();
+			offs.get(name)?.();
+			offs.delete(name);
+			return Response.json({ listening: null });
+		}
+		case '/api/heard':
+			return Response.json(heard);
 		default:
 			return new Response(`nothing at ${url.pathname}`, { status: 404 });
 	}
