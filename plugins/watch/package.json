@@ -1,0 +1,36 @@
+{
+  "name": "sepal-watch",
+  "version": "0.1.0",
+  "description": "File watching for Sepal apps: changes on disk, as events, with no polling",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/etherCorps/sepal.git",
+    "directory": "plugins/watch"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "Cargo.toml", "src"],
+  "scripts": {
+    "check": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "sepal": "workspace:*"
+  },
+  "devDependencies": {
+    "sepal": "workspace:*",
+    "typescript": "^6.0.3"
+  },
+  "sepal": {
+    "plugin": {
+      "crate": "sepal-watch",
+      "init": "sepal_watch::init()",
+      "permission": { "key": "watch", "default": ["documents"] }
+    }
+  }
+}

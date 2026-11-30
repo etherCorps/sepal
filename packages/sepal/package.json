@@ -85,6 +85,9 @@
       "types": "./types/vite/vite.d.ts",
       "default": "./vite/vite.js"
     },
+    "./permissions": {
+      "types": "./types/vite/permissions.d.ts"
+    },
     "./adapter": {
       "types": "./types/vite/adapter.d.ts",
       "default": "./vite/adapter.js"
@@ -101,12 +104,15 @@
     "cli.js"
   ],
   "scripts": {
-    "check": "tsc && tsc -p tsconfig.node.json",
-    "prepare": "tsc && tsc -p tsconfig.node.json"
+    "check": "tsc && tsc -p tsconfig.node.json && node -e \"require('fs').copyFileSync('vite/permissions.d.ts', 'types/vite/permissions.d.ts')\"",
+    "prepare": "tsc && tsc -p tsconfig.node.json && node -e \"require('fs').copyFileSync('vite/permissions.d.ts', 'types/vite/permissions.d.ts')\""
   },
   "dependencies": {
     "@ethercorps/calyx": "workspace:*",
+    "@sveltejs/acorn-typescript": "^1.0.13",
+    "acorn": "^8.18.0",
     "formdata-node": "6.0.3",
+    "magic-string": "^0.30.11",
     "web-streams-polyfill": "4.5.1"
   },
   "peerDependencies": {

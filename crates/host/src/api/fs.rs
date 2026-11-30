@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -74,57 +75,87 @@ fn canonical(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// What checking a path needs besides the scope: the app's id (for `data`)
+/// and what the user picked in a dialog, which is allowed whatever the
+/// scope says. Shared by `fs` and by plugins' commands (`Call::allowed_path`).
+#[derive(Clone, Default)]
+pub(crate) struct Folders {
+    pub(crate) app_id: Option<String>,
+    pub(crate) picked: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+/// The path a call means: absolute, or relative to a named directory.
+pub(crate) fn path_argument(
+    path: &str,
+    dir: Option<&str>,
+    app_id: Option<&str>,
+) -> Result<PathBuf, String> {
+    match dir {
+        Some(dir) => {
+            let inside = Path::new(path)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+            if !inside {
+                return Err(format!(
+                    "{path:?} must be a path inside the {dir} directory"
+                ));
+            }
+            Ok(named_dir(dir, app_id)?.join(path))
+        }
+        None if Path::new(path).is_absolute() => Ok(PathBuf::from(path)),
+        None => Err(format!(
+            "{path:?} is relative: give an absolute path, or name a directory with `dir`"
+        )),
+    }
+}
+
+/// Canonicalise a path and check that `scope` (the key `key`'s) allows it,
+/// or that the user picked it. Refused under `key`.
+pub(crate) fn allowed(
+    path: &Path,
+    scope: &Scope,
+    key: &str,
+    folders: &Folders,
+) -> Result<PathBuf, String> {
+    let path = canonical(path)?;
+    let within = |root: &Path| canonical(root).is_ok_and(|root| path.starts_with(root));
+
+    let by_manifest = match scope {
+        Scope::None => false,
+        Scope::All => true,
+        Scope::Some(entries) => entries.iter().any(|entry| {
+            if Path::new(entry).is_absolute() {
+                within(Path::new(entry))
+            } else {
+                named_dir(entry, folders.app_id.as_deref()).is_ok_and(|dir| within(&dir))
+            }
+        }),
+    };
+    let by_user = || {
+        folders
+            .picked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|picked| within(picked))
+    };
+    if by_manifest || by_user() {
+        Ok(path)
+    } else {
+        Err(denied(&format!("using {}", path.display()), key))
+    }
+}
+
 impl Api {
     /// The path a call means: absolute, or relative to a named directory.
     fn path_argument(&self, args: &Value) -> Result<PathBuf, String> {
         let path = args["path"].as_str().ok_or("a path is needed")?;
-        match args["dir"].as_str() {
-            Some(dir) => {
-                let inside = Path::new(path)
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
-                if !inside {
-                    return Err(format!(
-                        "{path:?} must be a path inside the {dir} directory"
-                    ));
-                }
-                Ok(named_dir(dir, self.app_id.as_deref())?.join(path))
-            }
-            None if Path::new(path).is_absolute() => Ok(PathBuf::from(path)),
-            None => Err(format!(
-                "{path:?} is relative: give an absolute path, or name a directory with `dir`"
-            )),
-        }
+        path_argument(path, args["dir"].as_str(), self.app_id.as_deref())
     }
 
     /// Canonicalise a path and check that the app may use it.
     pub(super) fn allowed_path(&self, path: &Path) -> Result<PathBuf, String> {
-        let path = canonical(path)?;
-        let within = |root: &Path| canonical(root).is_ok_and(|root| path.starts_with(root));
-
-        let by_manifest = match &self.permissions.fs {
-            Scope::None => false,
-            Scope::All => true,
-            Scope::Some(entries) => entries.iter().any(|entry| {
-                if Path::new(entry).is_absolute() {
-                    within(Path::new(entry))
-                } else {
-                    named_dir(entry, self.app_id.as_deref()).is_ok_and(|dir| within(&dir))
-                }
-            }),
-        };
-        let by_user = || {
-            self.picked
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|picked| within(picked))
-        };
-        if by_manifest || by_user() {
-            Ok(path)
-        } else {
-            Err(denied(&format!("using {}", path.display()), "fs"))
-        }
+        allowed(path, &self.permissions.fs, "fs", &self.folders())
     }
 }
 

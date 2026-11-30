@@ -18,7 +18,7 @@
 //! command, in the document's turn.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Weak};
 
@@ -26,7 +26,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::api::{BUILT_IN, Permissions, Work, denied};
+use crate::api::fs::{Folders, allowed, path_argument};
+use crate::api::{BUILT_IN, Permissions, Scope, Work, denied};
 use crate::app::AppDir;
 use crate::events::{Events, Hub, Sink};
 
@@ -38,8 +39,11 @@ const RESERVED: [&str; 5] = ["process", "settings", "os", "secrets", "notificati
 /// What a command gets besides its argument.
 pub struct Call {
     from_stem: bool,
+    /// The plugin whose command this is; `None` for the app's own.
+    plugin: Option<&'static str>,
     permission: Option<Value>,
     events: Events,
+    folders: Folders,
 }
 
 impl Call {
@@ -59,6 +63,26 @@ impl Call {
     /// handle puts its name first.
     pub fn events(&self) -> Events {
         self.events.clone()
+    }
+
+    /// A path a command was given, checked as `fs` checks its own. `path`
+    /// is absolute, or relative to the named folder `dir` (`data`,
+    /// `documents`, `downloads`, `desktop`, `home`). The path made canonical
+    /// has to lie inside a folder the plugin's key allows, read as `fs`'s
+    /// (`true`, or a list of named folders and absolute paths), or inside one
+    /// the user picked in a dialog. So `[]` means "only what the user picks".
+    /// Refused under the plugin's key. An app's own command has no key, and
+    /// any path is its to use.
+    pub fn allowed_path(&self, path: &str, dir: Option<&str>) -> Result<PathBuf, String> {
+        let path = path_argument(path, dir, self.folders.app_id.as_deref())?;
+        let (scope, key) = match self.plugin {
+            None => (Scope::All, ""),
+            Some(key) => (
+                Scope::from_value(self.permission.as_ref().unwrap_or(&Value::Null), key)?,
+                key,
+            ),
+        };
+        allowed(&path, &scope, key, &self.folders)
     }
 }
 
@@ -155,6 +179,7 @@ impl Commands {
         permissions: &Permissions,
         from_stem: bool,
         caller: Weak<Sink>,
+        folders: Folders,
     ) -> Result<(bool, Work), String> {
         let Some(command) = self.commands.get(name) else {
             let none = if self.commands.is_empty() {
@@ -175,8 +200,10 @@ impl Commands {
         };
         let call = Call {
             from_stem,
+            plugin: command.plugin,
             permission,
             events: Events::new(self.hub.clone(), Some(caller), command.plugin),
+            folders,
         };
         let run = command.run.clone();
         Ok((command.main_thread, Box::new(move || run(&call, args))))
@@ -401,6 +428,27 @@ impl App {
             true => Ok(()),
             false => Err(self.errors.join("\n")),
         }
+    }
+
+    /// Run one command as the page would call it, with `permissions` as the
+    /// app's manifest has them: its answer, as JSON, or its error. No page,
+    /// no window: for a plugin's own tests of its commands and refusals.
+    /// Its events go nowhere (`Emitted::Gone`); a test that needs them loads
+    /// an app folder ([`load`](Self::load)) and makes a document.
+    pub fn invoke(&self, name: &str, args: Value, permissions: Value) -> Result<Value, String> {
+        self.check()?;
+        let permissions = Permissions::parse_claiming(&permissions, self.commands.plugins())?;
+        let (_, work) = self.commands.prepare(
+            name,
+            args,
+            &permissions,
+            false,
+            std::sync::Weak::new(),
+            Folders::default(),
+        )?;
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+            .unwrap_or_else(|_| Err(format!("{name} panicked")))?;
+        serde_json::from_str(&answer).map_err(|e| format!("{name}: the answer is not JSON: {e}"))
     }
 
     /// Load an app folder the way `run` does: with these commands, claiming

@@ -1,0 +1,24 @@
+{
+  "name": "__NAME__",
+  "version": "0.1.0",
+  "description": "A Sepal plugin",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "Cargo.toml", "src"],
+  "peerDependencies": {
+    "sepal": "^__VERSION__"
+  },
+  "sepal": {
+    "plugin": {
+      "crate": "__NAME__",
+      "init": "__RUST__::init()",
+      "permission": { "key": "__NAME__", "default": true }
+    }
+  }
+}

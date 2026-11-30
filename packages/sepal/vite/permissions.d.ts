@@ -1,0 +1,30 @@
+/**
+ * What the app may do, beyond its own page: `permissions` in
+ * `sepal.config.ts`. Each key is default-deny.
+ *
+ * A plugin's package adds its own key, which its commands need:
+ *
+ * ```ts
+ * declare module 'sepal/permissions' {
+ *   interface Permissions { watch?: boolean | string[] }
+ * }
+ * ```
+ *
+ * (`sepal/vite`'s `Permissions` is this one; augment it here, where it is
+ * declared.) A key no installed package declares is an error here, as the
+ * host's own check is at launch.
+ */
+export interface Permissions {
+	/** Which URLs `fetch` may reach: origins, optionally with a path prefix, or a host with a wildcard. `true` allows any. */
+	http?: boolean | string[];
+	/** Which directories the file APIs may touch: `data`, `documents`, `downloads`, `desktop`, `home`, or absolute paths. `true` allows any. */
+	fs?: boolean | string[];
+	/** Open, save and message dialogs. */
+	dialog?: boolean;
+	/** Reading and writing the clipboard. */
+	clipboard?: boolean;
+	/** Opening web and mail links, and allowed files, in their default app. */
+	open?: boolean;
+	/** Changing the window: minimise, maximise, decorations, close, drag. */
+	window?: boolean;
+}

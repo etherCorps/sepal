@@ -2,4 +2,5 @@
 // when one is added or removed. Edits here are lost.
 pub fn add(app: sepal::App) -> sepal::App {
     app
+        .plugin(sepal_watch::init())
 }

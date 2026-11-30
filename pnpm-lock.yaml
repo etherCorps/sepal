@@ -283,6 +283,9 @@ importers:
       sepal:
         specifier: workspace:*
         version: link:../../packages/sepal
+      sepal-watch:
+        specifier: workspace:*
+        version: link:../../plugins/watch
       svelte:
         specifier: ^5.59.1
         version: 5.59.1
@@ -668,9 +671,18 @@ importers:
       '@ethercorps/calyx':
         specifier: workspace:*
         version: link:../host
+      '@sveltejs/acorn-typescript':
+        specifier: ^1.0.13
+        version: 1.0.13(acorn@8.19.0)
+      acorn:
+        specifier: ^8.18.0
+        version: 8.19.0
       formdata-node:
         specifier: 6.0.3
         version: 6.0.3
+      magic-string:
+        specifier: ^0.30.11
+        version: 0.30.21
       web-streams-polyfill:
         specifier: 4.5.1
         version: 4.5.1
@@ -693,6 +705,15 @@ importers:
       vite:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)
+
+  plugins/watch:
+    devDependencies:
+      sepal:
+        specifier: workspace:*
+        version: link:../../packages/sepal
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
 
 packages:
 
