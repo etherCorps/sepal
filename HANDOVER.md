@@ -1082,6 +1082,35 @@ inotify's overflow, reported in-band); and a long queue is delivered over
 several turns. 4. `Gone` and `is_closed()` now, `on_close` later. Plus a
 rule: listening for a plugin's events needs its key.
 
+**Done (30 Nov, branch `events`).** As designed above, with these notes:
+- **`src/events.rs`:** `Hub`, `Sink`, `Events`, `Emitted`, `LIMIT` (1 MB)
+  and `PER_TURN` (64). A runtime's queue is one list in the order events
+  were sent, with each name's bytes and its open cut counted beside it, so
+  the order holds across names too. The cut is an entry in that list,
+  counted up by the drops that follow it until an event of its name gets
+  in again.
+- **`App::plugin_events(plugin)`,** `#[doc(hidden)]`: the handle a setup
+  gets, for tests, which run no setups.
+- **`off()` drops the listener at once.** Events already queued for it
+  still arrive and find no listener; the host stops queueing that name at
+  the end of the turn.
+- **`events.listen` arguments are read through `serde_json::Value`:** a
+  `#[derive(Deserialize)]` for them cost calyx about 10 KB.
+- **Size:** the release host (`--profile dist`, darwin-arm64) is
+  18,966,672 bytes, 16,560 more than main at `3b21b29`
+  (18,950,112): one more 16 KB page of `__TEXT`, for 14,336 bytes of code
+  (`Api::listen`, `Sink::take`, the sinks' set-up in the document and the
+  stem, a hash map and a deque of new types). The first build was
+  +33,136 bytes, the derive above and a second hash table for the names
+  listened for, now a field of each name's share.
+- **Tests:** `tests/events.rs`, 8 tests, on both engines: the page woken
+  once by an event from another thread (it first waits for the fixture's
+  own `fetch` at mount, which under load can answer after the first
+  poll), the stem woken once, aimed and to every runtime, `Unheard` and
+  `Sent` around `on` and `off()`, a burst (per-name bound, the cut in
+  order, 64 a turn), the refused listen, `Gone`, and idle turns with
+  listeners.
+
 #### 4. `native/` in the CLI
 
 - **`sepal native init`** writes `native/Cargo.toml`, depending on the `sepal`

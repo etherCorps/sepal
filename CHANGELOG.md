@@ -46,6 +46,11 @@ Also:
   the plugin's permission key. They come from an app's own host,
   `sepal::App::new().plugin(…).command(…).run()`; the prebuilt calyx has
   none, and the CLI builds an app's own host in a later release.
+- **`on(name, listener)` from `sepal/native`** hears events a command or
+  plugin sends from Rust (`call.events().emit(…)`), in the page or the stem,
+  and returns a function that stops listening. A plugin's events need its
+  permission key, as its commands do. When events come faster than the app
+  takes them, the listener is told how many were dropped, where they were.
 - **A module imported again after its import failed no longer aborts the
   app when it ends.** A module graph whose linking failed (an import of a
   name the other module does not export) and was imported again kept
