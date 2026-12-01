@@ -368,6 +368,32 @@ fn bundle_puts_the_notices_in_before_it_signs() {
     }
 }
 
+/// Dev's bundle is left unsigned, so that the keychain knows the app by
+/// its host binary and not by a signature over the page's files, which
+/// change with every build: `secrets` would be asked for again each time.
+#[cfg(target_os = "macos")]
+#[test]
+fn devs_bundle_is_not_signed() {
+    let dir = scratch("unsigned");
+    let out = dir.join("out");
+    let bundle = |more: &[&str]| {
+        let mut args = vec![
+            "--bundle".to_owned(),
+            counter_dist().display().to_string(),
+            out.display().to_string(),
+        ];
+        args.extend(more.iter().map(|arg| arg.to_string()));
+        sepal::App::new().run_args(&args)
+    };
+    bundle(&["--unsigned"]).unwrap();
+    let sealed = out.join("Counter.app/Contents/_CodeSignature");
+    assert!(!sealed.exists(), "nothing sealed the bundle");
+    bundle(&[]).unwrap();
+    assert!(sealed.exists(), "as every other bundle is");
+    let both = bundle(&["--unsigned", "--sign", "-"]).unwrap_err();
+    assert!(both.contains("one or the other"), "{both}");
+}
+
 #[test]
 fn a_signed_bundle_does_not_leave_without_the_notices() {
     // The test binary is the host here, with no notices beside it.

@@ -1,8 +1,12 @@
 // The OS's keychain, under `permissions.secrets`: the login keychain on
 // macOS; on Linux the Secret Service (GNOME Keyring, KWallet), or inside
-// Flatpak the Secret portal. The app's secrets are its own, kept under its
-// id: no app can name another's. For tokens and passwords; anything else
-// belongs in `sepal/settings` or a file.
+// Flatpak the Secret portal. Kept under the app's id, which no call can
+// name: through this API an app reads its own secrets only. What keeps
+// other programs out is the OS's keychain: macOS asks the user before
+// another program reads an item; on Linux, outside Flatpak, any program
+// running as the user can read the items of an unlocked keyring. Dev keeps
+// its secrets apart from the shipped app's (`<id>.dev`). For tokens and
+// passwords; anything else belongs in `sepal/settings` or a file.
 
 import { host_call } from './host-call.js';
 

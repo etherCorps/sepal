@@ -692,6 +692,16 @@ at the size when a change adds crates or features.
   reads one (a blocking system dialog), and `SecItemDelete` refuses
   another build's item (-25244) even when both are signed with one
   identity, so `delete` falls back to the older `SecKeychainItemDelete`.
+  Dev keeps its secrets under `<id>.dev` (`secrets::service`), apart from
+  the shipped app's. **Dev's throwaway bundle is not signed**
+  (`--bundle … --unsigned`, from `dev_window` and `sepal run`): signed as
+  a whole, even ad hoc, its signature covers the page's files, and every
+  build of the app was another program, prompted again. Unsigned, the
+  program is the host binary: the prebuilt calyx never changes, and an
+  app's own host is signed after each cargo build when `SEPAL_SIGN` names
+  an identity (`sign_dev_host` in `vite/native.js`). On Linux the kept
+  keyring and bus are dropped when a call finds them gone, and the call
+  made once more on new ones.
   **Tests never touch the keychain**: `secrets_round_trip_in_a_real_keychain`
   runs only with `SEPAL_TEST_KEYCHAIN=1` (the Linux container with a
   keyring daemon, or by hand).

@@ -218,13 +218,15 @@ fn read_os(value: &Value) -> Result<(bool, Vec<String>), String> {
     }
 }
 
+#[cfg(target_os = "linux")]
+static BUS: Mutex<Option<zbus::Connection>> = Mutex::new(None);
+
 /// The session bus, opened by the first call that needs it and shared by
 /// everything that talks D-Bus: an app that uses none of it has no
 /// connection, and no thread of zbus's. zbus's thread waits on the socket,
 /// which is not polling.
 #[cfg(target_os = "linux")]
 pub(crate) async fn session_bus() -> Result<zbus::Connection, String> {
-    static BUS: Mutex<Option<zbus::Connection>> = Mutex::new(None);
     if let Some(bus) = &*BUS.lock().unwrap() {
         return Ok(bus.clone());
     }
@@ -232,6 +234,12 @@ pub(crate) async fn session_bus() -> Result<zbus::Connection, String> {
         .await
         .map_err(|error| format!("there is no D-Bus session bus to reach: {error}"))?;
     Ok(BUS.lock().unwrap().get_or_insert(bus).clone())
+}
+
+/// The session bus has gone, or may have: the next call connects again.
+#[cfg(target_os = "linux")]
+pub(crate) fn forget_session_bus() {
+    *BUS.lock().unwrap() = None;
 }
 
 /// The message for a call the manifest does not allow.
@@ -243,6 +251,9 @@ pub struct Api {
     pub permissions: Permissions,
     /// Names the app's data directory.
     app_id: Option<String>,
+    /// Run by dev (`--watch`): its secrets are kept apart from the
+    /// shipped app's.
+    dev: bool,
     /// Paths the user chose in a dialog. Choosing a file is consent to use
     /// it, for as long as the app runs.
     picked: Arc<Mutex<Vec<PathBuf>>>,
@@ -273,6 +284,7 @@ impl Api {
         Self {
             permissions,
             app_id,
+            dev: false,
             picked: Arc::default(),
             bodies: Mutex::default(),
             next_body: Mutex::new(1),
@@ -286,6 +298,12 @@ impl Api {
             page_events: OnceLock::new(),
             stem_events: OnceLock::new(),
         }
+    }
+
+    /// The app is run by dev.
+    pub fn in_dev(mut self, dev: bool) -> Self {
+        self.dev = dev;
+        self
     }
 
     /// Answer `native.*` calls with these commands.
@@ -497,7 +515,7 @@ impl Api {
             }
             "secrets" => {
                 secrets::check(self, &action, &args)?;
-                let id = self.app_id.clone().unwrap_or_default();
+                let id = secrets::service(self.app_id.as_deref().unwrap_or_default(), self.dev);
                 Ok(Box::new(move || secrets::call(&id, &action, &args)))
             }
             "os" => {

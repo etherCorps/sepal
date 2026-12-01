@@ -1050,8 +1050,9 @@ fn secrets_round_trip_in_a_real_keychain() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/desktop/dist"
     ));
-    let open = |id: &str| {
+    let open_as = |id: &str, dev: bool| {
         let mut app = AppDir::from_dir(dist).unwrap();
+        app.dev = dev;
         app.manifest.id = Some(id.to_owned());
         app.manifest.permissions = Permissions {
             secrets: true,
@@ -1061,6 +1062,7 @@ fn secrets_round_trip_in_a_real_keychain() {
         doc.layout(640, 520);
         doc
     };
+    let open = |id: &str| open_as(id, false);
     let id = format!("dev.sepal.test-secrets-{}", std::process::id());
     let mut doc = open(&id);
     assert_eq!(run(&mut doc, "__api.secrets.getSecret('token')"), "null");
@@ -1093,6 +1095,43 @@ fn secrets_round_trip_in_a_real_keychain() {
     // Another app's secrets are not this one's, under the same key.
     let mut other = open(&format!("{id}-other"));
     assert_eq!(run(&mut other, "__api.secrets.getSecret('token')"), "null");
+
+    // Nor are dev's the shipped app's: dev keeps its own, under `<id>.dev`.
+    let mut dev = open_as(&id, true);
+    assert_eq!(run(&mut dev, "__api.secrets.getSecret('token')"), "null");
+    assert_eq!(
+        run(&mut dev, "__api.secrets.setSecret('token', 'from dev')"),
+        "null"
+    );
+    assert_eq!(
+        run(&mut doc, "__api.secrets.getSecret('token')"),
+        r#""sécond €""#
+    );
+    assert_eq!(run(&mut dev, "__api.secrets.deleteSecret('token')"), "null");
+
+    // A Secret Service that was restarted is found again, with what it
+    // kept: only where a test may restart one (the Linux container).
+    if std::env::var_os("SEPAL_TEST_KEYCHAIN").is_some_and(|how| how == "restart") {
+        use std::process::{Command, Stdio};
+        let mut daemon = Command::new("gnome-keyring-daemon")
+            .args(["--replace", "--unlock", "--components=secrets"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        daemon
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"container")
+            .unwrap();
+        daemon.wait().unwrap();
+        assert_eq!(
+            run(&mut doc, "__api.secrets.getSecret('token')"),
+            r#""sécond €""#,
+            "after the Secret Service restarted"
+        );
+    }
 
     for key in ["token", "other", "never-set"] {
         let call = format!("__api.secrets.deleteSecret('{key}')");

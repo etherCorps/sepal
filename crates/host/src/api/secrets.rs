@@ -46,7 +46,20 @@ pub(super) fn check(api: &Api, action: &str, args: &Value) -> Result<(), String>
     Ok(())
 }
 
-/// `secrets.*`, on a worker thread, for the app `id`.
+/// What the app's secrets are kept under: its id, and in dev `<id>.dev`.
+/// On macOS dev's host and the shipped app are different programs to the
+/// keychain, each asked before it reads what the other stored: with one
+/// name, a write from dev would put the shipped app's own secret behind a
+/// prompt.
+pub(super) fn service(id: &str, dev: bool) -> String {
+    if dev {
+        format!("{id}.dev")
+    } else {
+        id.to_owned()
+    }
+}
+
+/// `secrets.*`, on a worker thread, kept under `id` (`service`).
 pub(super) fn call(id: &str, action: &str, args: &Value) -> Result<String, String> {
     let key = args["key"].as_str().unwrap_or_default();
     let answer = match action {
@@ -117,20 +130,20 @@ mod keychain {
 #[cfg(target_os = "linux")]
 mod keychain {
     use std::collections::HashMap;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use async_io::block_on;
     use oo7::Keyring;
 
     /// The keyring, opened by the first call and kept: an app that never
     /// uses secrets has no connection and no thread for one.
-    static KEYRING: Mutex<Option<std::sync::Arc<Keyring>>> = Mutex::new(None);
+    static KEYRING: Mutex<Option<Arc<Keyring>>> = Mutex::new(None);
 
-    fn failed(error: impl std::fmt::Display) -> String {
+    fn failed(error: oo7::Error) -> String {
         format!("the keychain failed: {error}")
     }
 
-    fn keyring() -> Result<std::sync::Arc<Keyring>, String> {
+    fn keyring() -> Result<Arc<Keyring>, String> {
         let mut kept = KEYRING.lock().unwrap();
         if let Some(keyring) = &*kept {
             return Ok(keyring.clone());
@@ -148,10 +161,62 @@ mod keychain {
                 )
             })?;
             Ok(keyring)
-        })?;
-        let keyring = std::sync::Arc::new(opened);
+        });
+        if opened.is_err() {
+            // The bus may be what failed: the next call connects again.
+            crate::api::forget_session_bus();
+        }
+        let keyring = Arc::new(opened?);
         *kept = Some(keyring.clone());
         Ok(keyring)
+    }
+
+    /// Whether what the kept keyring talks to has gone: the bus, the
+    /// Secret Service (restarted, or replaced by another), or its
+    /// collection. Not the user turning a prompt down, nor a full disk.
+    fn gone(error: &oo7::Error) -> bool {
+        use oo7::dbus::{Error, ServiceError};
+        matches!(
+            error,
+            oo7::Error::DBus(
+                Error::ZBus(_)
+                    | Error::IO(_)
+                    | Error::Deleted
+                    | Error::NotFound(_)
+                    | Error::Service(
+                        ServiceError::ZBus(_)
+                            | ServiceError::NoSession(_)
+                            | ServiceError::NoSuchObject(_)
+                    )
+            )
+        )
+    }
+
+    /// Do `work` with the keyring. When it fails because the service or
+    /// the connection has gone, the kept keyring is dropped and the work
+    /// done once more on a new one: a restarted Secret Service costs
+    /// nothing but that. Still failing, the next call starts afresh too.
+    fn with<T>(work: impl AsyncFn(&Keyring) -> Result<T, oo7::Error>) -> Result<T, String> {
+        let mut again = true;
+        loop {
+            let keyring = keyring()?;
+            let outcome = block_on(async {
+                keyring.unlock().await?;
+                work(&keyring).await
+            });
+            match outcome {
+                Ok(value) => return Ok(value),
+                Err(error) if gone(&error) => {
+                    *KEYRING.lock().unwrap() = None;
+                    crate::api::forget_session_bus();
+                    if !again {
+                        return Err(failed(error));
+                    }
+                    again = false;
+                }
+                Err(error) => return Err(failed(error)),
+            }
+        }
     }
 
     fn attributes<'a>(id: &'a str, key: &'a str) -> HashMap<&'static str, &'a str> {
@@ -159,27 +224,22 @@ mod keychain {
     }
 
     pub fn get(id: &str, key: &str) -> Result<Option<String>, String> {
-        let keyring = keyring()?;
-        block_on(async {
-            keyring.unlock().await.map_err(failed)?;
-            let items = keyring
-                .search_items(&attributes(id, key))
-                .await
-                .map_err(failed)?;
-            let Some(item) = items.first() else {
-                return Ok(None);
-            };
-            let secret = item.secret().await.map_err(failed)?;
-            String::from_utf8(secret.as_bytes().to_vec())
-                .map(Some)
-                .map_err(|_| format!("the secret {key} is not text"))
-        })
+        let secret = with(async |keyring| {
+            let items = keyring.search_items(&attributes(id, key)).await?;
+            match items.first() {
+                Some(item) => Ok(Some(item.secret().await?.as_bytes().to_vec())),
+                None => Ok(None),
+            }
+        })?;
+        secret
+            .map(|bytes| {
+                String::from_utf8(bytes).map_err(|_| format!("the secret {key} is not text"))
+            })
+            .transpose()
     }
 
     pub fn set(id: &str, key: &str, value: &str) -> Result<(), String> {
-        let keyring = keyring()?;
-        block_on(async {
-            keyring.unlock().await.map_err(failed)?;
+        with(async |keyring| {
             keyring
                 .create_item(
                     &format!("{id}: {key}"),
@@ -188,16 +248,11 @@ mod keychain {
                     true,
                 )
                 .await
-                .map_err(failed)
         })
     }
 
     pub fn delete(id: &str, key: &str) -> Result<(), String> {
-        let keyring = keyring()?;
-        block_on(async {
-            keyring.unlock().await.map_err(failed)?;
-            keyring.delete(&attributes(id, key)).await.map_err(failed)
-        })
+        with(async |keyring| keyring.delete(&attributes(id, key)).await)
     }
 }
 
