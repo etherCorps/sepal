@@ -1997,19 +1997,63 @@ const off = onChange((key, value) => …);   // value undefined: removed
 **`process`: running programs** (`sepal/process`)
 
 ```ts
-import { spawn, run } from 'sepal/process';
+import { spawn, run, which } from 'sepal/process';
 const child = await spawn('git', ['status', '--porcelain'], { cwd, env });
 child.onOutput(({ stdout, stderr }) => …);  // text, as it comes
 child.write('input');  child.close();  child.kill();
 const { code, signal } = await child.exit;
 const { code, stdout, stderr } = await run('git', ['rev-parse', 'HEAD']); // waits, up to 1 MB of output
+await which('git'); // '/opt/homebrew/bin/git', or null
 ```
 
 - **Never through a shell:** a program and its arguments, as an array, run
   directly. An argument is never parsed as shell syntax.
 - **Key:** `process` is `true` (any program) or a list of program names
-  (looked up on `PATH`) and absolute paths, `['git', '/usr/local/bin/ffmpeg']`.
-  The program is resolved before it runs, and has to be one of them.
+  and absolute paths, `['git', '/usr/local/bin/ffmpeg']`. The program
+  asked for has to be one of them, as written, and is resolved before it
+  runs.
+- **Finding a name** (Shivam, 1 Dec). A bundle opened from Finder gets
+  `PATH=/usr/bin:/bin:/usr/sbin:/sbin` from launchd, not the shell
+  profile's, so a program from Homebrew or `~/.local/bin` is found in dev
+  and missing in the shipped app. A name is therefore looked for in the
+  usual install folders as well, and nothing is executed to find them (no
+  login shell: it runs the user's shell config at every launch, which can
+  take seconds, prompt, or fail). The first folder that has the name as an
+  executable file wins, in this order:
+  1. the app's own `PATH`;
+  2. the system's: on macOS what `path_helper` gives a login shell, read
+     as files (`/etc/paths`, then `/etc/paths.d/*` in name order), then
+     `/opt/homebrew/bin`, `/opt/homebrew/sbin`, `/opt/local/bin`; on Linux
+     `/usr/local/bin` and `/snap/bin`;
+  3. the user's: `~/.local/bin`, `~/.cargo/bin`, then the shim folders,
+     `~/.volta/bin`, mise's (`~/.local/share/mise/shims`), asdf's
+     (`~/.asdf/shims`), `~/.bun/bin`, `~/.deno/bin`, pnpm's home
+     (`~/Library/pnpm` on macOS, `~/.local/share/pnpm` on Linux),
+     `~/.nix-profile/bin`, the Nix system profile
+     (`/nix/var/nix/profiles/default/bin`, `/run/current-system/sw/bin`)
+     and Linuxbrew (`/home/linuxbrew/.linuxbrew/bin`, `~/.linuxbrew/bin`).
+
+  The system's own folders come first, through the app's `PATH`, so a
+  file dropped into a user folder cannot take the place of `/usr/bin/git`.
+  - **The child gets the same list as its `PATH`** (unless `env` gives
+    one), so a listed `npm` finds `node` through its `#!/usr/bin/env node`.
+  - **nvm is not covered:** its folders are per version
+    (`~/.nvm/versions/node/v22.1.0/bin`), and which one is current is the
+    shell's to say. The docs say so, and to list the absolute path, or to
+    use a version manager with shims.
+  - **Not found**, the call rejects, naming where it looked:
+    "`git` is in permissions.process but was not found. Looked in:
+    /usr/bin, /bin, … , ~/.cargo/bin, … . A bundle opened from Finder does
+    not get the PATH your shell profile sets: install the program in one
+    of these folders, or list its absolute path."
+  - **Dev warns at launch** for each listed name the bundle would not run
+    as dev does: the same lookup with the launcher's `PATH` in place of
+    the shell's (`/usr/bin:/bin:/usr/sbin:/sbin` on macOS,
+    `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` on
+    Linux) finds no file, or another file than dev's (compared as real
+    paths: a Homebrew `git` in dev, `/usr/bin/git` in the bundle).
+  - **`which(name)`** in `sepal/process`: the path that would run, or
+    `null`. For listed names only; any other is refused as `spawn` is.
 - **Changed: what the list limits, in the docs.** The list limits which
   programs start, not what they do. A listed program does whatever its
   arguments ask of it, and some run others: `git` runs hooks, aliases and
