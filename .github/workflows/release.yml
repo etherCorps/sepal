@@ -1,9 +1,12 @@
 name: Release
 
 # A commit on main whose version (packages/sepal/package.json) is not on npm
-# yet is released: tested, built on every platform, published to npm, tagged
-# v<version>, and given a GitHub Release. Nothing else publishes; every other
-# push to main stops at the first job.
+# yet is released: tested, built on every platform, tagged v<version>,
+# published to npm, and given a GitHub Release. Nothing else publishes; every
+# other push to main stops at the first job.
+#
+# The tag comes before npm: an app's native/ takes Sepal's patched crates
+# from it, so it is there by the time anyone can install the release.
 #
 # To release:
 #
@@ -37,9 +40,10 @@ name: Release
 # sepal-secrets) is published once by hand, then trusted, before this can
 # publish it.
 #
-# A failed release is finished by re-running it: what is already on npm,
-# tagged or released is skipped. Once sepal is on npm a new push no longer
-# retries, so re-run the failed run instead.
+# A failed release is finished by re-running it: what is already tagged, on
+# npm or released is skipped. Re-run the failed run, not a new push: the tag
+# is that run's commit and the tag step refuses another, and once sepal is
+# on npm a new push no longer retries at all.
 #
 # Dist-tags (scripts/publish.js): a stable release is `latest`. A prerelease
 # goes out under its own tag (`0.1.0-alpha.2` as `alpha`) and, until sepal has
@@ -116,7 +120,8 @@ jobs:
     needs: version
     if: needs.version.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The tests, and on Linux a second build of the host after them.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -126,6 +131,22 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      # `cargo package` builds each crate from its packaged files alone, as
+      # someone who takes it from crates.io does, sepal's build script and
+      # its check of the patched crates included. Here and not in ci.yml: it
+      # is a second build of the host, and pull requests have the cheap half
+      # (crates/host/tests/package.rs). Once, on the OS whose libraries the
+      # setup installs. sepal-watch names a sepal that is not on crates.io
+      # until this release is, so it gets this checkout's.
+      - name: The crates package and build as crates.io will have them
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/crate-config.js > "$RUNNER_TEMP/patches.toml"
+          cargo package --manifest-path crates/host/Cargo.toml \
+            --config "$RUNNER_TEMP/patches.toml" --target-dir "$RUNNER_TEMP/package"
+          cargo package --manifest-path plugins/watch/Cargo.toml \
+            --config "$RUNNER_TEMP/patches.toml" --config "patch.crates-io.sepal.path=\"$PWD/crates/host\"" \
+            --target-dir "$RUNNER_TEMP/package"
 
   engine-v8:
     name: host tests on V8
@@ -266,9 +287,7 @@ jobs:
         with:
           name: packages
           path: packs
-      # Order, waiting for tarballs, skipping what is published, dist-tags: see its top.
-      - name: Publish to npm
-        run: node scripts/publish.js packs
+      # Before npm: the release's patched crates are fetched from this tag.
       - name: Tag v${{ needs.version.outputs.version }}
         env:
           TAG: v${{ needs.version.outputs.version }}
@@ -281,6 +300,9 @@ jobs:
             git tag "$TAG" "$GITHUB_SHA"
             git push origin "refs/tags/$TAG"
           fi
+      # Order, waiting for tarballs, skipping what is published, dist-tags: see its top.
+      - name: Publish to npm
+        run: node scripts/publish.js packs
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

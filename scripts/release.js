@@ -9,6 +9,12 @@
 // today's date, and commits "Release <version>". It does not push: that
 // commit reaching main is what publishes it (.github/workflows/release.yml).
 //
+// sepal-watch has its own version and is released by hand. Its crate names
+// sepal by a caret, which has to accept the new version (Cargo refuses a
+// path dependency outside its requirement): when it does not, the
+// requirement moves to the new version in the same commit, and the script
+// says that sepal-watch needs a release.
+//
 //   node scripts/release.js notes <version>
 //
 // prints that version's CHANGELOG section, the GitHub Release's notes, and
@@ -20,6 +26,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+// Node's own modules only, like this file: release.yml runs it before `pnpm install`.
+import { caret_accepts } from '../packages/sepal/vite/native.js';
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -92,6 +100,12 @@ function set(text, pattern, version, what) {
 export const CRATE = /^(\[package\]\nname = "sepal"\nversion = ")([^"]+)(")/m;
 export const LOCKED = /^(\[\[package\]\]\nname = "sepal"\nversion = ")([^"]+)(")/m;
 const PACKAGE = /^(\s*"version": ")([^"]+)(")/m;
+/** The tag docs.rs is told to take the patched crates from (`[package.metadata.docs.rs]`). */
+const DOCS_TAG = /(\.tag="v)([^"]+)(")/g;
+/** A plugin crate's requirement on sepal, next to its path. */
+const REQUIRED = /^(sepal = \{ path = "[^"]+", version = ")([^"]+)(")/m;
+/** The crates here that name sepal by a requirement: released by hand, at versions of their own. */
+const PLUGINS = ['plugins/watch/Cargo.toml'];
 
 /** @param {string} root @param {string[]} args */
 export function main(root, args) {
@@ -113,7 +127,16 @@ export function main(root, args) {
 		const file = `packages/${directory}/package.json`;
 		files.set(file, set(read(file), PACKAGE, target, file));
 	}
-	files.set('crates/host/Cargo.toml', set(read('crates/host/Cargo.toml'), CRATE, target, 'crates/host/Cargo.toml'));
+	files.set('crates/host/Cargo.toml', set(read('crates/host/Cargo.toml'), CRATE, target, 'crates/host/Cargo.toml').replace(DOCS_TAG, `$1${target}$3`));
+	const moved = [];
+	for (const file of PLUGINS) {
+		const text = read(file);
+		const required = REQUIRED.exec(text)?.[2];
+		if (!required) throw new Error(`no requirement on sepal found in ${file}`);
+		if (caret_accepts(required, target)) continue;
+		files.set(file, set(text, REQUIRED, target, file));
+		moved.push(`${file} asked for sepal ^${required}, which ${target} is outside of: it asks for ^${target} now, and the crate and its npm package need a release (by hand, at their own version) to fit this sepal.`);
+	}
 	files.set('crates/host/Cargo.lock', set(read('crates/host/Cargo.lock'), LOCKED, target, 'crates/host/Cargo.lock'));
 	files.set('CHANGELOG.md', file_unreleased(read('CHANGELOG.md'), target, day(new Date())));
 
@@ -122,7 +145,7 @@ export function main(root, args) {
 	const git = (/** @type {string[]} */ ...rest) => execFileSync('git', rest, { cwd: root, stdio: 'inherit' });
 	git('add', '--', ...files.keys());
 	git('commit', '--quiet', '-m', `Release ${target}`, '--', ...files.keys());
-	return `Committed "Release ${target}" (from ${current}). Push it to main to publish it.`;
+	return [`Committed "Release ${target}" (from ${current}). Push it to main to publish it.`, ...moved].join('\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

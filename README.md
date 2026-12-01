@@ -945,10 +945,10 @@ How the permissions work:
     build: every update is another program, and its users are asked for
     their password, once per secret, after every update.
   - **Dev and the shipped app do not share secrets.** Dev keeps its own
-    under `<id>.dev`, and so does `sepal run`: on macOS both run from the
-    throwaway bundle in `node_modules/.sepal`, and the identity follows
-    the bundle, not the command. Only a bundle made by `sepal bundle` is
-    `<id>`, for secrets and notifications alike. The two are different programs to macOS, and with
+    under `<id>.dev`, and so do `sepal run` and `sepal screenshot`, on
+    every OS: what the `sepal` command runs from the project is dev's,
+    what ships is the app. Only a bundle made by `sepal bundle` (or a
+    host you start yourself on a build, `calyx dist`) is `<id>`. The two are different programs to macOS, and with
     one name a write from dev would put the shipped app's own secret
     behind a prompt. Log in again in dev.
   - **In dev nothing asks** while the host stays the same binary: the
@@ -1083,7 +1083,7 @@ pnpm sepal native clean    # removes the build cache every app on this machine s
 - **The host and the JavaScript are released together:** a `native/` that
   names another release's tag stops dev and `bundle` until `sepal native
   update`. `SEPAL_HOST`, when set, is the host to run, and nothing is built.
-- It needs Rust 1.91 or later, and Xcode's command line tools on macOS or a C
+- It needs Rust 1.95 or later, and Xcode's command line tools on macOS or a C
   compiler and the window's system libraries on Linux; without them, dev says
   what to install. `examples/native` is an app with a command and a plugin of
   its own.
@@ -1112,14 +1112,18 @@ pnpm create sepal --plugin my-plugin   # start one of your own
 - **A plugin's key** is its name, and its commands run only when the app
   grants it. Its package adds the key to the config's type, so
   `sepal.config.ts` accepts it.
+- **A plugin says which sepal it is written for** in its package's peer
+  range, which is its crate's requirement too: a caret, one 0.x line of
+  sepal (`^0.2.0`). `sepal check` names a plugin whose range does not
+  accept the installed sepal, before cargo fails to find one that fits
+  both.
 - **The template** has `init()` with one command, a `cargo test` that calls
   it with `App::invoke` (no page needed), and the package side with the
   `"sepal": { "plugin": … }` entry `sepal add` reads.
 - **`App::invoke(name, args, permissions)`** runs one command as the page
   would call it, with `permissions` as the manifest has them, and returns
   its answer or its error: a plugin's tests of its commands and refusals,
-  with no page or window. Events need a document (`App::load` an app
-  folder).
+  with no page or window. Its events go nowhere there.
 
 ### Watching files: `sepal-watch`
 
@@ -1236,7 +1240,6 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/updater.js          check(), download(), install()
   src/web.js              the web platform's globals for every app: fetch.js, url.js, text.js, abort.js, streams, FormData
   src/fetch.js            fetch, Request, Response, Headers (form-data.js: multipart bodies)
-  src/async-context.js    AsyncLocalStorage, on the value the host carries through promise jobs
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
   src/native.js           sepal/native: invoke(), commands written in Rust, and on(), their events
@@ -1266,6 +1269,7 @@ packages/calyx-<platform>/  @ethercorps/calyx-<platform>
 scripts/build-host-package.js   builds the host into packages/calyx-<platform>/bin
 scripts/check-versions.js       all packages must share one version
 scripts/publish.js              publishes the packed tarballs: order, dist-tags
+scripts/crate-config.js         the cargo config `cargo package` needs here: the five patched crates, by path
 crates/host/              the `sepal` crate; its binary is calyx
   src/main.rs             calyx: sepal::App::new().run()
   src/command.rs          sepal::App, Plugin, Call, Setup: an app's own host, its commands and plugins
@@ -1281,6 +1285,7 @@ crates/host/              the `sepal` crate; its binary is calyx
   src/updater.rs          self-update: feed, download, signature, install; and the build side
   src/api/                desktop APIs and the permission checks: http, fs, dialog, open
   src/stem.rs             the stem: server code on its own thread, and the responses it streams
+  src/async-context.js    AsyncLocalStorage, on the value the host carries through promise jobs: the stem's node:async_hooks
   src/timers.rs           wakes the event loop for JS timers
   src/window.rs           window + GPU renderer (blitz-shell, Vello Hybrid)
   src/screenshot.rs       CPU rendering to PNG, no display needed
@@ -1298,6 +1303,7 @@ crates/host/              the `sepal` crate; its binary is calyx
   tests/stem.rs           server code: routing, streams, permissions, sleep, lifetime (examples/stem)
   tests/commands.rs       commands and plugins: from the page and the stem, permission keys, setup and teardown
   tests/events.rs         events from Rust: one wake-up, aimed or to all, bounds and cuts, the listen key
+  tests/package.rs        what crates.io gets: the files of each crate's package, and that the build reads no other
 crates/blitz-dom/         blitz-dom 0.3.0-beta.4 with nine changes (see PATCH.md)
 crates/anyrender_vello_hybrid/   the window's renderer, 0.11.0, with two (see PATCH.md)
 examples/counter/         Svelte 5 + Tailwind 4 + TypeScript example

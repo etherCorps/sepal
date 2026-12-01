@@ -22,14 +22,63 @@ export const REPOSITORY = 'https://github.com/etherCorps/sepal';
 /** Sepal's patched crates, in the order `[patch.crates-io]` lists them. */
 export const PATCHED = ['blitz-dom', 'anyrender_vello_hybrid', 'vello_gpu', 'wgpu-hal', 'rquickjs-sys'];
 
-/** Cargo's split of build-dir from target-dir is stable from this release on. */
-const RUST = /** @type {const} */ ([1, 91]);
+/**
+ * The newest release a dependency of the host asks for: oo7, the keychain on
+ * Linux. (Cargo's split of build-dir from target-dir, which the shared build
+ * directory needs, is stable from 1.91.) The crate's `rust-version` is the
+ * same number; crates/host/tests/package.rs compares them.
+ */
+const RUST = /** @type {const} */ ([1, 95]);
 
 /** The system libraries a Linux build links against, as `.github/actions/setup` installs them. */
 const LINUX_LIBRARIES = ['fontconfig', 'wayland-client', 'xkbcommon', 'x11', 'xcursor', 'xi', 'xrandr'];
 
 /** The version of this sepal, which `native/` has to build its host from. */
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+/** @typedef {{ numbers: number[], pre: string[] | undefined }} Version */
+
+/** @param {string} version @returns {Version | null} */
+function parsed(version) {
+	const parts = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
+	return parts && { numbers: [Number(parts[1]), Number(parts[2]), Number(parts[3])], pre: parts[4]?.split('.') };
+}
+
+/** Semver's order: negative when `a` is before `b`. @param {Version} a @param {Version} b */
+function order(a, b) {
+	for (let at = 0; at < 3; at++) if (a.numbers[at] !== b.numbers[at]) return a.numbers[at] - b.numbers[at];
+	// A release is after its pre-releases.
+	if (!a.pre || !b.pre) return Number(!a.pre) - Number(!b.pre);
+	for (let at = 0; at < Math.max(a.pre.length, b.pre.length); at++) {
+		const [x, y] = [a.pre[at], b.pre[at]];
+		if (x === y) continue;
+		// `alpha` is before `alpha.0`.
+		if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+		const [number_x, number_y] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+		if (number_x && number_y) return Number(x) - Number(y);
+		// A number is before a word.
+		if (number_x !== number_y) return number_x ? -1 : 1;
+		return x < y ? -1 : 1;
+	}
+	return 0;
+}
+
+/**
+ * Whether `version` is in the caret range `^base`, as Cargo and npm both
+ * read one: at `base` or after it, in its 0.x line (its major from 1.0 on),
+ * and a pre-release only of `base`'s own major.minor.patch. This is how a
+ * plugin names sepal, in its crate and in its package's peer range.
+ * @param {string} base @param {string} version
+ */
+export function caret_accepts(base, version) {
+	const [from, to] = [parsed(base), parsed(version)];
+	if (!from || !to) return false;
+	const same = (/** @type {number} */ count) => from.numbers.slice(0, count).every((number, at) => number === to.numbers[at]);
+	// What a caret holds still: up to the first number that is not zero.
+	if (!same(from.numbers[0] > 0 ? 1 : from.numbers[1] > 0 ? 2 : 3)) return false;
+	if (to.pre && !(from.pre && same(3))) return false;
+	return order(from, to) <= 0;
+}
 
 /** @param {string} root the project @returns {string | null} `native/Cargo.toml`, if the app has one */
 export function native_manifest(root) {

@@ -97,7 +97,7 @@ at the size when a change adds crates or features.
   `web.js` (the web platform's globals for every app: `fetch.js` with
   `form-data.js`, `url.js`, `text.js`, `abort.js`, web-streams-polyfill and
   formdata-node, and `navigator`, from the locales the host hands each
-  runtime before its first script, `__sb_host.locales`), `async-context.js` (`AsyncLocalStorage`), `native.js`
+  runtime before its first script, `__sb_host.locales`), `native.js`
   (`invoke()`: commands written in Rust; `on()`: their events, whose
   listeners are in `host-call.js`), `fs.js`, `dialog.js`, `clipboard.js`,
   `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js`, `process.js`, `secrets.js`, `notifications.js` (desktop APIs; public names are camelCase),
@@ -134,7 +134,10 @@ at the size when a change adds crates or features.
   creates, checks, builds and renders the starter.
 - `plugins/watch/` — `sepal-watch`, the first plugin: the crate (notify
   pinned at 8.2.2: 9.0's FSEvents backend wakes twice a second while a watch
-  is open) and its npm package (`watch()`), released together.
+  is open) and its npm package (`watch()`), released together, by hand, at
+  a version of their own. The crate names sepal by a caret (one 0.x line),
+  which `pnpm release` moves when a release leaves it; the package's peer
+  range is the same (`workspace:^`).
   `tests/watch.rs` runs it through a dev-dependency of `crates/host`;
   `types.check.ts` checks the key it adds to the config's type.
 - `packages/host/` — `@ethercorps/calyx`: no binaries, only `index.js`,
@@ -158,7 +161,8 @@ at the size when a change adds crates or features.
   `pnpm release` (`scripts/release.js`) asks for one. `scripts/publish.js`
   publishes the packed tarballs: order, waiting for tarballs to download,
   skipping what is already up, dist-tags. `check-versions.js` keeps the
-  host crate at the packages' version, which `calyx --version` prints.
+  host crate at the packages' version, which `calyx --version` prints, and
+  with it the tag in the crate's docs.rs metadata.
 - `crates/host/` — the Rust host: crate `sepal`, binary `calyx`. Its API is
   `sepal::App` (`command.rs`: `App`, `Plugin`, `Call`, `Setup`, and the
   registry of commands; `events.rs`: `Events`, `emit()`), an app's own host with its commands and plugins;
@@ -170,7 +174,8 @@ at the size when a change adds crates or features.
   compiled to `.qbc`: the header, and when the loader may use one), `net.rs` (resource loading:
   data: URLs and the app directory only), `updater.rs` (self-update and the
   build side of it), `api/` (desktop APIs and their permission checks), `stem.rs` (the stem:
-  an app's server code on its own thread, its channel, the responses it streams),
+  an app's server code on its own thread, its channel, the responses it streams;
+  `async-context.js`, `AsyncLocalStorage`, is compiled in next to it),
   `js.rs` (the engine: `js/quickjs.rs`,
   or `js/v8_engine.rs` with `--features engine-v8`), `ops.rs` (apply batches), `scroll.rs` (scroll ops and reports),
   `document.rs` (`SvelteDocument`), `timers.rs`, `window.rs`, `screenshot.rs`,
@@ -596,6 +601,24 @@ at the size when a change adds crates or features.
   `sepal patch` (as are the changes in the other patched copies) and
   described in `crates/blitz-dom/PATCH.md`. Do not
   edit anything else there, and do not run `cargo fmt` on it.
+- **The `sepal` crate and `sepal-watch` are made for crates.io** (HANDOVER,
+  step 7; the first publish of each is Shivam's, by hand). What goes is
+  `include` in each `Cargo.toml`, and the build may read nothing else: a
+  file compiled in (`include_str!`) lives inside the crate, as `src/page.js`
+  and `src/async-context.js` do, never in `packages/`. `tests/package.rs`
+  checks both on every pull request: `cargo package --list` against
+  `include`, and every `include_str!`, `include_bytes!` and `env!` in a
+  packaged file. The real check, `cargo package` with its verify build, is
+  a second build of the host and runs in release.yml's test job only; by
+  hand it needs the five patches as cargo config
+  (`node scripts/crate-config.js > patches.toml`, `--config patches.toml`)
+  and a `--target-dir` of its own, and for sepal-watch
+  `--config 'patch.crates-io.sepal.path="…/crates/host"'` until its sepal
+  is on crates.io. Whatever is `pub` and not `#[doc(hidden)]` is promised
+  to plugin authors: hide what is for the tests. `rust-version` and `RUST`
+  in `vite/native.js` are one number, the newest any dependency asks for.
+  **A version is spent once crates.io has it:** it can be yanked, never
+  replaced.
 - **A build without the patched copies stops on purpose.** Each of the five
   patched crates has a marker: `links = "sepal-<crate>"` and a build script
   that prints `cargo:patched=<revision>` ("The marker" in its PATCH.md).
@@ -693,8 +716,10 @@ at the size when a change adds crates or features.
   another build's item (-25244) even when both are signed with one
   identity, so `delete` falls back to the older `SecKeychainItemDelete`.
   Dev keeps its secrets under `<id>.dev` (`secrets::service`), apart from
-  the shipped app's, and so does anything else run from dev's bundle
-  (`sepal run`; `bundle::runs_from_dev`): identity follows the bundle. **Dev's throwaway bundle holds no page**
+  the shipped app's, and so does everything else the `sepal` command runs
+  from the project (`sepal run`, `sepal screenshot`: they pass `--dev`,
+  `mode` in `cli.rs`), on every OS: what the CLI runs from the project is
+  dev's, what ships is the app. **Dev's throwaway bundle holds no page**
   (`--bundle … --dev`, from `dev_window` and `sepal run`;
   `bundle_dev` in `bundle.rs`; its id is `<id>.dev`, and its Info.plist
   names the build directory, `SepalDevApp`, which it runs as dev when
@@ -903,8 +928,8 @@ in the window have not been confirmed by eye yet.
 
 ## Rules for this repo
 
-- Do not run `npm publish`, push tags, or create GitHub releases without an
-  explicit go-ahead from Shivam in the current session.
+- Do not run `npm publish` or `cargo publish`, push tags, or create GitHub
+  releases without an explicit go-ahead from Shivam in the current session.
 - Do not bump the pinned Blitz, winit or anyrender versions as a side effect of
   another change. If a task needs a bump, do it as its own commit and re-run
   everything.

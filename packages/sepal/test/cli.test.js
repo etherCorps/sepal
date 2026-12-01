@@ -69,14 +69,14 @@ try {
 	install('1.0.0');
 	let ran = sepal();
 	assert.equal(ran.status, 0, ran.stderr);
-	assert.equal(ran.stdout.trim(), 'calyx ran: dist');
+	assert.equal(ran.stdout.trim(), 'calyx ran: --dev dist');
 
 	// An app with a name: on macOS through a throwaway bundle in node_modules/.sepal, elsewhere as it is.
 	mkdirSync(join(scratch, 'dist'), { recursive: true });
 	writeFileSync(join(scratch, 'dist/app.json'), JSON.stringify({ name: 'App' }));
 	ran = sepal();
 	assert.equal(ran.status, 0, ran.stderr);
-	assert.equal(ran.stdout.trim(), process.platform === 'darwin' ? 'bundled ran: dist' : 'calyx ran: dist');
+	assert.equal(ran.stdout.trim(), process.platform === 'darwin' ? 'bundled ran: --dev dist' : 'calyx ran: --dev dist');
 	rmSync(join(scratch, 'dist'), { recursive: true });
 
 	// Another version: refused, saying which and what to reinstall, and nothing runs.
@@ -90,7 +90,7 @@ try {
 	// SEPAL_HOST is the user's own calyx: no version to compare, it runs.
 	ran = sepal({ SEPAL_HOST: join(platform_dir, 'bin/calyx') });
 	assert.equal(ran.status, 0, ran.stderr);
-	assert.equal(ran.stdout.trim(), 'calyx ran: dist');
+	assert.equal(ran.stdout.trim(), 'calyx ran: --dev dist');
 
 	// No platform package at all: the package this machine needs, and why it may be missing.
 	install(null);

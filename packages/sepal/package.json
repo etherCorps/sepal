@@ -124,7 +124,7 @@
     "cli.js"
   ],
   "scripts": {
-    "check": "tsc && tsc -p tsconfig.node.json && node -e \"require('fs').copyFileSync('vite/permissions.d.ts', 'types/vite/permissions.d.ts')\"",
+    "check": "tsc && tsc -p tsconfig.node.json && tsc -p tsconfig.host.json && node -e \"require('fs').copyFileSync('vite/permissions.d.ts', 'types/vite/permissions.d.ts')\"",
     "prepare": "tsc && tsc -p tsconfig.node.json && node -e \"require('fs').copyFileSync('vite/permissions.d.ts', 'types/vite/permissions.d.ts')\""
   },
   "dependencies": {

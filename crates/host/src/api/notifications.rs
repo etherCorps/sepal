@@ -45,6 +45,12 @@ struct State {
     shown: VecDeque<Shown>,
 }
 
+// Where no system shows notifications (macOS without a window, a plugin's
+// build of the host; other platforms) nothing is ever clicked.
+#[cfg_attr(
+    not(any(target_os = "linux", all(target_os = "macos", feature = "window"))),
+    allow(dead_code)
+)]
 struct Shown {
     id: String,
     by: Weak<Sink>,
@@ -67,6 +73,10 @@ impl Clicks {
 
     /// The notification `id` was clicked. `data` is what the system kept
     /// with it, if it keeps any: otherwise what this run remembers.
+    #[cfg_attr(
+        not(any(target_os = "linux", all(target_os = "macos", feature = "window"))),
+        allow(dead_code)
+    )]
     pub(crate) fn clicked(&self, hub: &Arc<Hub>, id: &str, data: Option<Value>) {
         let mut state = self.state.lock().unwrap();
         let shown = state.shown.iter().find(|shown| shown.id == id);

@@ -256,8 +256,8 @@ pub struct Api {
     pub permissions: Permissions,
     /// Names the app's data directory.
     app_id: Option<String>,
-    /// Run by dev (`--watch`, or from dev's throwaway bundle): its secrets
-    /// are kept apart from the shipped app's.
+    /// Run from the project (`--watch`, `--dev`, dev's bundle started by
+    /// macOS): its secrets are kept apart from the shipped app's.
     dev: bool,
     /// The app's name, for what the system shows it under.
     name: String,

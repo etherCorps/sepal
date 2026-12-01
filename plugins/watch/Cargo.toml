@@ -5,11 +5,20 @@ edition = "2024"
 description = "File watching for Sepal apps: changes on disk, as events to JavaScript, with no polling"
 license = "MIT"
 repository = "https://github.com/etherCorps/sepal"
-# The first publish is by hand, later.
-publish = false
+homepage = "https://github.com/etherCorps/sepal#watching-files-sepal-watch"
+readme = "README.md"
+keywords = ["sepal", "watch", "filesystem", "notify"]
+# What crates.io gets: the folder is the npm package's too (index.js,
+# package.json, its tests). crates/host/tests/package.rs checks the list.
+include = ["/src", "/README.md", "/LICENSE"]
 
 [dependencies]
-sepal = { path = "../../crates/host", default-features = false }
+# By path here, by this requirement on crates.io. A caret, not `=`: an app's
+# native/ pins sepal exactly and Cargo allows one sepal 0.x in a build, so
+# the app's pin chooses, and a plugin pinned to another exact version would
+# stop the build. One 0.x line of sepal: `pnpm release` moves this when a
+# release leaves it, and says that this crate needs a release then.
+sepal = { path = "../../crates/host", version = "0.2.0-alpha.0", default-features = false }
 # Pinned below 9: 9.0's FSEvents backend wakes the process twice a second
 # while a watch is open (RUNLOOP_STOP_RECHECK_SECONDS), against Sepal's rule
 # of no wake-ups while idle. 8.2 sleeps until FSEvents has something. Never

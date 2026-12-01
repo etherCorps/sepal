@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { add, add_permission, check, FIRST_PARTY, plugins_rs } from '../vite/add.js';
 import { manifest, process_warnings } from '../vite/app.js';
+import { caret_accepts } from '../vite/native.js';
 
 const scratch = mkdtempSync(join(tmpdir(), 'sepal-add-'));
 const watch_package = fileURLToPath(new URL('../../../plugins/watch', import.meta.url));
@@ -77,6 +78,48 @@ export default defineConfig({
 	]);
 	writeFileSync(join(app, 'native/src/plugins.rs'), plugins_rs([]));
 	assert.match(check(app, { watch: true }).join('\n'), /plugins\.rs does not list the plugins/);
+
+	// A plugin written for another line of sepal is named, before cargo's
+	// resolver is. This workspace's own (`workspace:^`) is not judged.
+	const tray = join(app, 'node_modules/sepal-tray');
+	mkdirSync(tray);
+	const tray_package = (/** @type {string} */ sepal) =>
+		writeFileSync(join(tray, 'package.json'), JSON.stringify({ name: 'sepal-tray', version: '1.2.0', peerDependencies: { sepal }, sepal: { plugin: { crate: 'sepal-tray', init: 'sepal_tray::init()', permission: { key: 'tray' } } } }));
+	writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'notes', dependencies: { 'sepal-watch': 'workspace:*', 'sepal-tray': '1.2.0' } }));
+	const ranges = (/** @type {string} */ version) => check(app, { watch: true, tray: true }, version).filter((problem) => problem.includes('written for'));
+	tray_package('^0.2.0-alpha.1');
+	assert.deepEqual(ranges('0.2.0-alpha.3'), []);
+	assert.deepEqual(ranges('0.2.4'), []);
+	assert.deepEqual(ranges('0.3.0'), [
+		'sepal-tray 1.2.0 is written for sepal ^0.2.0-alpha.1, and this is sepal 0.3.0: cargo finds no sepal that fits both. A plugin fits one 0.x line of sepal; install a sepal-tray released for this one'
+	]);
+	tray_package('>=0.2 <0.4');
+	assert.deepEqual(ranges('0.9.0'), [], 'a range that is not a caret is not judged');
+	rmSync(tray, { recursive: true });
+	writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'notes', dependencies: { 'sepal-watch': 'workspace:*' } }));
+
+	// The caret, as Cargo and npm read it.
+	for (const [base, version, accepted] of /** @type {[string, string, boolean][]} */ ([
+		['0.2.0-alpha.1', '0.2.0-alpha.1', true],
+		['0.2.0-alpha.1', '0.2.0-alpha.10', true],
+		['0.2.0-alpha.1', '0.2.0-beta', true],
+		['0.2.0-alpha.1', '0.2.0', true],
+		['0.2.0-alpha.1', '0.2.7', true],
+		['0.2.0-alpha.1', '0.2.0-alpha.0', false],
+		['0.2.0-alpha.1', '0.2.0-alpha', false],
+		// A pre-release of another patch is in no range that does not name it.
+		['0.2.0-alpha.1', '0.2.1-alpha.0', false],
+		['0.2.0', '0.2.1-alpha.0', false],
+		['0.2.0-alpha.1', '0.3.0', false],
+		['0.2.0-alpha.1', '0.3.0-alpha.0', false],
+		['0.2.3', '0.2.2', false],
+		['0.0.3', '0.0.4', false],
+		['1.2.3', '1.9.0', true],
+		['1.2.3', '2.0.0', false],
+		['0.2.0', 'next', false]
+	])) {
+		assert.equal(caret_accepts(base, version), accepted, `^${base} and ${version}`);
+	}
 
 	// Short names are ours only: one not on the list is never looked up as
 	// sepal-<name>; it is checked as given, and goes to sv add.

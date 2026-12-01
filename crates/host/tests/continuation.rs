@@ -36,7 +36,7 @@ fn open(name: &str) -> SvelteDocument {
     let _ = fs::remove_dir_all(&dir);
     copy_dir(&root.join("../../examples/counter/dist"), &dir);
     fs::copy(
-        root.join("../../packages/sepal/src/async-context.js"),
+        root.join("src/async-context.js"),
         dir.join("async-context.js"),
     )
     .unwrap();

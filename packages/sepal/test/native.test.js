@@ -87,7 +87,7 @@ try {
 	// No Rust on this machine: what to install, in one message.
 	const missing = toolchain_problem({ PATH: join(scratch, 'empty') }) ?? '';
 	assert.match(missing, /needs what this machine is missing/);
-	assert.match(missing, /Rust 1\.91 or later/);
+	assert.match(missing, /Rust 1\.95 or later/);
 	assert.match(missing, /sh\.rustup\.rs/);
 	if (process.platform === 'linux') assert.match(missing, /libxkbcommon-dev/);
 	if (process.platform === 'darwin') assert.match(missing, /xcode-select --install/);
