@@ -13,9 +13,10 @@
 // removed by the next build. `sepal native clean` removes them all.
 
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const REPOSITORY = 'https://github.com/etherCorps/sepal';
 
@@ -253,6 +254,31 @@ export function update_tag(manifest, version) {
 		});
 	writeFileSync(manifest, text);
 	return changed;
+}
+
+/**
+ * The host's own `Cargo.lock`, as this release's calyx was built and tested:
+ * the package carries a copy (`prepack`). Not in this repository, where
+ * `native/` is by path and has the crates' own lock next door.
+ */
+const LOCK = fileURLToPath(new URL('./Cargo.lock', import.meta.url));
+
+/**
+ * Start `native/` on the versions calyx was built with: the host's lock, as
+ * `native/Cargo.lock`. Without it cargo resolves on the day of the first
+ * build, to whatever is newest (26 crates newer than calyx's on the day
+ * 0.3.0-alpha.0 was released). Cargo takes the file as what to prefer, not
+ * as it is: the first build adds the app's own crate, sepal from crates.io
+ * and the patched crates' commit, and drops what the app does not build.
+ * @param {string} native the native/ directory @param {string} [lock] the lock to copy
+ * @returns {'written' | 'replaced' | null} null when this sepal has no lock to give
+ */
+export function seed_lock(native, lock = LOCK) {
+	if (!existsSync(lock)) return null;
+	const target = join(native, 'Cargo.lock');
+	const replaced = existsSync(target);
+	copyFileSync(lock, target);
+	return replaced ? 'replaced' : 'written';
 }
 
 /** @param {string} command @param {string[]} args @param {NodeJS.ProcessEnv} env @param {string} [cwd] */
@@ -549,11 +575,13 @@ export function announce(manifest, profile) {
 }
 
 /**
- * Write `native/` for the project at `root`. Refuses if it exists.
+ * Write `native/` for the project at `root`, with the host's lock when this
+ * sepal has it. Refuses if it exists.
  * @param {string} root @param {string} name the crate's name
+ * @param {string} [lock] the lock to start on
  * @returns {string[]} the files written
  */
-export function init(root, name) {
+export function init(root, name, lock) {
 	const native = join(root, 'native');
 	if (existsSync(native)) throw new Error('native/ exists already; init writes a new one only');
 	const files = init_files({ name, version: VERSION, native, crates: process.env.SEPAL_CRATES });
@@ -561,5 +589,5 @@ export function init(root, name) {
 		mkdirSync(dirname(join(root, file)), { recursive: true });
 		writeFileSync(join(root, file), text);
 	}
-	return Object.keys(files);
+	return [...Object.keys(files), ...(seed_lock(native, lock) ? ['native/Cargo.lock'] : [])];
 }

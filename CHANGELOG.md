@@ -16,6 +16,14 @@
   before** to that line, together with the tag of its patched crates. Dev
   and `bundle` ask for it, as after any upgrade of sepal: a `native/` whose
   `sepal` or whose patched crates are another release's does not build.
+- **A new `native/` starts on the versions calyx was built with.** `sepal
+  native init` writes `native/Cargo.lock` from the host's own lock, which
+  the `sepal` package now carries (161 KB). Without one, cargo resolved on
+  the day of the first build, to whatever was newest: 26 crates newer than
+  calyx's on the day 0.3.0-alpha.0 came out. Cargo completes the file on
+  the first build and keeps it. `sepal native update` writes the new
+  release's lock over it and says so: crates only the app has are resolved
+  again by the next build, and the lock as it was is in git.
 - **A plugin started with `pnpm create sepal --plugin` names `sepal` from
   crates.io by a caret,** one 0.x line of it, in its crate and in its
   package's peer range. Its README says what that means: each new minor of
@@ -29,10 +37,15 @@
 - **The release publishes the `sepal` crate itself,** to crates.io before
   the tag and npm, so that the crate exists when the `sepal` package that
   names it does. The first version, 0.3.0-alpha.0, was published by hand.
-- **docs.rs has no page for the crate, and the manifest no longer asks for
-  one.** docs.rs builds a crate alone and without the network, so nothing
-  can hand it the patched crates; 0.3.0-alpha.0's attempt failed there.
-  The crate's documentation is the README's section on an app's own host.
+- **The crate lets docs.rs build its pages.** docs.rs builds a crate
+  alone and without the network, so nothing can hand it the patched
+  crates, and 0.3.0-alpha.0's attempt to (arguments in the manifest)
+  failed there; they are gone. The build script now goes on, with a
+  warning, when docs.rs says it is docs.rs (`DOCS_RS`): rustdoc does not
+  check function bodies, so the stock crates are enough for the API's
+  pages. Any other build without the patched crates stops as before. The
+  crate's "Documentation" link stays on the README's section on an app's
+  own host until docs.rs has built a page.
 
 ## 0.3.0-alpha.0 (1 Dec 2026)
 

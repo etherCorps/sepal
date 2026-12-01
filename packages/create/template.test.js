@@ -53,6 +53,14 @@ try {
 		tarballs[name] = join(scratch, /** @type {string} */ (tarball));
 	}
 
+	// The sepal package carries the host's lock, which `native init` starts
+	// an app's native/ on, and packing leaves no copy behind in the checkout.
+	{
+		const packed = execFileSync('tar', ['-xzOf', tarballs.sepal, 'package/vite/Cargo.lock'], { maxBuffer: 16 * 1024 * 1024 });
+		assert(packed.equals(readFileSync(join(packages, '../crates/host/Cargo.lock'))), 'the packed sepal does not carry the host’s Cargo.lock');
+		assert(!existsSync(join(packages, 'sepal/vite/Cargo.lock')), 'packing left the host’s lock in packages/sepal/vite');
+	}
+
 	// Run the create script out of its tarball, so a file missing from the package shows up here.
 	const create = join(scratch, 'create');
 	mkdirSync(create);

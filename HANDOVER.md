@@ -3034,8 +3034,11 @@ feature to turn them off).
   stop on the calls only the patched copies have", was wrong. What it
   costs: the guard has a door (a real build with `DOCS_RS` set and some
   stock crate gets past it; all five stock does not compile), and one
-  more thing only a publish can try, in docs.rs's Linux sandbox. It is
-  Shivam's call; nothing in PR B does it.
+  more thing only a publish can try, in docs.rs's Linux sandbox.
+  **Decided by Shivam on 1 Dec: yes, with a cargo warning when it
+  passes; `documentation` stays on the README until a docs.rs page
+  really builds.** Built in PR B ("The seeded lock and the docs.rs door,
+  as built").
 
 ##### sepal-watch
 
@@ -3258,6 +3261,9 @@ npm publish sepal-watch-0.1.0.tgz --access public
 rm sepal-watch-0.1.0.tgz
 ```
 
+Then 0.3.0-alpha.0 of `sepal` is deprecated on npm (the command is under
+"The next release, and sepal-watch's npm package").
+
 (`sepal add watch` runs `cargo add sepal-watch@=<the npm version>`, so
 the package is 0.1.0 as the crate is. Both fit PR B's release as long as
 it is still in the 0.3 line. If sepal-watch changes before then, crate
@@ -3342,9 +3348,10 @@ that plugins from crates.io work from the next release.
      built: the check before the release got 26 crates newer than the
      ones calyx was built and tested with. To say: what seeding costs,
      and what `sepal native update` does with the lock.
-5. With PR B's release: sepal-watch's npm package, by hand (the commands
-   under "The next release, and sepal-watch's npm package"). From then
-   `sepal add watch` works.
+5. With PR B's release: sepal-watch's npm package, by hand, and then
+   `npm deprecate` on `sepal@0.3.0-alpha.0` (the commands under "The next
+   release, and sepal-watch's npm package"). From then `sepal add watch`
+   works.
 
 ##### PR A, as built (1 Dec 2026, #32)
 
@@ -3465,7 +3472,7 @@ that plugins from crates.io work from the next release.
 
 ##### PR B, as built (1 Dec 2026, after the publish)
 
-Branch `crates-line`, from main at the release commit (8bcd023).
+Branch `crates-line`, from main at the release commit (8bcd023); #34.
 
 - **`native init` writes `sepal = { version = "=<version>", features =
   ["screenshot"] }`,** crates.io's, with the five patch lines by tag as
@@ -3559,8 +3566,9 @@ Branch `crates-line`, from main at the release commit (8bcd023).
   before the release: the builds above are on those, and pass.
 
 **Should `native init` seed `native/Cargo.lock` from the host's? Asked
-by Shivam; my answer is yes, and that `native update` writes it again.
-Not built: it waits for his answer.**
+by Shivam; my answer was yes, and that `native update` writes it again.
+Decided so on 1 Dec, and built ("The seeded lock and the docs.rs door,
+as built" below). What the answer rested on:**
 
 - **Tried:** the host's `Cargo.lock` from the tag, copied as it is to
   the outside app's `native/Cargo.lock`, then `cargo metadata`. Cargo
@@ -3596,6 +3604,83 @@ Not built: it waits for his answer.**
   with a binary), in cargo's registry cache after the first fetch. Using
   it would cost the npm package nothing, but `native init` runs before
   cargo has fetched anything.
+
+##### The seeded lock and the docs.rs door, as built (1 Dec 2026, in PR B, #34)
+
+Both decided by Shivam after the report above.
+
+**The seeded lock.**
+
+- **The `sepal` package carries the host's lock** as `vite/Cargo.lock`:
+  `prepack` copies `crates/host/Cargo.lock` in and `postpack` removes it
+  again, so a checkout never holds a copy (git-ignored all the same) and
+  the packed one is the commit's. `pnpm pack` runs both, in the release's
+  pack job and in `test:template`, which now checks that the packed
+  package has the host's lock byte for byte and that none is left behind.
+  The tarball goes from 142 KB to 183 KB.
+- **`native init` writes it** as `native/Cargo.lock` (`seed_lock` in
+  `vite/native.js`), and lists it among the files it wrote. A sepal
+  without the copy (this repository) writes none, as before.
+- **`native update` writes it over the app's** when the update moved the
+  release (a line changed), and says: "native/Cargo.lock is this
+  release's now, in place of the one that was there: the versions calyx
+  <version> was built and tested with. Crates only this app has (a
+  plugin's, your own) are resolved again by the next build. The lock as
+  it was is in git." Run again, with nothing to move, it leaves the lock
+  alone: it would undo what cargo had resolved since.
+- **The outside-app check, again, on the seeded lock** (a new app, the
+  same way: this branch's packed `sepal`, crates.io's sepal
+  0.3.0-alpha.0 and sepal-watch 0.1.0, patches from the tag):
+  - `native init` wrote the four files, the lock byte for byte the
+    host's. `sepal add watch` then went through cargo ("Locking 7
+    packages"), and the lock has 596 packages, **every one the host's
+    lock also has at the host's version** (26 were newer without the
+    seed), one `sepal`, crates.io's.
+  - **macOS:** a cold dev build in 2 min 2 s, the lock unchanged by it.
+    The window: first frame at 1.08 s (the Mac was also building in the
+    container), the command answered, the watch started, and a file
+    made, appended to and removed arrived as `create`, `modify`,
+    `remove`, each with a repaint. Idle with the watch open: no CPU time
+    in 8 s.
+  - **Linux (the container, aarch64):** the build passes in 2 min 28 s,
+    one `sepal`, the same lock result, and the headless screenshot is
+    pixel for pixel the unseeded run's.
+  - **`native update`, for real:** with a crate of the app's own added
+    (`lexopt`) and the manifest's six lines set to a release that is not
+    this one, a build stops and names `sepal native update`; the update
+    changes the six lines, puts the release's lock in place (byte for
+    byte) with the message above; the next build resolves `lexopt` again
+    and the lock is as it was before, package for package. A second
+    update says the manifest already builds from this release and does
+    not touch the lock.
+
+**The docs.rs door.**
+
+- **`build.rs` goes on when `DOCS_RS` is set,** after printing
+  `cargo::warning=DOCS_RS is set: sepal is built without Sepal's patched
+  copies of <those missing>, which is enough for its documentation and
+  for nothing else`. It asks cargo to run it again when `DOCS_RS`
+  changes, on that path only (a build with the copies prints nothing
+  new). `documentation` still points at the README; the manifest's
+  comment says until when.
+- **Tried on the package as crates.io would have it** (`cargo package`,
+  unpacked, no patches), default features, which is what docs.rs builds
+  now that the manifest has no docs.rs table:
+  - macOS, stable 1.95: without `DOCS_RS` the guard stops it with the
+    five lines, as before; with it, the warning, then seven items in
+    53 s; without it again, the guard stops it again.
+  - Linux (the container), stable: the same.
+  - Linux, **nightly 1.102 (27 Nov) with docs.rs's own arguments** from
+    its log (`cargo rustdoc --lib -Zrustdoc-map -Zrustdoc-scrape-examples
+    …`, its rustdoc flags, `--target`): passes, the seven items. Cargo
+    notes that no example matches (`drive` needs `screenshot`).
+- **Still only a publish can show:** docs.rs's sandbox (x86-64, its
+  memory and time limits, the system libraries of its image), on the
+  nightly of that day. If it builds, switch `documentation` to
+  `https://docs.rs/sepal` and say so in the crate's README.
+- **What keeps it working:** rustdoc reads signatures, not bodies. An
+  item whose signature needs something only a patched copy has would
+  stop docs.rs and nothing here; CLAUDE.md says so next to the guard.
 
 ##### The next release, and sepal-watch's npm package
 
@@ -3647,6 +3732,24 @@ release. Packed from v0.3.0-alpha.1 instead, the peer would be
 `^0.3.0-alpha.1` and pnpm and `sepal check` would say so first, at the
 price of a package whose range is not its crate's. Not chosen: the rule
 is one range for both.)
+
+Then deprecate the release whose `native/` cannot take a plugin from
+crates.io, so that whoever installs it is told (decided by Shivam,
+1 Dec). After sepal-watch's package is up, since from then `sepal add
+watch` goes through in a 0.3.0-alpha.0 app and ends in the type error:
+
+```sh
+npm deprecate sepal@0.3.0-alpha.0 "Use sepal 0.3.0-alpha.1 or newer: plugins from crates.io (sepal add watch) need it."
+npm view sepal@0.3.0-alpha.0 deprecated --prefer-offline=false   # prints the message
+```
+
+(By hand, logged in to npm as an owner of `sepal`; with two-factor
+authentication npm asks for the code, or takes `--otp=<code>`. It marks
+that one version of that one package: the calyx packages and
+`create-sepal` at 0.3.0-alpha.0 are left alone, and `create-sepal`'s
+`^0.3.0-alpha.0` already resolves to the newer `sepal`. `npm install`
+then prints the message for anyone who still gets 0.3.0-alpha.0. To
+take it back: the same command with `""` as the message.)
 
 And a look that it works, in an app made with `pnpm create sepal`:
 

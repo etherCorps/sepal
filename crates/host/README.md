@@ -59,8 +59,10 @@ lines. Two things follow:
 - **`cargo install sepal` does not work.** It has nowhere to take the lines
   from. The prebuilt host, calyx, ships through npm (`@ethercorps/calyx`),
   and the `sepal` command runs it.
-- **docs.rs has no page for it,** for the same reason: it builds the crate
-  alone, and without the network.
+- **docs.rs builds its pages against the stock crates.** It builds the
+  crate alone and without the network; the build script lets it through
+  (`DOCS_RS`), since rustdoc needs only the API. Nothing else builds that
+  way.
 
 ## Documentation
 

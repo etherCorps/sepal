@@ -622,9 +622,9 @@ at the size when a change adds crates or features.
   to plugin authors: hide what is for the tests. `rust-version` and `RUST`
   in `vite/native.js` are one number, the newest any dependency asks for.
   **A version is spent once crates.io has it:** it can be yanked, never
-  replaced. docs.rs cannot build the crate (it builds without the network,
-  so nothing can hand it the patched copies); do not add
-  `[package.metadata.docs.rs]` arguments again.
+  replaced. docs.rs builds without the network, so nothing can hand it
+  the patched copies: do not add `[package.metadata.docs.rs]` arguments
+  again. `build.rs` lets it through instead (below).
 - **No `Cargo.toml` in this repository may be anything cargo cannot
   read.** An app's `native/` takes the patched crates from the repository
   by tag, and cargo reads every `Cargo.toml` it finds in that checkout,
@@ -642,7 +642,12 @@ at the size when a change adds crates or features.
   upstream version) and raise its revision by one in both places, in the
   same commit. It is not a count: an edited change keeps the count. The
   host depends on `rquickjs-sys`, `vello_gpu` and `wgpu-hal` directly for
-  this alone: `links` metadata reaches direct dependents only.
+  this alone: `links` metadata reaches direct dependents only. **One
+  door: with `DOCS_RS` set, the check warns and goes on,** for docs.rs,
+  whose rustdoc needs only the API (it does not check function bodies,
+  and every call that needs a patched copy is in one). A real build
+  through that door does not compile. Keep it that way: an item's
+  signature must not need a patched copy, or docs.rs stops.
 - **Tailwind colours reach Blitz as `lab()`**, not sRGB. Anything that turns a
   computed colour into a string for another parser has to convert first.
 - **Two things use the network:** the updater (`updater.rs`, HTTPS only) and
@@ -807,6 +812,12 @@ at the size when a change adds crates or features.
   native update`, which also moves a `sepal` line by tag, as releases up
   to 0.3.0-alpha.0 wrote it, to crates.io's: a plugin from crates.io names
   crates.io's sepal, and the same crate by tag is another crate to Cargo).
+  **`native/Cargo.lock` starts as the host's own** (`seed_lock`): the
+  `sepal` package carries `crates/host/Cargo.lock` as `vite/Cargo.lock`,
+  copied in by `prepack` and removed by `postpack` (git-ignored; a
+  checkout has none, and `init` then writes no lock). Cargo takes it as
+  what to prefer and completes it. `native update` writes it over the
+  app's when the release moved, and says so.
 - **A file watch decides what a path became when JavaScript takes it,**
   against what the watch knows is there (`Known` in `plugins/watch`), not
   from the order of the OS's events. FSEvents' flags carry history: a write

@@ -18,6 +18,7 @@ import {
 	init,
 	init_files,
 	prune,
+	seed_lock,
 	sign_dev_host,
 	tag_problem,
 	toolchain_problem,
@@ -64,6 +65,27 @@ try {
 	assert.deepEqual(init(app, 'app-y'), ['native/Cargo.toml', 'native/src/main.rs', 'native/src/plugins.rs']);
 	if (saved !== undefined) process.env.SEPAL_CRATES = saved;
 	assert.throws(() => init(app, 'app-y'), /native\/ exists already/);
+
+	// The host's lock: the packed package carries a copy (this checkout has
+	// none, so the init above wrote three files), and `native init` starts
+	// the app on it.
+	const lock = join(scratch, 'host.lock');
+	writeFileSync(lock, '# the host\'s\n');
+	const seeded = join(scratch, 'seeded');
+	mkdirSync(seeded);
+	assert.deepEqual(init(seeded, 'app-z', lock), ['native/Cargo.toml', 'native/src/main.rs', 'native/src/plugins.rs', 'native/Cargo.lock']);
+	const seeded_lock = join(seeded, 'native/Cargo.lock');
+	assert.equal(readFileSync(seeded_lock, 'utf8'), '# the host\'s\n');
+	// `native update` puts the new release's over what cargo has made of it.
+	writeFileSync(seeded_lock, '# resolved since\n');
+	assert.equal(seed_lock(join(seeded, 'native'), lock), 'replaced');
+	assert.equal(readFileSync(seeded_lock, 'utf8'), '# the host\'s\n');
+	rmSync(seeded_lock);
+	assert.equal(seed_lock(join(seeded, 'native'), lock), 'written');
+	// A sepal without a lock to give leaves the app's alone.
+	writeFileSync(seeded_lock, '# resolved since\n');
+	assert.equal(seed_lock(join(seeded, 'native'), join(scratch, 'no.lock')), null);
+	assert.equal(readFileSync(seeded_lock, 'utf8'), '# resolved since\n');
 
 	// This release passes; another release's lines stop, naming the fix.
 	const written = join(app, 'native/Cargo.toml');

@@ -1068,6 +1068,13 @@ pnpm sepal native clean    # removes the build cache every app on this machine s
   Cargo only reads from this file. **`native/src/main.rs`** is yours:
   `sepal::App::new().command(…).plugin(…).run()`.
   **`native/src/plugins.rs`** is the CLI's: `sepal add` writes it.
+- **`native/Cargo.lock`** starts as calyx's own: the versions this
+  release's host was built and tested with, not whatever is newest on the
+  day of your first build. Cargo completes it then (your crate, `sepal`,
+  the patched crates' commit) and keeps it; commit it. `sepal native
+  update` puts the new release's in its place and says so: crates only
+  your app has (a plugin's, your own) are resolved again by the next
+  build, and the lock as it was is in git.
 - **Dev** builds with the `dev` profile before the window opens; the first
   build on a machine takes a few minutes (2 min 20 s on the Mac it was measured on), later
   ones seconds. A change in `native/`, or in a crate it has by path, builds

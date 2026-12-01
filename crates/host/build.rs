@@ -3,7 +3,8 @@
 //! alone may use 4 MB (`src/js/quickjs.rs`), so ask for what the others have.
 //!
 //! It also tells the crate which target it is built for, and refuses to
-//! build it against the stock copies of the crates Sepal patches.
+//! build it against the stock copies of the crates Sepal patches, except
+//! on docs.rs.
 
 /// Sepal's patched crates: name, `links` key, the revision of its patches
 /// this sepal expects, and the feature that brings it in (none: always).
@@ -47,6 +48,25 @@ fn check_patches() {
         }
     }
     if missing.is_empty() && other.is_empty() {
+        return;
+    }
+    // docs.rs builds the crate alone, where nothing names the copies, and
+    // without the network, so nothing can hand them to it. It only runs
+    // rustdoc, which does not check function bodies, and the calls that
+    // need the copies are all in bodies: the stock crates are enough for
+    // the API's pages. It says so with `DOCS_RS`. A real build let through
+    // here does not compile: the host calls what only the copies have.
+    println!("cargo:rerun-if-env-changed=DOCS_RS");
+    if std::env::var_os("DOCS_RS").is_some() {
+        println!(
+            "cargo::warning=DOCS_RS is set: sepal is built without Sepal's patched copies of {}, which is enough for its documentation and for nothing else",
+            missing
+                .iter()
+                .copied()
+                .chain(other.iter().filter_map(|line| line.split(' ').next()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         return;
     }
     let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
