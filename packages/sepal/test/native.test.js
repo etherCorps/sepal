@@ -35,11 +35,12 @@ try {
 	assert.equal(crate_name(undefined, undefined), 'app');
 	assert.equal(crate_name('1st.app', undefined), 'st-app', 'a crate name starts with a letter');
 
-	// Pinned to this release's tag: sepal and the five patched crates.
+	// This release's: sepal from crates.io, pinned exactly, and the five
+	// patched crates from its tag.
 	const files = init_files({ name: 'app-x', version: '9.9.9', native: '/tmp/x/native' });
 	const manifest = files['native/Cargo.toml'];
 	const tag = `git = "${REPOSITORY}", tag = "v9.9.9"`;
-	assert.ok(manifest.includes(`sepal = { ${tag}, features = ["screenshot"] }`), manifest);
+	assert.ok(manifest.includes('sepal = { version = "=9.9.9", features = ["screenshot"] }'), manifest);
 	for (const crate of PATCHED) assert.ok(manifest.includes(`${crate} = { ${tag} }`), crate);
 	assert.ok(manifest.includes('name = "app-x"'));
 	// Cargo reads profiles from the top manifest only: calyx's own are copied in.
@@ -64,21 +65,43 @@ try {
 	if (saved !== undefined) process.env.SEPAL_CRATES = saved;
 	assert.throws(() => init(app, 'app-y'), /native\/ exists already/);
 
-	// This release's tag passes; another release's stops, naming the fix.
+	// This release passes; another release's lines stop, naming the fix.
 	const written = join(app, 'native/Cargo.toml');
+	const fresh = readFileSync(written, 'utf8');
 	assert.equal(tag_problem(written, VERSION), null);
-	const old = readFileSync(written, 'utf8').replaceAll(`tag = "v${VERSION}"`, 'tag = "v0.0.1"');
+	const old = fresh.replaceAll(`tag = "v${VERSION}"`, 'tag = "v0.0.1"').replace(`version = "=${VERSION}"`, 'version = "=0.0.1"');
 	writeFileSync(written, old);
 	const problem = tag_problem(written, VERSION) ?? '';
-	assert.match(problem, /sepal v0\.0\.1/);
+	assert.match(problem, /sepal v0\.0\.1, and this is/);
 	assert.match(problem, /sepal native update/);
 	// The update rewrites the six lines init wrote, and nothing else.
 	assert.equal(update_tag(written, VERSION), 6);
 	assert.equal(tag_problem(written, VERSION), null);
-	assert.equal(
-		readFileSync(written, 'utf8'),
-		old.replaceAll('tag = "v0.0.1"', `tag = "v${VERSION}"`)
-	);
+	assert.equal(readFileSync(written, 'utf8'), fresh);
+	assert.equal(update_tag(written, VERSION), 0);
+	// sepal's line alone at another release stops too: its patches would be this one's.
+	writeFileSync(written, fresh.replace(`version = "=${VERSION}"`, 'version = "=0.0.2"'));
+	assert.match(tag_problem(written, VERSION) ?? '', /sepal v0\.0\.2, and this is/);
+	assert.equal(update_tag(written, VERSION), 1);
+	// A native/ from 0.3.0-alpha.0 or before has sepal by tag as well. At
+	// its own release it still builds; the update makes its sepal crates.io's,
+	// which is the one a plugin from crates.io names, at any release.
+	const by_tag = (/** @type {string} */ version) =>
+		fresh
+			.replace(`sepal = { version = "=${VERSION}"`, `sepal = { git = "${REPOSITORY}", tag = "v${version}"`)
+			.replaceAll(`tag = "v${VERSION}"`, `tag = "v${version}"`);
+	assert.notEqual(by_tag(VERSION), fresh);
+	writeFileSync(written, by_tag(VERSION));
+	assert.equal(tag_problem(written, VERSION), null);
+	assert.equal(update_tag(written, VERSION), 1);
+	assert.equal(readFileSync(written, 'utf8'), fresh);
+	writeFileSync(written, by_tag('0.0.1'));
+	assert.match(tag_problem(written, VERSION) ?? '', /sepal v0\.0\.1, and this is/);
+	assert.equal(update_tag(written, VERSION), 6);
+	assert.equal(readFileSync(written, 'utf8'), fresh);
+	// A plugin's line is not sepal's.
+	writeFileSync(written, fresh.replace('[patch.crates-io]', 'sepal-watch = { version = "=0.1.0" }\n\n[patch.crates-io]'));
+	assert.equal(tag_problem(written, VERSION), null);
 	assert.equal(update_tag(written, VERSION), 0);
 	// Lines by path are nobody's release.
 	writeFileSync(written, by_path);

@@ -13,3 +13,11 @@ together, at one version.
 
 An app adds it with `sepal add <this package's name>`: the package, its
 crate in the app's `native/`, the `.plugin()` line, and the key.
+
+**A plugin fits one 0.x line of `sepal`.** `Cargo.toml` names sepal by a
+caret (`"0.3.1"` is every 0.3 from 0.3.1 on, and no 0.4), and
+`package.json`'s peer range is the same one. An app pins its sepal exactly
+and a build holds one sepal, so the app's has to be in that range: each new
+minor of sepal (0.3 to 0.4) needs a release of the plugin, with both ranges
+moved to it. `sepal check` tells an app when its plugin and its sepal do
+not fit.

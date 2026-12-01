@@ -4,8 +4,9 @@
 //   pnpm release patch | minor     0.1.0-alpha.2 -> 0.1.0, 0.1.0 -> 0.1.1 | 0.2.0
 //   pnpm release 0.2.0-beta.0      exactly that
 //
-// Sets every package in packages/, the host crate and its Cargo.lock entry to
-// the new version, moves CHANGELOG.md's "Unreleased" section under it with
+// Sets every package in packages/, the host crate and its entry in the
+// tracked lockfiles (its own and examples/native's, which builds it by path)
+// to the new version, moves CHANGELOG.md's "Unreleased" section under it with
 // today's date, and commits "Release <version>". It does not push: that
 // commit reaching main is what publishes it (.github/workflows/release.yml).
 //
@@ -100,8 +101,8 @@ function set(text, pattern, version, what) {
 export const CRATE = /^(\[package\]\nname = "sepal"\nversion = ")([^"]+)(")/m;
 export const LOCKED = /^(\[\[package\]\]\nname = "sepal"\nversion = ")([^"]+)(")/m;
 const PACKAGE = /^(\s*"version": ")([^"]+)(")/m;
-/** The tag docs.rs is told to take the patched crates from (`[package.metadata.docs.rs]`). */
-const DOCS_TAG = /(\.tag="v)([^"]+)(")/g;
+/** The tracked lockfiles with an entry for the host crate: its own, and the example's that builds it by path. */
+export const LOCKS = ['crates/host/Cargo.lock', 'examples/native/native/Cargo.lock'];
 /** A plugin crate's requirement on sepal, next to its path. */
 const REQUIRED = /^(sepal = \{ path = "[^"]+", version = ")([^"]+)(")/m;
 /** The crates here that name sepal by a requirement: released by hand, at versions of their own. */
@@ -127,7 +128,7 @@ export function main(root, args) {
 		const file = `packages/${directory}/package.json`;
 		files.set(file, set(read(file), PACKAGE, target, file));
 	}
-	files.set('crates/host/Cargo.toml', set(read('crates/host/Cargo.toml'), CRATE, target, 'crates/host/Cargo.toml').replace(DOCS_TAG, `$1${target}$3`));
+	files.set('crates/host/Cargo.toml', set(read('crates/host/Cargo.toml'), CRATE, target, 'crates/host/Cargo.toml'));
 	const moved = [];
 	for (const file of PLUGINS) {
 		const text = read(file);
@@ -137,7 +138,7 @@ export function main(root, args) {
 		files.set(file, set(text, REQUIRED, target, file));
 		moved.push(`${file} asked for sepal ^${required}, which ${target} is outside of: it asks for ^${target} now, and the crate and its npm package need a release (by hand, at their own version) to fit this sepal.`);
 	}
-	files.set('crates/host/Cargo.lock', set(read('crates/host/Cargo.lock'), LOCKED, target, 'crates/host/Cargo.lock'));
+	for (const file of LOCKS) files.set(file, set(read(file), LOCKED, target, file));
 	files.set('CHANGELOG.md', file_unreleased(read('CHANGELOG.md'), target, day(new Date())));
 
 	// Everything is worked out before anything is written.

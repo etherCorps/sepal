@@ -13,9 +13,11 @@ serde = { version = "1", features = ["derive"] }
 sepal = { __SEPAL__, features = ["screenshot"] }
 serde_json = "1"
 
-# Sepal's patched crates, from the same release. They take effect only when
-# this crate is the one being built, as in its own `cargo test`; an app's
-# native/ has its own.
+# Sepal's patched crates, from the release of sepal this crate builds
+# against in its own `cargo test` (Cargo.lock says which). They take effect
+# only when this crate is the one being built; an app's native/ has its own.
+# When a `cargo update` takes a sepal that needs newer copies, sepal stops
+# the build and prints these lines for it.
 [patch.crates-io]
 __PATCHES__
 

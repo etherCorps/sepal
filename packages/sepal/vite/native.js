@@ -111,9 +111,14 @@ export function crate_name(id, package_name) {
 }
 
 /**
- * Where `native/Cargo.toml` takes sepal and the patched crates from: this
- * release's tag in the repository, or, with `SEPAL_CRATES` (this repository's
- * own examples and tests), the crates by path.
+ * Where `native/Cargo.toml` takes sepal and the patched crates from: sepal
+ * from crates.io, pinned to this release, and the patched crates, which are
+ * other people's and cannot be there under their names, from this release's
+ * tag in the repository. With `SEPAL_CRATES` (this repository's own examples
+ * and tests), all of them by path.
+ *
+ * The pin is exact: a caret would take the next release as it appears, while
+ * the patch lines still name this one's tag.
  * @param {string} native the native/ directory
  * @param {string} version
  * @param {string | undefined} crates `SEPAL_CRATES`
@@ -127,7 +132,7 @@ function source(native, version, crates) {
 		const from = existsSync(native) ? real(native) : join(real(dirname(native)), 'native');
 		return (dir) => `path = "${relative(from, join(real(crates), dir)).split(sep).join('/')}"`;
 	}
-	return () => `git = "${REPOSITORY}", tag = "v${version}"`;
+	return (dir) => (dir === 'host' ? `version = "=${version}"` : `git = "${REPOSITORY}", tag = "v${version}"`);
 }
 
 /**
@@ -195,17 +200,27 @@ pub fn add(app: sepal::App) -> sepal::App {
 	};
 }
 
-/** The lines `native init` wrote that name a release of the repository. */
+/** The lines `native init` wrote that name a release of the repository: the patched crates'. */
 const TAGGED = /(git\s*=\s*"https:\/\/github\.com\/etherCorps\/sepal(?:\.git)?"\s*,\s*tag\s*=\s*")([^"]*)(")/g;
+
+/** sepal's own line as `native init` writes it: crates.io's, pinned to a release. */
+const PINNED = /^(sepal\s*=\s*\{\s*version\s*=\s*"=)([^"]*)(")/m;
+
+/** sepal's line as `native init` wrote it up to 0.3.0-alpha.0: by tag, like the patched crates. */
+const SEPAL_TAGGED = /^(sepal\s*=\s*\{\s*)git\s*=\s*"https:\/\/github\.com\/etherCorps\/sepal(?:\.git)?"\s*,\s*tag\s*=\s*"[^"]*"/m;
 
 /**
  * Why `native/` cannot be built with this sepal, or null: its lines name
- * another release's tag. The host and the JavaScript are released together.
+ * another release, sepal's by its version or any of them by its tag. The
+ * host and the JavaScript are released together.
  * @param {string} manifest @param {string} version
  */
 export function tag_problem(manifest, version) {
-	const tags = [...readFileSync(manifest, 'utf8').matchAll(TAGGED)].map((match) => match[2]);
-	const other = [...new Set(tags.filter((tag) => tag !== `v${version}`))];
+	const text = readFileSync(manifest, 'utf8');
+	const named = [...text.matchAll(TAGGED)].map((match) => match[2]);
+	const pinned = PINNED.exec(text)?.[2];
+	if (pinned !== undefined) named.push(`v${pinned}`);
+	const other = [...new Set(named.filter((tag) => tag !== `v${version}`))];
 	if (other.length === 0) return null;
 	return (
 		`sepal: native/Cargo.toml builds this app's host from sepal ${other.join(', ')}, and this is sepal ${version}.\n` +
@@ -214,13 +229,28 @@ export function tag_problem(manifest, version) {
 	);
 }
 
-/** Point the lines that name a release at this one. @param {string} manifest @param {string} version @returns {number} the lines changed */
+/**
+ * Point the lines that name a release at this one. A sepal line by tag
+ * becomes crates.io's: a plugin from crates.io names crates.io's sepal, and
+ * the same crate from the repository is another crate to Cargo, whose types
+ * do not fit.
+ * @param {string} manifest @param {string} version @returns {number} the lines changed
+ */
 export function update_tag(manifest, version) {
 	let changed = 0;
-	const text = readFileSync(manifest, 'utf8').replace(TAGGED, (_, before, tag, after) => {
-		if (tag !== `v${version}`) changed++;
-		return `${before}v${version}${after}`;
-	});
+	const text = readFileSync(manifest, 'utf8')
+		.replace(SEPAL_TAGGED, (_, before) => {
+			changed++;
+			return `${before}version = "=${version}"`;
+		})
+		.replace(PINNED, (_, before, pinned, after) => {
+			if (pinned !== version) changed++;
+			return `${before}${version}${after}`;
+		})
+		.replace(TAGGED, (_, before, tag, after) => {
+			if (tag !== `v${version}`) changed++;
+			return `${before}v${version}${after}`;
+		});
 	writeFileSync(manifest, text);
 	return changed;
 }

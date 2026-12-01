@@ -3005,6 +3005,24 @@ feature to turn them off).
 - **Not recommended: `#[cfg(docsrs)]` around the patched calls** so that
   the stock crates type-check. It puts a second, never-run variant of
   the host's core into the source to please one builder.
+- **The attempt failed, and cannot be made to work (1 Dec 2026,
+  0.3.0-alpha.0, build 5590775, 7 s).** docs.rs ran `cargo rustdoc --lib
+  … --features screenshot … --offline …` with the ten `--config`
+  arguments at the end, and cargo stopped on the first patch: "failed to
+  load source for dependency `anyrender_vello_hybrid` … can't checkout
+  from 'https://github.com/etherCorps/sepal': you are in the offline mode
+  (--offline)". `cargo-args` reach the build only, which runs in a
+  sandbox without the network; the step that does fetch runs before it,
+  without them, and no metadata key adds arguments to it. A git source
+  can therefore never arrive. A path source would need the five patched
+  crates inside the package, and `cargo package` leaves out any folder
+  that has a `Cargo.toml` of its own (and it would be megabytes). So the
+  `[package.metadata.docs.rs]` table is gone from the manifest, with the
+  tag `pnpm release` moved in it and `check-versions.js` held to the
+  version. The crate's README says docs.rs has no page; the
+  "Documentation" link on crates.io goes to the README's section, as
+  before. The same log showed cargo's new lint on `homepage` equal to
+  `repository`; the line is removed.
 
 ##### sepal-watch
 
@@ -3053,7 +3071,7 @@ feature to turn them off).
   commit, and says that sepal-watch needs a release because of it: the
   one on crates.io does not fit the new sepal until then.
 
-##### release.yml: the publishing step (written here, not in the file, not run)
+##### release.yml: the publishing step (in the file since PR B; not run on Actions yet)
 
 crates.io trusted publishing: the workflow asks crates.io for a token
 that lasts the job (`rust-lang/crates-io-auth-action`), in exchange for
@@ -3126,6 +3144,21 @@ pack, crates]`. A dry run (`workflow_dispatch`) skips the job, as it
 skips `publish`. sepal-watch is not in it: it has its own version and
 is published when it changes, by hand until that is worth a workflow.
 
+**As built (PR B), the job differs from the sketch in its first step.**
+"Is this version on crates.io yet?" asks
+`https://crates.io/api/v1/crates/sepal/<version>` and reads the status:
+404 publishes; 200 downloads the `.crate`, reads the commit in its
+`.cargo_vcs_info.json` and goes on without publishing when it is this
+run's commit, and stops when it is another ("the version is spent,
+release the next one"); anything else stops, where the sketch would have
+gone on to a `cargo publish` that could only fail. The token is asked for
+only when there is something to publish. Run here against the real
+registry, as the step's own script taken out of the YAML: 0.3.0-alpha.0
+with the tag's commit ("on crates.io already, from this commit"), the
+same with another commit (stops, exit 1), 9.9.9 (publishes).
+`rust-lang/crates-io-auth-action@v1` is a branch of that repository and
+its output is `token`.
+
 **Order in a release (decided): crates.io, tag, npm, GitHub Release.**
 Nobody is sent to a crate version before its npm package exists (the
 CLI writes the version it is), so a release that stops after crates.io
@@ -3148,6 +3181,15 @@ from this commit (the `.crate`'s `.cargo_vcs_info.json` has the sha) and
 stop when it was not.
 
 ##### The first publish, by hand
+
+**Done by Shivam on 1 Dec 2026:** crates.io has `sepal` 0.3.0-alpha.0 and
+`sepal-watch` 0.1.0, both published from the tag (`.cargo_vcs_info.json`
+in `sepal`'s `.crate` names 8bcd023, the tag's commit); the trusted
+publisher is on `sepal` (owner `etherCorps`, repository `sepal`, workflow
+`release.yml`, environment `crates`) and the GitHub environment `crates`
+exists. sepal-watch's npm package is not published, as planned: it goes
+with PR B's release (the commands are below, and again under "The next
+release").
 
 After the preparation PR is merged and a release has been made from it
 (so that the tag `v<version>` exists and holds this manifest; the
@@ -3232,8 +3274,9 @@ line in that same later PR. Between the two, `native/` works as today,
 by tag.
 
 **Between the two, a plugin from crates.io does not work** (found on
-1 Dec, before the release; reasoned from Cargo's rules, not run, since
-it needs the crates published). 0.3.0-alpha.0's `native init` names
+1 Dec, before the release, reasoned from Cargo's rules; run after the
+publish, "PR B, as built" below: two `sepal`s in the lock and E0308 in
+`plugins.rs`). 0.3.0-alpha.0's `native init` names
 `sepal` by git and tag, and its `[patch.crates-io]` holds the five
 patched crates only. A plugin from crates.io names `sepal` from
 crates.io. A package's source is part of what it is to Cargo, so the
@@ -3264,8 +3307,9 @@ that plugins from crates.io work from the next release.
 3. Shivam publishes the crates `sepal` and `sepal-watch` at that
    release's tag, by hand ("The first publish, by hand"), adds the
    trusted publisher and makes the `crates` environment. Not
-   sepal-watch's npm package.
-4. **PR B, after that publish (not started):** `native init`,
+   sepal-watch's npm package. **Done, 1 Dec.**
+4. **PR B, after that publish (built on 1 Dec, "PR B, as built"; the
+   lock question is answered there and waits for Shivam):** `native init`,
    `tag_problem`, `native update` and the plugin template on the version
    line, with the template README's sentence about one 0.x line; the
    `crates` job with `cargo publish --no-verify`, and `publish` waiting
@@ -3286,8 +3330,8 @@ that plugins from crates.io work from the next release.
      ones calyx was built and tested with. To say: what seeding costs,
      and what `sepal native update` does with the lock.
 5. With PR B's release: sepal-watch's npm package, by hand (the commands
-   under "The first publish, by hand"). From then `sepal add watch`
-   works.
+   under "The next release, and sepal-watch's npm package"). From then
+   `sepal add watch` works.
 
 ##### PR A, as built (1 Dec 2026, #32)
 
@@ -3405,6 +3449,191 @@ that plugins from crates.io work from the next release.
   its config): `npm view sepal versions` listed nothing after
   0.1.0-alpha.1. `--prefer-offline=false`, or the registry by `curl`,
   says what is published.
+
+##### PR B, as built (1 Dec 2026, after the publish)
+
+Branch `crates-line`, from main at the release commit (8bcd023).
+
+- **`native init` writes `sepal = { version = "=<version>", features =
+  ["screenshot"] }`,** crates.io's, with the five patch lines by tag as
+  before (`source()` in `vite/native.js`). `tag_problem` reads both: a
+  `sepal` pinned to another version, or a patch line at another tag,
+  stops dev and `bundle`. `update_tag` (`sepal native update`) moves
+  both, and turns a `sepal` line by tag into the pinned one at any
+  release, its own included. `SEPAL_CRATES` writes paths, as before.
+- **A `native/` from 0.3.0-alpha.0 keeps working, and the update moves
+  it. Run, on the outside app below:** with its `sepal` line put back to
+  git and tag, `tag_problem` passes (same release) and the app alone
+  would build, but with `sepal-watch` from crates.io the lock has two
+  `sepal`s, crates.io's and the tag's, and the build stops in
+  `native/src/plugins.rs`: "error[E0308]: mismatched types … expected
+  `Plugin`, found `sepal::command::Plugin` … there are multiple different
+  versions of crate `sepal` in the dependency graph". `sepal native
+  update` then says "now builds from sepal v0.3.0-alpha.0 (1 line)", the
+  manifest is byte for byte what `native init` writes now, the lock has
+  one `sepal`, and it builds. This is the failure the CHANGELOG of
+  0.3.0-alpha.0 announced, seen for real.
+- **The plugin template names `sepal = { version = "<version>", … }`,** a
+  caret, in both tables, with its patch lines by tag; its README has the
+  paragraph on one 0.x line. `pnpm run test:template` now creates a
+  plugin from the packed `create-sepal` and checks those lines (no cargo
+  there). **Its `cargo test` was run by hand** on a plugin created
+  outside the repository, against crates.io's sepal 0.3.0-alpha.0 with
+  the patches from the tag: one `sepal`, from the registry, 1 test
+  passed, 55 s on the outside app's build directory.
+- **Found: every build of every app's `native/` printed an `error:`
+  line.** `error: extra comma in inline table, expected `=``, pointing
+  at `packages/create/plugin/Cargo.toml` in cargo's checkout of the
+  repository (`~/.cargo/git/checkouts/sepal-…`), then the build went on
+  and passed. Cargo reads every `Cargo.toml` in a repository it takes
+  crates from, to find them, and the plugin template's has `__SEPAL__`
+  where TOML wants a key. It is in the tag v0.3.0-alpha.0, so apps on
+  that release see it on every cargo run (the check before the release
+  used `cargo check` and I did not report the line). **Fixed for the
+  next tag:** the file is `Cargo.template.toml`, renamed by the create
+  script as `gitignore` is; `template.test.js` fails if the packed
+  package has a `plugin/Cargo.toml`. Checked with the patched crates
+  taken from a local clone of the tag plus that rename (`git =
+  "file://…", rev = …`): cargo's stderr is empty. CLAUDE.md has the rule.
+- **`pnpm release` moves `examples/native/native/Cargo.lock` too**
+  (`LOCKS` in `scripts/release.js`), and `check-versions.js` holds it to
+  the version with the host's. **That lock was stale beyond the
+  version:** it named sepal 0.2.0-alpha.0 and lacked 64 packages (step
+  6's: oo7, zbus, security-framework, …), so `cargo metadata --locked`
+  failed on it and any build of the example rewrote it. It is rebuilt
+  here from the host's lock (copied over it, then `cargo metadata`):
+  every crate both have is at the host's version, 597 packages, and
+  `--locked` passes. `check-versions.js` now imports the patterns from
+  `release.js` instead of repeating them.
+- **The `crates` job is in release.yml** ("release.yml: the publishing
+  step" above has what differs from the sketch). `publish` needs it.
+  Not run on Actions: the next release is its first run.
+- **The docs.rs attempt is removed** ("docs.rs" above has the log).
+
+**The outside-app check, for real** (1 Dec, crates.io's sepal
+0.3.0-alpha.0 and sepal-watch 0.1.0, patches from the tag):
+
+- **The app:** `/tmp/sepal-outside/outside`, made by the packed
+  `create-sepal` of this branch, outside any workspace; `sepal` from this
+  branch's tarball (an override), calyx from npm at 0.3.0-alpha.0;
+  `sepal-watch` from a tarball packed from the tag with the commands
+  under "The first publish, by hand" (peer `^0.3.0-alpha.0`, 7 files).
+- **`pnpm sepal add watch`** found the package installed, wrote
+  `native/` with the pinned line, ran `cargo add sepal-watch@=0.1.0`
+  against crates.io, wrote `plugins.rs` and the key. **Cargo ends up
+  with one `sepal`:** crates.io's 0.3.0-alpha.0, used by the app and by
+  sepal-watch (`cargo tree -i sepal`), the five patched crates from
+  `git+…?tag=v0.3.0-alpha.0#8bcd0232`, 605 packages.
+- **macOS (arm64, Rust 1.95.0), a full build:** `pnpm sepal native
+  build`, dev profile, into an empty build directory: 1 min 58 s (18
+  minutes of CPU on 14 cores), 2.9 GB. No warning from sepal's guard.
+- **The window:** `pnpm build`, then `pnpm sepal run` with
+  `SEPAL_TRACE=1`. First frame 0.76 s after launch, 800 x 600. The page
+  called the app's own command (`[js] [outside] command: Hello,
+  outside!`) and started a watch on a folder under `/private/tmp`
+  (`permissions.watch` set to that folder). A file made there, appended
+  to and removed arrived as `create`, `modify` and `remove`, each
+  followed by "the app changed the page" (5 or 6 ops) and a repaint.
+  Idle with the watch open: no CPU time in 8 s and no trace line. Closed
+  by its pid. Not looked at by eye: the trace and the page's log are
+  the evidence.
+- **Linux (the `sepal-linux` container, Ubuntu 22.04, aarch64, Rust
+  1.95.0), the same app made the same way inside it:** the build passes
+  in 2 min 24 s, one `sepal`, and `pnpm sepal screenshot` with the app's
+  own host renders the page with "Hello, outside!" and "watching …"
+  (looked at). No window on Linux, as ever; x86-64 not run.
+- **26 crates resolve newer than the host's lock,** the same 26 as
+  before the release: the builds above are on those, and pass.
+
+**Should `native init` seed `native/Cargo.lock` from the host's? Asked
+by Shivam; my answer is yes, and that `native update` writes it again.
+Not built: it waits for his answer.**
+
+- **Tried:** the host's `Cargo.lock` from the tag, copied as it is to
+  the outside app's `native/Cargo.lock`, then `cargo metadata`. Cargo
+  takes a lock as preferences: it kept every crate the two have in
+  common at the host's version (0 of 596 differ; without the seed, 26
+  are newer), added the app's own package, `sepal` and `sepal-watch`
+  with their checksums and the tag's commit for the patched crates, and
+  dropped what the app does not build (V8 and bindgen's 30 packages). So
+  the file is a seed, rewritten once by the first build, not a copy that
+  stays.
+- **Cost:** the `sepal` npm package carries the lock, 161 KB (the
+  package unpacks to 580 KB today; its tarball is 142 KB and the lock
+  gzips to 40 KB). The package cannot name a file outside its folder, so
+  a `prepack` step copies `crates/host/Cargo.lock` in (git-ignored, like
+  `types/`), and `test:template` checks the packed package has it; in
+  this repository the copy is absent and `init` writes no lock, as now.
+  And a new app is frozen on the release's versions: a dependency's fix
+  reaches it with the next sepal or a `cargo update`, as it reaches
+  calyx.
+- **`sepal native update`:** left alone, the lock moves only where it
+  must (sepal's pin, the patched crates' tag), and the rest stays on the
+  old release's versions, a mix calyx was never built with; the seed is
+  then worth one release. So the update should write the new release's
+  lock over `native/Cargo.lock` and say so. The price: crates only the
+  app has (another plugin's dependencies, the author's own) are resolved
+  again by the next build; the old file is in git. sepal-watch's
+  dependencies are in the host's lock (it is a dev-dependency there) and
+  stay pinned. Not recommended: merging the two locks in JavaScript; a
+  lock's entries refer to each other, and a bad merge is a broken file
+  in someone's project.
+- **Also possible, not recommended:** the `.crate` on crates.io already
+  holds a lock with the host's versions (cargo writes one for a crate
+  with a binary), in cargo's registry cache after the first fetch. Using
+  it would cost the npm package nothing, but `native init` runs before
+  cargo has fetched anything.
+
+##### The next release, and sepal-watch's npm package
+
+As they stand after PR B. The version is **0.3.0-alpha.1**: nothing in
+PR B breaks an app (a `native/` needs `sepal native update`, as after
+any upgrade), so it is a pre-release of the same 0.3.0, and
+sepal-watch's `^0.3.0-alpha.0` accepts it: `pnpm release` leaves
+`plugins/watch/Cargo.toml` alone and says nothing about it.
+
+```sh
+git switch main && git pull --ff-only origin main && git status --short   # nothing
+pnpm release prerelease        # 0.3.0-alpha.0 -> 0.3.0-alpha.1, commits "Release 0.3.0-alpha.1"
+git show --stat HEAD           # RELEASE_FILES
+git push origin main           # release.yml: tests, hosts, pack, crates.io, tag, npm, GitHub Release
+gh run watch "$(gh run list --workflow release.yml --branch main --limit 1 --json databaseId --jq '.[0].databaseId')"
+```
+
+**First run of the `crates` job.** If it fails before `cargo publish`
+(the environment, the trusted publisher), nothing is published anywhere:
+fix the setting and re-run the failed jobs (`gh run rerun <id>
+--failed`). If anything fails after it, the same: re-run that run, never
+a new commit at 0.3.0-alpha.1 (the version is spent once crates.io has
+it).
+
+Then sepal-watch's npm package, from the tag its crate was published
+from, once `sepal@0.3.0-alpha.1` is on npm:
+
+```sh
+git fetch origin --tags
+git worktree add --detach /tmp/sepal-watch-0.1.0 v0.3.0-alpha.0
+cd /tmp/sepal-watch-0.1.0 && pnpm install --frozen-lockfile
+cd plugins/watch && pnpm pack          # pnpm, not npm: it writes `workspace:^` as the range
+tar -xzOf sepal-watch-0.1.0.tgz package/package.json | grep -A1 peerDependencies   # "sepal": "^0.3.0-alpha.0"
+npm publish sepal-watch-0.1.0.tgz --access public
+cd - && git worktree remove --force /tmp/sepal-watch-0.1.0
+```
+
+(Run on 1 Dec up to `npm publish`: the peer is `^0.3.0-alpha.0` and the
+tarball has 7 files, `Cargo.toml` and `src/lib.rs` among them. An app
+still on 0.3.0-alpha.0 that runs `sepal add watch` after this gets the
+type error above, in an edited project: its peer range accepts that
+release. Packed from v0.3.0-alpha.1 instead, the peer would be
+`^0.3.0-alpha.1` and pnpm and `sepal check` would say so first, at the
+price of a package whose range is not its crate's. Not chosen: the rule
+is one range for both.)
+
+And a look that it works, in an app made with `pnpm create sepal`:
+
+```sh
+pnpm sepal add watch && pnpm dev
+```
 
 ##### Decided (Shivam, 1 Dec 2026)
 

@@ -30,9 +30,11 @@ pnpm sepal native init     # writes native/: Cargo.toml, src/main.rs
 pnpm dev                   # builds it with cargo, then opens the window
 ```
 
-`sepal native init` writes the dependency and the lines below, and `sepal
-native update` moves them to a new release. The crate and the `sepal` npm
-package are released together, at one version, and an app uses the pair.
+`sepal native init` writes the dependency, pinned to the release (`sepal =
+{ version = "=<version>", features = ["screenshot"] }`), and the lines
+below, and `sepal native update` moves them to a new release. The crate and
+the `sepal` npm package are released together, at one version, and an app
+uses the pair.
 
 ## It needs five patched crates
 
@@ -57,7 +59,8 @@ lines. Two things follow:
 - **`cargo install sepal` does not work.** It has nowhere to take the lines
   from. The prebuilt host, calyx, ships through npm (`@ethercorps/calyx`),
   and the `sepal` command runs it.
-- **docs.rs may have no page for it,** for the same reason.
+- **docs.rs has no page for it,** for the same reason: it builds the crate
+  alone, and without the network.
 
 ## Documentation
 

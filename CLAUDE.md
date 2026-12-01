@@ -128,10 +128,11 @@ at the size when a change adds crates or features.
   are always a SvelteKit app: Sepal has no router of its own.
 - `packages/sepal/cli.js` — the `sepal` command. `packages/create/` —
   `create-sepal`: the starter (`template/`, a SvelteKit app), the plugin
-  template (`plugin/`, `--plugin`: a crate and its npm package, with the
-  patch lines and calyx's dev profiles, and a `cargo test` on
-  `App::invoke`) and the script that copies them. `pnpm run test:template`
-  creates, checks, builds and renders the starter.
+  template (`plugin/`, `--plugin`: a crate and its npm package, sepal from
+  crates.io by a caret, with the patch lines and calyx's dev profiles, and
+  a `cargo test` on `App::invoke`) and the script that copies them. `pnpm
+  run test:template` creates, checks, builds and renders the starter, and
+  creates a plugin. The plugin's manifest is `Cargo.template.toml` here.
 - `plugins/watch/` — `sepal-watch`, the first plugin: the crate (notify
   pinned at 8.2.2: 9.0's FSEvents backend wakes twice a second while a watch
   is open) and its npm package (`watch()`), released together, by hand, at
@@ -157,12 +158,14 @@ at the size when a change adds crates or features.
   and the CLI refuses a calyx binary of another version than sepal's unless
   `SEPAL_HOST` is set (`test/cli.test.js`).
 - Releases are CI's: a commit on main whose version is not on npm is
-  released by `release.yml` (trusted publishing, no token), after its tests.
-  `pnpm release` (`scripts/release.js`) asks for one. `scripts/publish.js`
-  publishes the packed tarballs: order, waiting for tarballs to download,
-  skipping what is already up, dist-tags. `check-versions.js` keeps the
-  host crate at the packages' version, which `calyx --version` prints, and
-  with it the tag in the crate's docs.rs metadata.
+  released by `release.yml` (trusted publishing, no token), after its
+  tests: the `sepal` crate to crates.io, the tag, npm, the GitHub Release,
+  in that order. `pnpm release` (`scripts/release.js`) asks for one.
+  `scripts/publish.js` publishes the packed tarballs: order, waiting for
+  tarballs to download, skipping what is already up, dist-tags.
+  `check-versions.js` keeps the host crate at the packages' version, which
+  `calyx --version` prints, in its manifest and in the two tracked
+  lockfiles that name it (its own and `examples/native`'s).
 - `crates/host/` — the Rust host: crate `sepal`, binary `calyx`. Its API is
   `sepal::App` (`command.rs`: `App`, `Plugin`, `Call`, `Setup`, and the
   registry of commands; `events.rs`: `Events`, `emit()`), an app's own host with its commands and plugins;
@@ -601,8 +604,9 @@ at the size when a change adds crates or features.
   `sepal patch` (as are the changes in the other patched copies) and
   described in `crates/blitz-dom/PATCH.md`. Do not
   edit anything else there, and do not run `cargo fmt` on it.
-- **The `sepal` crate and `sepal-watch` are made for crates.io** (HANDOVER,
-  step 7; the first publish of each is Shivam's, by hand). What goes is
+- **The `sepal` crate and `sepal-watch` are on crates.io** (HANDOVER,
+  step 7): sepal is published by release.yml's `crates` job, sepal-watch by
+  hand, at its own version. What goes is
   `include` in each `Cargo.toml`, and the build may read nothing else: a
   file compiled in (`include_str!`) lives inside the crate, as `src/page.js`
   and `src/async-context.js` do, never in `packages/`. `tests/package.rs`
@@ -618,7 +622,16 @@ at the size when a change adds crates or features.
   to plugin authors: hide what is for the tests. `rust-version` and `RUST`
   in `vite/native.js` are one number, the newest any dependency asks for.
   **A version is spent once crates.io has it:** it can be yanked, never
-  replaced.
+  replaced. docs.rs cannot build the crate (it builds without the network,
+  so nothing can hand it the patched copies); do not add
+  `[package.metadata.docs.rs]` arguments again.
+- **No `Cargo.toml` in this repository may be anything cargo cannot
+  read.** An app's `native/` takes the patched crates from the repository
+  by tag, and cargo reads every `Cargo.toml` it finds in that checkout,
+  looking for them: the plugin template's, with `__NAME__` placeholders,
+  printed `error: extra comma in inline table` in every build of every
+  app on 0.3.0-alpha.0. It is `packages/create/plugin/Cargo.template.toml`
+  now, renamed by the create script (`template.test.js` checks).
 - **A build without the patched copies stops on purpose.** Each of the five
   patched crates has a marker: `links = "sepal-<crate>"` and a build script
   that prints `cargo:patched=<revision>` ("The marker" in its PATCH.md).
@@ -788,8 +801,12 @@ at the size when a change adds crates or features.
   removes the other compilers' that are unused for 30 days, and `sepal
   native clean` removes the cache. `SEPAL_CRATES=<repo>/crates`
   makes `native init` write path lines, for this repository's examples;
-  otherwise the lines name the tag `v<sepal's version>`, and another
-  release's tag stops dev and `bundle` (`sepal native update`).
+  otherwise `sepal` is crates.io's, pinned (`version = "=<sepal's
+  version>"`), and the five patched crates come from the tag
+  `v<version>`. Another release in either stops dev and `bundle` (`sepal
+  native update`, which also moves a `sepal` line by tag, as releases up
+  to 0.3.0-alpha.0 wrote it, to crates.io's: a plugin from crates.io names
+  crates.io's sepal, and the same crate by tag is another crate to Cargo).
 - **A file watch decides what a path became when JavaScript takes it,**
   against what the watch knows is there (`Known` in `plugins/watch`), not
   from the order of the OS's events. FSEvents' flags carry history: a write

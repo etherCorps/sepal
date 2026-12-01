@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+### An app's host takes `sepal` from crates.io
+
+- **`sepal native init` names crates.io's `sepal`, pinned to the release:**
+  `sepal = { version = "=<version>", features = ["screenshot"] }`. Sepal's
+  five patched crates still come from the release's tag. A plugin from
+  crates.io names the same `sepal`, so **`sepal add watch` works**, as does
+  any plugin published there. 0.3.0-alpha.0 took `sepal` from the
+  repository's tag, which to Cargo is another crate than crates.io's: a
+  build with a plugin from crates.io stopped on `expected Plugin, found
+  sepal::command::Plugin`.
+- **`sepal native update` moves a `native/` written by 0.3.0-alpha.0 or
+  before** to that line, together with the tag of its patched crates. Dev
+  and `bundle` ask for it, as after any upgrade of sepal: a `native/` whose
+  `sepal` or whose patched crates are another release's does not build.
+- **A plugin started with `pnpm create sepal --plugin` names `sepal` from
+  crates.io by a caret,** one 0.x line of it, in its crate and in its
+  package's peer range. Its README says what that means: each new minor of
+  sepal needs a release of the plugin.
+- **Every build of a `native/` printed `error: extra comma in inline
+  table`,** pointing at a `Cargo.toml` in cargo's checkout of the
+  repository, and went on. It was the plugin template's manifest, whose
+  placeholders are not TOML: cargo reads every `Cargo.toml` in a repository
+  it takes crates from. The template's has another name there now. An app
+  on 0.3.0-alpha.0 keeps the line: its patched crates come from that tag.
+- **The release publishes the `sepal` crate itself,** to crates.io before
+  the tag and npm, so that the crate exists when the `sepal` package that
+  names it does. The first version, 0.3.0-alpha.0, was published by hand.
+- **docs.rs has no page for the crate, and the manifest no longer asks for
+  one.** docs.rs builds a crate alone and without the network, so nothing
+  can hand it the patched crates; 0.3.0-alpha.0's attempt failed there.
+  The crate's documentation is the README's section on an app's own host.
+
 ## 0.3.0-alpha.0 (1 Dec 2026)
 
 ### Breaking: an app is a web build, loaded from index.html

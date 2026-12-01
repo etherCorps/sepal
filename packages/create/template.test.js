@@ -122,6 +122,30 @@ try {
 			console.log(`template: no built host for ${platform()}; skipped the render`);
 		}
 	}
+	// The plugin template, as someone outside this repository gets it: sepal
+	// from crates.io by a caret, in the crate and in the package's peer range,
+	// and the patched crates from the release's tag. Not built here: its
+	// `cargo test` is a build of the host.
+	{
+		const plugin = join(scratch, 'my-plugin');
+		const outside = { ...env };
+		delete outside.SEPAL_CRATES;
+		execFileSync('node', [join(create, 'package/index.js'), '--plugin', plugin], { cwd: scratch, env: outside, stdio: ['ignore', 'pipe', 'inherit'] });
+		const { version } = JSON.parse(readFileSync(join(create, 'package/package.json'), 'utf8'));
+		// The template's manifest has placeholders and is not TOML: under the
+		// name Cargo.toml, cargo reports it in every app that takes the
+		// patched crates from this repository.
+		assert(!existsSync(join(create, 'package/plugin/Cargo.toml')), 'the plugin template has a Cargo.toml that cargo will read');
+		const cargo = readFileSync(join(plugin, 'Cargo.toml'), 'utf8');
+		assert(cargo.includes(`sepal = { version = "${version}", default-features = false }`), `the plugin does not name sepal by a caret:\n${cargo}`);
+		assert(cargo.includes(`sepal = { version = "${version}", features = ["screenshot"] }`), 'the plugin’s tests do not name the same sepal');
+		const tagged = cargo.match(/^[\w-]+ = \{ git = "https:\/\/github\.com\/etherCorps\/sepal", tag = "v([^"]+)" \}$/gm) ?? [];
+		assert(tagged.length === 5 && tagged.every((line) => line.includes(`tag = "v${version}"`)), `the plugin's patch lines:\n${tagged.join('\n')}`);
+		assert(!/__[A-Z]+__/.test(cargo), 'a placeholder is left in the plugin’s Cargo.toml');
+		const pkg = JSON.parse(readFileSync(join(plugin, 'package.json'), 'utf8'));
+		assert(pkg.peerDependencies.sepal === `^${version}`, `the plugin's peer range is ${pkg.peerDependencies.sepal}`);
+		assert(readFileSync(join(plugin, 'README.md'), 'utf8').includes('fits one 0.x line'), 'the plugin’s README does not say what its range means');
+	}
 	console.log('template: ok');
 } finally {
 	rmSync(scratch, { recursive: true, force: true });

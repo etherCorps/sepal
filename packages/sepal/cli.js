@@ -139,7 +139,7 @@ async function native(args) {
 			if (!manifest) fail('sepal: there is no native/Cargo.toml here');
 			const changed = update_tag(manifest, VERSION);
 			console.log(
-				changed > 0 ? `sepal: native/Cargo.toml now builds from sepal v${VERSION} (${changed} lines)` : `sepal: native/Cargo.toml already builds from sepal v${VERSION}`
+				changed > 0 ? `sepal: native/Cargo.toml now builds from sepal v${VERSION} (${changed} ${changed === 1 ? 'line' : 'lines'})` : `sepal: native/Cargo.toml already builds from sepal v${VERSION}`
 			);
 			process.exit(0);
 		}
