@@ -945,10 +945,10 @@ How the permissions work:
     build: every update is another program, and its users are asked for
     their password, once per secret, after every update.
   - **Dev and the shipped app do not share secrets.** Dev keeps its own
-    under `<id>.dev`, and so does `sepal run`: on macOS both run from the
-    throwaway bundle in `node_modules/.sepal`, and the identity follows
-    the bundle, not the command. Only a bundle made by `sepal bundle` is
-    `<id>`, for secrets and notifications alike. The two are different programs to macOS, and with
+    under `<id>.dev`, and so do `sepal run` and `sepal screenshot`, on
+    every OS: what the `sepal` command runs from the project is dev's,
+    what ships is the app. Only a bundle made by `sepal bundle` (or a
+    host you start yourself on a build, `calyx dist`) is `<id>`. The two are different programs to macOS, and with
     one name a write from dev would put the shipped app's own secret
     behind a prompt. Log in again in dev.
   - **In dev nothing asks** while the host stays the same binary: the

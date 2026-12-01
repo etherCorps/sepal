@@ -198,7 +198,9 @@ switch (command) {
 	}
 	case 'run':
 		await own_host('dev');
-		start(bundled(calyx(), dist[0]), dist);
+		// `--dev`: what this command runs from the project is dev's (its
+		// secrets are `<id>.dev`), on every OS; what ships is the app.
+		start(bundled(calyx(), dist[0]), ['--dev', ...dist]);
 	case 'bundle': {
 		const manifest = await own_host('dist');
 		if (manifest === null) host(['--bundle', ...dist]);
@@ -215,7 +217,7 @@ switch (command) {
 	case 'screenshot':
 		if (!args[0]) fail(USAGE);
 		await own_host('dev');
-		host(['--screenshot', args[0], ...(args.length > 1 ? args.slice(1) : ['dist'])]);
+		host(['--dev', '--screenshot', args[0], ...(args.length > 1 ? args.slice(1) : ['dist'])]);
 	default:
 		fail(USAGE);
 }

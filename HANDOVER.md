@@ -2671,9 +2671,14 @@ Built as designed, with the answer to the click that starts the app
     list keeps). **Identity follows the bundle, not the command** (Shivam,
     1 Dec 2026): anything running from the throwaway bundle is
     `<id>.dev` for secrets as well as notifications, `sepal run`
-    included (`bundle::runs_from_dev`); only a bundle made by
-    `sepal bundle` is `<id>`. Without a bundle (Linux, an app with no
-    name) `--watch` alone decides, as before.
+    included; only a bundle made by `sepal bundle` is `<id>`. **Made
+    the same on every OS the same day**: what the CLI runs from the
+    project is dev's, what ships is the app. The `sepal` command says so
+    with `--dev` (`sepal run`, `sepal screenshot`; `mode` in `cli.rs`),
+    as `--watch` says it for dev, so Linux and an app with no name, which
+    have no bundle, follow the rule too. The host no longer looks at the
+    bundle it runs from for this (`runs_from_dev` is gone); dev's bundle
+    started by macOS with no arguments is still dev's.
   - **Started by macOS, dev's bundle runs the last build**: its
     Info.plist names the build directory (`SepalDevApp`, the canonical
     path, the same at every build, so the signature holds), and a launch

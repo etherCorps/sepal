@@ -693,8 +693,10 @@ at the size when a change adds crates or features.
   another build's item (-25244) even when both are signed with one
   identity, so `delete` falls back to the older `SecKeychainItemDelete`.
   Dev keeps its secrets under `<id>.dev` (`secrets::service`), apart from
-  the shipped app's, and so does anything else run from dev's bundle
-  (`sepal run`; `bundle::runs_from_dev`): identity follows the bundle. **Dev's throwaway bundle holds no page**
+  the shipped app's, and so does everything else the `sepal` command runs
+  from the project (`sepal run`, `sepal screenshot`: they pass `--dev`,
+  `mode` in `cli.rs`), on every OS: what the CLI runs from the project is
+  dev's, what ships is the app. **Dev's throwaway bundle holds no page**
   (`--bundle … --dev`, from `dev_window` and `sepal run`;
   `bundle_dev` in `bundle.rs`; its id is `<id>.dev`, and its Info.plist
   names the build directory, `SepalDevApp`, which it runs as dev when

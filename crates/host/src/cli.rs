@@ -51,7 +51,7 @@ pub(crate) fn run(
     hooks: Vec<Hooks>,
 ) -> Result<(), String> {
     let all = commands.clone();
-    const USAGE: &str = "usage: calyx [--watch | --screenshot out.png] <dist> [WIDTHxHEIGHT]\n       calyx --bundle <dist> [out-dir] [--sign <identity>] [--notarize <keychain-profile>] [--update-key <file>] [--update-notes <text>] [--licenses <file>]\n       calyx --compile <dist>\n       calyx --updater-keygen <private-key-file>\n       calyx --version";
+    const USAGE: &str = "usage: calyx [--dev] [--watch | --screenshot out.png] <dist> [WIDTHxHEIGHT]\n       calyx --bundle <dist> [out-dir] [--sign <identity>] [--notarize <keychain-profile>] [--update-key <file>] [--update-notes <text>] [--licenses <file>]\n       calyx --compile <dist>\n       calyx --updater-keygen <private-key-file>\n       calyx --version";
 
     // Launched from Finder or the Dock: no arguments, the app is inside the bundle.
     if args.is_empty()
@@ -102,17 +102,13 @@ pub(crate) fn run(
         return bundle(rest, &commands).and_then(|done| done.ok_or(USAGE.to_owned()));
     }
 
-    let (shot, watch, args) = match args {
-        [flag, out, rest @ ..] if flag == "--screenshot" => (Some(out), false, rest),
-        [flag, rest @ ..] if flag == "--watch" => (None, true, rest),
-        _ => (None, false, args),
-    };
+    let (dev, shot, watch, args) = mode(args);
     #[cfg(feature = "window")]
     if shot.is_none() {
         crate::window::start_fonts();
     }
     let (mut app, rest) = load(args, &commands)?.ok_or(USAGE)?;
-    app.dev = watch;
+    app.dev = dev;
     let permissions = app.manifest.permissions.clone();
     #[cfg(unix)]
     if watch {
@@ -139,6 +135,39 @@ pub(crate) fn run(
         }
     };
     with_plugins(hooks, &permissions, &all, Box::new(body))
+}
+
+/// How the app in `args` is to be run: for development, to a screenshot,
+/// with the reload, and the arguments left. `--dev` comes first and is the
+/// `sepal` command's, for everything it runs from a project (`sepal run`,
+/// `sepal screenshot`): what the CLI runs from the project is dev's, what
+/// ships is the app, on every OS. `--watch` says it too.
+fn mode(args: &[String]) -> (bool, Option<&String>, bool, &[String]) {
+    let (dev, args) = match args {
+        [flag, rest @ ..] if flag == "--dev" => (true, rest),
+        _ => (false, args),
+    };
+    match args {
+        [flag, out, rest @ ..] if flag == "--screenshot" => (dev, Some(out), false, rest),
+        [flag, rest @ ..] if flag == "--watch" => (true, None, true, rest),
+        _ => (dev, None, false, args),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_cli_says_what_is_devs() {
+    let args = |line: &str| -> Vec<String> { line.split(' ').map(str::to_owned).collect() };
+    let dev = |line: &str| mode(&args(line)).0;
+    assert!(!dev("dist"), "a bare host is the app");
+    assert!(!dev("--screenshot out.png dist"));
+    assert!(dev("--dev dist"), "sepal run");
+    assert!(dev("--dev --screenshot out.png dist"), "sepal screenshot");
+    assert!(dev("--watch dist"), "dev");
+    let line = args("--dev --screenshot out.png dist 64x64");
+    let (_, shot, watch, rest) = mode(&line);
+    assert_eq!((shot.map(String::as_str), watch), (Some("out.png"), false));
+    assert_eq!(rest, &line[3..]);
 }
 
 /// The app's settings live in its data directory, named by its id. Only

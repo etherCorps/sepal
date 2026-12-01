@@ -89,21 +89,6 @@ pub fn dev_app(contents: &Path) -> Option<PathBuf> {
     ))
 }
 
-/// Whether this process runs from dev's throwaway bundle: `vite build
-/// --watch`, `sepal run`, or macOS starting the bundle itself. Identity
-/// follows the bundle, not the command: all of them are `<id>.dev` to
-/// macOS, so their secrets are dev's too.
-pub fn runs_from_dev() -> bool {
-    static DEV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *DEV.get_or_init(|| {
-        cfg!(target_os = "macos")
-            && std::env::current_exe()
-                .ok()
-                .and_then(|exe| dev_app(exe.parent()?.parent()?))
-                .is_some()
-    })
-}
-
 fn build(
     dist: &Path,
     out: &Path,

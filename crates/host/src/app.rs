@@ -58,8 +58,9 @@ pub struct AppDir {
     /// The app bundle this process was started from, when it was. Only then
     /// can an update replace it.
     pub bundle: Option<PathBuf>,
-    /// Started for development (`--watch`): what the host leaves out of the
-    /// page is reported.
+    /// Run from the project (`--watch`, or `--dev` from `sepal run` and
+    /// `sepal screenshot`), not shipped: what the host leaves out of the
+    /// page is reported, and its secrets are dev's (`<id>.dev`).
     pub dev: bool,
     /// The app's own commands and its plugins' (`sepal::App`), for the page
     /// and the stem. None in the prebuilt calyx.
