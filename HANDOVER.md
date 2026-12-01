@@ -2217,6 +2217,18 @@ Built as designed:
   40-49 against 42-48 ms), and the other stages agree within 0.5 ms. The
   read could move to the font thread, which runs while the event loop is
   made; not done for 0.7 ms.
+- **Done on 1 Dec (branch `settings`, its own commit):** the locales are
+  read once per process and kept (`os::locales`, a `OnceLock`), and a
+  window reads them on the font thread, which `start_fonts` starts from
+  `main` and `run` joins before the document, so before the engine. The
+  document and the stem then take the kept list; headless paths read at
+  their first use, as before. Probed the same way (10 launches each,
+  alternating, this commit against the one before it): engine made to
+  ready 0.86 ms before, 0.16 ms after (0.16-0.17 in every launch), and
+  the font thread still ends before the event loop is made (the join
+  waits 0.01 ms, median, both ways). First frame 243.77 against 243.78
+  ms from exec: no difference to see, as 0.7 ms in 244 would be. A
+  change of language is seen at the next launch.
 - **Size:** the release host on darwin-arm64 went from 18,983,200 to
   18,983,344 bytes (+144). The code grew by about 9 KB (`__text` +8,384,
   `__cstring` +388, `__const` +216), which the `__TEXT` segment's padding

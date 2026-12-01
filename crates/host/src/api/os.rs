@@ -9,8 +9,18 @@ use super::{Api, denied};
 
 /// The user's preferred locales, in order, as BCP 47 tags (`en-IN`); never
 /// empty, so `navigator.language` and `info().locale` always have one.
+///
+/// Read once per process: the first read asks the system for the
+/// preferences (0.7 ms in a window, a few without AppKit), and every
+/// runtime needs them before its first script. A window has it done on the
+/// font thread (`window::start_fonts`), off the main thread; anything else
+/// reads at its first use. A change of language is seen at the next
+/// launch, as apps on macOS do.
 pub fn locales() -> Vec<String> {
-    usable(sys_locale::get_locales())
+    static LOCALES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LOCALES
+        .get_or_init(|| usable(sys_locale::get_locales()))
+        .clone()
 }
 
 /// Language tags only. On Linux sys-locale reads `LANG` and the `LC_*`

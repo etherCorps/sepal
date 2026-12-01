@@ -679,7 +679,9 @@ at the size when a change adds crates or features.
   is the host's, right after the window is made (`Host::can_create_surfaces`,
   with a waker of its own): blitz-shell's own waits for `ResumeReady`, which
   comes only after AppKit's pass to show the window.
-- **Start-up runs on three threads.** `window::start_fonts` lists the
+- **Start-up runs on three threads.** `window::start_fonts` reads the
+  user's locales (once per process, kept in `os::locales`: every
+  runtime's `navigator` needs them before its first script) and lists the
   system's fonts (and asks for the Han fallback list) on a thread from
   `main`, while `run` makes the event loop; `VelloHybridWindowRenderer::prepare`
   (anyrender patch 12) makes the GPU device and the pipelines on another.
