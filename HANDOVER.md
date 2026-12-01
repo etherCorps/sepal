@@ -3077,6 +3077,7 @@ In the `test` job, on Linux, after the tests (PR A):
 
 ```yaml
       - name: The crates package and build as crates.io will have them
+        if: runner.os == 'Linux'
         run: |
           node scripts/crate-config.js > "$RUNNER_TEMP/patches.toml"
           cargo package --manifest-path crates/host/Cargo.toml \
@@ -3087,7 +3088,8 @@ In the `test` job, on Linux, after the tests (PR A):
 ```
 
 (`scripts/crate-config.js` prints the five `[patch.crates-io]` path
-lines for this checkout, absolute; ten lines.)
+lines for this checkout, absolute; ten lines. The job's timeout went
+from 30 to 45 minutes for the second build.)
 
 A job of its own, before npm's, so that the crate exists when the npm
 package that names it does:
@@ -3206,6 +3208,67 @@ by tag.
    update` and the plugin template on the version line, with the
    template README's sentence about one 0.x line; the `crates` job with
    `cargo publish --no-verify`, and `publish` waiting for it.
+
+##### PR A, as built (1 Dec 2026, #32)
+
+- **`cargo package` passes for both crates, in the repository, from a
+  clean tree,** on this Mac (cargo 1.95):
+
+  ```sh
+  node scripts/crate-config.js > /tmp/sepal-patches.toml
+  cargo package --manifest-path crates/host/Cargo.toml \
+    --config /tmp/sepal-patches.toml --target-dir /tmp/sepal-package
+  cargo package --manifest-path plugins/watch/Cargo.toml \
+    --config /tmp/sepal-patches.toml \
+    --config "patch.crates-io.sepal.path=\"$PWD/crates/host\"" \
+    --target-dir /tmp/sepal-package
+  ```
+
+  sepal: "Packaged 43 files, 683.2KiB (192.4KiB compressed)", verified
+  in 1 min 36 s with the guard satisfied; `sepal-0.2.0-alpha.0.crate` is
+  197,011 bytes. sepal-watch: "Packaged 7 files, 113.0KiB (32.0KiB
+  compressed)", verified in 35 s on the same target directory; 32,771
+  bytes. Its packaged manifest names `sepal` by `version =
+  "0.2.0-alpha.0"` alone; sepal's has no `[patch]` and no
+  dev-dependency. Without the config file sepal's stops at the guard,
+  in 1 min 28 s: "sepal is not built against this release's patched
+  copies of blitz-dom, rquickjs-sys, anyrender_vello_hybrid, vello_gpu,
+  wgpu-hal", the five lines, "failed to verify package tarball".
+- **`rust-version` is 1.95, not the 1.91 the design had.** `cargo
+  metadata` over the whole tree: oo7 0.7 (the keychain on Linux, step 6)
+  declares 1.95; everything else is at 1.91 (the Blitz crates) or below.
+  So since #30 a Linux build of the host has needed 1.95 while the
+  `sepal` command checked for 1.91. Both are 1.95 now, on every OS: one
+  number, and `tests/package.rs` compares them. A Mac with Rust 1.91 to
+  1.94 is now told to update where it used to build. Say if the command
+  should ask for 1.95 on Linux only; the manifest can hold one number.
+- **`cargo package --list` resolves the dependencies** to write the
+  package's `Cargo.lock`, which needs the registry's index: with an empty
+  cargo home and `--offline` it fails. `--exclude-lockfile` lists without
+  resolving, so that is what `tests/package.rs` runs: no network, and no
+  registry needed.
+- **`--config` takes no inline tables** ("sets a value to an inline
+  table, which is not accepted"), so the docs.rs attempt is two arguments
+  a crate, `patch.crates-io.<crate>.git=…` and `.tag=…`: twenty lines in
+  `Cargo.toml`. `pnpm release` moves the tag in them and
+  `check-versions.js` holds them to the version.
+- **`plugins/watch/Cargo.lock` is ignored by git:** packaging or building
+  the plugin on its own writes one, and a library keeps none.
+- **`async-context.js` is still type-checked**, from its new place:
+  `packages/sepal/tsconfig.host.json`, run by the package's `check`.
+- **Both mutations of the package test were tried:** `/LICENSE` out of
+  `include` fails `each_package_holds_what_its_include_names`; an
+  `include_str!("../tests/package.rs")` in `src/lib.rs` fails
+  `a_packaged_file_reads_nothing_outside_its_package`.
+- **The tag step moved before npm's in this PR,** not with the `crates`
+  job in PR B: it does not depend on the crate, and the release from
+  PR A then runs the new order once before a job is added in front of it.
+- **Tests, macOS:** `pnpm test` passes, 250 host tests on QuickJS (246
+  and the four in `tests/package.rs`), and 242 on V8.
+- **Not run:** release.yml's new step and the moved tag step (no release
+  and no dry run was started; the two `cargo package` lines are the ones
+  above, with `$RUNNER_TEMP` for `/tmp`); `cargo package` on Linux; the
+  docs.rs attempt, which only a publish can try.
 
 ##### Decided (Shivam, 1 Dec 2026)
 

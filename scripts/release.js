@@ -101,9 +101,9 @@ export const CRATE = /^(\[package\]\nname = "sepal"\nversion = ")([^"]+)(")/m;
 export const LOCKED = /^(\[\[package\]\]\nname = "sepal"\nversion = ")([^"]+)(")/m;
 const PACKAGE = /^(\s*"version": ")([^"]+)(")/m;
 /** The tag docs.rs is told to take the patched crates from (`[package.metadata.docs.rs]`). */
-export const DOCS_TAG = /(\.tag="v)([^"]+)(")/g;
+const DOCS_TAG = /(\.tag="v)([^"]+)(")/g;
 /** A plugin crate's requirement on sepal, next to its path. */
-export const REQUIRED = /^(sepal = \{ path = "[^"]+", version = ")([^"]+)(")/m;
+const REQUIRED = /^(sepal = \{ path = "[^"]+", version = ")([^"]+)(")/m;
 /** The crates here that name sepal by a requirement: released by hand, at versions of their own. */
 const PLUGINS = ['plugins/watch/Cargo.toml'];
 
