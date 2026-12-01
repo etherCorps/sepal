@@ -2651,28 +2651,60 @@ Built as designed, with the answer to the click that starts the app
     whole, or with an identity, and run directly as dev runs it, it is
     known to macOS. So #30's unsigned dev bundle could not notify.
   - **Dev's bundle is therefore signed again, and holds no page**
-    (`--dev` in place of `--unsigned`; `without_the_page`): the host,
-    `Info.plist` and the icon, with two empty files as Sepal's mark. Its
+    (`--dev` in place of `--unsigned`; `bundle_dev`): the host,
+    `Info.plist` and the icon, with a stub `app.json` and page as Sepal's
+    mark. Its
     signature is the same from one build of the app to the next
     (`devs_bundle_is_the_same_program_whatever_the_page` compares the
     code-directory hashes), which is what the keychain needed, and it is
     signed, which is what notifications need. With `SEPAL_SIGN` it is
     signed with that identity, plainly: no hardened runtime, no
     timestamp.
+  - **Dev's bundle has the id `<id>.dev`** (review of #31), as dev's
+    keychain items have. With the app's id, dev and an installed copy
+    shared one notification permission and macOS could start either for
+    a click. Nothing in the host reads the bundle's id: the data
+    directory, the settings and the secrets' name come from `app.json`.
+    What does follow the bundle's id is macOS's own: the notification
+    permission, and, signed with an identity, the keychain's idea of the
+    program (the identifier is part of the requirement an item's access
+    list keeps). **Identity follows the bundle, not the command** (Shivam,
+    1 Dec 2026): anything running from the throwaway bundle is
+    `<id>.dev` for secrets as well as notifications, `sepal run`
+    included (`bundle::runs_from_dev`); only a bundle made by
+    `sepal bundle` is `<id>`. Without a bundle (Linux, an app with no
+    name) `--watch` alone decides, as before.
+  - **Started by macOS, dev's bundle runs the last build**: its
+    Info.plist names the build directory (`SepalDevApp`, the canonical
+    path, the same at every build, so the signature holds), and a launch
+    without arguments loads it as dev, without the reload
+    (`bundle::dev_app`, `cli.rs`). So a click in Notification Centre
+    after dev quit starts the app as dev left it, and `onClick` hears it.
+    With the directory gone, the bundle's own page says it is dev's
+    bundle and where the build was.
   - An error from `requestAuthorization` is passed on ("macOS did not
     ask the user about this app's notifications: …") instead of reading
     as the user's refusal.
-- **Not seen on macOS: a notification on screen, and a click.** The
-  permission prompt came up and nobody was there to answer it (the probe
-  was stopped after a few seconds, which macOS recorded as "denied" for
-  `dev.sepal.notify-probe`; it is in System Settings, Notifications, as
-  "Notify Probe", to remove by hand). What ran on macOS: the permission
-  state (`default`, then `denied`), the refusals above, `notify`
-  rejecting when denied, the delegate being set at launch without harm.
-  What did not: `addNotificationRequest`, the delegate's two methods,
-  `data` through `userInfo`, and a click starting the app. That needs a
-  person at the Mac once: allow the prompt, click the notification, quit
-  the app, click one in Notification Centre.
+- **Seen on macOS, by hand with Shivam** (1 Dec 2026, macOS 27,
+  `examples/desktop`, which has the buttons for it; both bundles signed
+  ad hoc):
+  - Dev (`com.example.desktop-apis.dev`): the prompt came on the first
+    `notify()`; refused, `notify()` rejected with "the user has turned
+    this app's notifications off". Allowed in System Settings,
+    `permission()` said `granted` without a restart, a notification
+    showed, and a click on it while the app ran reached `onClick` with
+    its `{ id, data }`.
+  - Dev had quit, and a click on an entry in Notification Centre started
+    dev's bundle (no arguments), which ran the last build; `onClick`
+    heard that click with the `data` the earlier run gave.
+  - Turned off in System Settings: `permission()` said `denied` and
+    `notify()` rejected with the message.
+  - A bundle made by `sepal bundle` (`com.example.desktop-apis`) was
+    asked on its own (`default`, then `granted`); after it quit, a click
+    in Notification Centre started it, and `onClick` got the click with
+    its data.
+  - Not looked at: the banner's title, body and icon were not read back,
+    and a bundle signed with an identity was not tried.
 - **Linux, in the container** against a test server on a session bus
   (a Python `org.freedesktop.Notifications` that takes `Notify` and
   clicks the last one when told): the notification arrives with the

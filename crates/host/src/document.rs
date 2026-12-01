@@ -321,7 +321,7 @@ impl SvelteDocument {
             .with_folder(resources.folder().clone())
             .with_commands(app.commands.clone())
             .named(app.manifest.name.as_deref())
-            .in_dev(app.dev);
+            .in_dev(app.dev || crate::bundle::runs_from_dev());
         Self::create(app, config, Some(resources), updater, api, hold_host_calls)
     }
 

@@ -19,8 +19,9 @@ export function permission() {
 
 /**
  * Ask the user, where the system asks and they have not answered yet;
- * settles with their answer. `notify()` asks too, the first time: call
- * this to choose the moment.
+ * settles with their answer. `notify()` asks too, the first time, and
+ * does not settle while the prompt is unanswered: call this to choose the
+ * moment.
  * @returns {Promise<Permission>}
  */
 export function requestPermission() {
@@ -33,7 +34,8 @@ export function requestPermission() {
  * (`{ issue: 12 }`), since the id is only good for this run of the app.
  * @param {{ title: string, body?: string, data?: unknown }} notification
  * @returns {Promise<string>} its id; rejects when the user has turned the
- *   app's notifications off, or there is nothing to show them
+ *   app's notifications off, or there is nothing to show them. On macOS
+ *   the first call asks the user, and waits for the answer
  */
 export function notify(notification) {
 	return host_call('notifications.notify', notification);

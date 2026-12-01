@@ -945,7 +945,10 @@ How the permissions work:
     build: every update is another program, and its users are asked for
     their password, once per secret, after every update.
   - **Dev and the shipped app do not share secrets.** Dev keeps its own
-    under `<id>.dev`. The two are different programs to macOS, and with
+    under `<id>.dev`, and so does `sepal run`: on macOS both run from the
+    throwaway bundle in `node_modules/.sepal`, and the identity follows
+    the bundle, not the command. Only a bundle made by `sepal bundle` is
+    `<id>`, for secrets and notifications alike. The two are different programs to macOS, and with
     one name a write from dev would put the shipped app's own secret
     behind a prompt. Log in again in dev.
   - **In dev nothing asks** while the host stays the same binary: the
@@ -983,13 +986,25 @@ How the permissions work:
     runtime that showed the notification (the page or the server code),
     or to every listener once that one has gone.
   - **macOS asks the user**, the first time the app notifies, or when
-    `requestPermission()` says. `permission()` is the answer so far, and
+    `requestPermission()` says. **`notify()` does not settle while that
+    prompt is unanswered**, and the prompt can sit in a corner of the
+    screen for as long as the user likes: call `requestPermission()` at
+    a moment of the app's choosing, and `notify()` afterwards.
+    `permission()` is the answer so far, and
     a `notify()` the user has turned off rejects and says so, instead of
     nothing showing. The app has to run from a bundle (dev, `sepal run`
     and `sepal bundle` make one; a bare `calyx dist` is refused), and not
     from a folder under `/tmp`: macOS does not look for apps there, and
-    refuses without asking. Each dev app shows up under its own name in
-    System Settings, Notifications.
+    refuses without asking.
+  - **Dev is its own app to macOS**: dev's bundle has the id `<id>.dev`,
+    as its secrets do, so it is allowed or refused apart from an
+    installed copy, and a click on one's notification never starts the
+    other. It is listed under the app's name in System Settings,
+    Notifications, next to the installed one. Started by macOS (a click
+    in Notification Centre after dev quit, a double click in
+    `node_modules/.sepal`), dev's bundle runs the last build in the
+    project's build directory, without the reload; with that directory
+    gone, it shows a page that says what it is.
   - **Linux** uses the desktop's notification server
     (`org.freedesktop.Notifications`), or the portal inside Flatpak, on
     the session bus the host opens at first use. Nothing asks, so

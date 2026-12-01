@@ -7,6 +7,7 @@
 	import { readText, writeText } from 'sepal/clipboard';
 	import { confirm, open as openDialog, save } from 'sepal/dialog';
 	import { dir, readTextFile, writeTextFile } from 'sepal/fs';
+	import { notify, onClick, permission, requestPermission } from 'sepal/notifications';
 	import { open } from 'sepal/shell';
 	import { isMaximized, maximize, minimize, setTitle, unmaximize } from 'sepal/window';
 
@@ -14,6 +15,7 @@
 
 	let output = $state('Press a button.');
 	let saves = $state(0);
+	let notified = 0;
 
 	/** Run something and show what came back, or why it was refused. */
 	async function run(label: string, action: () => Promise<unknown>) {
@@ -78,8 +80,27 @@
 				await (maximized ? unmaximize() : maximize());
 				return maximized ? 'restored' : 'maximised';
 			}
+		],
+		['allowed', 'may it notify?', () => permission()],
+		// Asks at a moment the app chooses; notify() would ask too, and wait.
+		['ask', 'ask to notify', () => requestPermission()],
+		[
+			'notify',
+			'notify',
+			async () => {
+				const n = ++notified;
+				// `data` comes back with the click, in a later run of the app too.
+				return `shown as ${await notify({ title: `Notification ${n}`, body: 'Click it.', data: { n } })}`;
+			}
 		]
 	];
+
+	// At start: the click that started the app is the first one heard.
+	onMount(() =>
+		onClick(({ id, data }) => {
+			output = `clicked: ${JSON.stringify({ id, data })}`;
+		})
+	);
 
 	// Built with VITE_AUTO=<button id> the app presses that button by itself at
 	// launch. scripts and manual checks use it to exercise a real window.

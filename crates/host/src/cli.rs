@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::{env, fs};
 
 use crate::app::AppDir;
-use crate::bundle::{LICENSES, add_licenses, bundle_macos, find_licenses};
+use crate::bundle::{LICENSES, add_licenses, bundle_dev, bundle_macos, dev_app, find_licenses};
 use crate::command::{Commands, Hooks, with_plugins};
 use crate::updater;
 
@@ -59,12 +59,18 @@ pub(crate) fn run(
     {
         #[cfg(feature = "window")]
         crate::window::start_fonts();
-        let mut app = AppDir::load(&resources, commands)?;
-        // Resources -> Contents -> Name.app
-        app.bundle = resources
-            .parent()
-            .and_then(Path::parent)
-            .map(Path::to_owned);
+        // Dev's bundle, started by macOS (a notification's click after dev
+        // quit, a double click): it holds no page, and runs the last build
+        // where dev left it, as dev, without the reload. Its own page says
+        // so when that build is gone.
+        let contents = resources.parent().unwrap_or(&resources);
+        let built = dev_app(contents).filter(|dist| dist.join("index.html").is_file());
+        let mut app = AppDir::load(built.as_deref().unwrap_or(&resources), commands)?;
+        match built {
+            Some(_) => app.dev = true,
+            // Resources -> Contents -> Name.app
+            None => app.bundle = contents.parent().map(Path::to_owned),
+        }
         let permissions = app.manifest.permissions.clone();
         keep_settings(&app);
         return with_plugins(hooks, &permissions, &all, Box::new(|| window(app, None)));
@@ -222,10 +228,10 @@ fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, Strin
             host.display()
         ));
     }
-    let bundle = bundle_macos(dist, &out, &host, commands.clone())?;
-    if dev {
-        without_the_page(&bundle)?;
-    }
+    let bundle = match dev {
+        true => bundle_dev(dist, &out, &host, commands.clone())?,
+        false => bundle_macos(dist, &out, &host, commands.clone())?,
+    };
     // Before signing: the signature seals it with the rest.
     if !dev && !add_licenses(&bundle, &host, notices.as_deref())? {
         eprintln!(
@@ -328,37 +334,6 @@ fn sign(bundle: &Path, identity: Option<&str>, dev: bool) -> Result<(), String> 
             .args(["--sign", identity.unwrap_or("-")])
             .arg(bundle),
     )
-}
-
-/// Take the page out of dev's bundle, which only gives the host its name,
-/// its Dock icon and its place with macOS: dev loads the app from its build
-/// directory. What a signature covers is then the same from one build of
-/// the app to the next, and so is the program macOS sees: the keychain
-/// asks before another program reads a secret, and the user allows
-/// notifications per program. With the page inside, every build was a new
-/// one. The two files stay, empty, as the mark of a bundle Sepal made
-/// (`bundle_macos` replaces no other).
-fn without_the_page(bundle: &Path) -> Result<(), String> {
-    let resources = bundle.join("Contents/Resources");
-    let failed = |error: std::io::Error| format!("cannot write {}: {error}", resources.display());
-    for entry in std::fs::read_dir(&resources).map_err(failed)? {
-        let entry = entry.map_err(failed)?;
-        if entry.file_name() == "AppIcon.icns" {
-            continue;
-        }
-        let path = entry.path();
-        if path.is_dir() {
-            std::fs::remove_dir_all(&path).map_err(failed)?;
-        } else {
-            std::fs::remove_file(&path).map_err(failed)?;
-        }
-    }
-    std::fs::write(resources.join("app.json"), "{}\n").map_err(failed)?;
-    std::fs::write(
-        resources.join("index.html"),
-        "<!-- dev's bundle: the app is loaded from its build directory -->\n",
-    )
-    .map_err(failed)
 }
 
 /// Send the signed bundle to Apple, wait for the verdict, and staple the

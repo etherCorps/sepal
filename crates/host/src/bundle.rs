@@ -46,6 +46,71 @@ pub fn bundle_macos(
     host: &Path,
     commands: Arc<Commands>,
 ) -> Result<PathBuf, String> {
+    build(dist, out, host, commands, false)
+}
+
+/// Dev's throwaway bundle, which gives the host its name, its Dock icon
+/// and its place with macOS, and holds no page: dev loads the app from its
+/// build directory. What a signature covers is then the same from one
+/// build of the app to the next, and so is the program macOS sees: the
+/// keychain asks before another program reads a secret, and the user
+/// allows notifications per program. With the page inside, every build
+/// was a new one.
+///
+/// Its id is `<id>.dev`, as dev's keychain items are kept: with the
+/// shipped app's id, dev and an installed copy shared one notification
+/// permission, and macOS started either for a click. Its Info.plist names
+/// the build directory (`DEV_APP`), the same path at every build, which
+/// is what the bundle loads when macOS starts it on its own (`dev_app`).
+pub fn bundle_dev(
+    dist: &Path,
+    out: &Path,
+    host: &Path,
+    commands: Arc<Commands>,
+) -> Result<PathBuf, String> {
+    build(dist, out, host, commands, true)
+}
+
+/// The Info.plist key of a dev bundle: the build directory it runs.
+const DEV_APP: &str = "SepalDevApp";
+
+/// The build directory a dev bundle runs, from the Info.plist in
+/// `contents`. `None` in any other bundle.
+pub fn dev_app(contents: &Path) -> Option<PathBuf> {
+    let plist = fs::read_to_string(contents.join("Info.plist")).ok()?;
+    let (_, rest) = plist.split_once(&format!("<key>{DEV_APP}</key>"))?;
+    let (_, rest) = rest.split_once("<string>")?;
+    let (path, _) = rest.split_once("</string>")?;
+    // The reverse of `xml_escape`, `&amp;` last.
+    Some(PathBuf::from(
+        path.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    ))
+}
+
+/// Whether this process runs from dev's throwaway bundle: `vite build
+/// --watch`, `sepal run`, or macOS starting the bundle itself. Identity
+/// follows the bundle, not the command: all of them are `<id>.dev` to
+/// macOS, so their secrets are dev's too.
+pub fn runs_from_dev() -> bool {
+    static DEV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DEV.get_or_init(|| {
+        cfg!(target_os = "macos")
+            && std::env::current_exe()
+                .ok()
+                .and_then(|exe| dev_app(exe.parent()?.parent()?))
+                .is_some()
+    })
+}
+
+fn build(
+    dist: &Path,
+    out: &Path,
+    host: &Path,
+    commands: Arc<Commands>,
+    dev: bool,
+) -> Result<PathBuf, String> {
     // Loading the app first means a broken manifest or icon fails here, not on launch.
     let manifest = AppDir::load(dist, commands)?.manifest;
 
@@ -89,10 +154,28 @@ pub fn bundle_macos(
 
     let macos = contents.join("MacOS");
     io(fs::create_dir_all(&macos), &macos)?;
-    copy_dir(dist, &resources)?;
-    // Compiled again by this binary, which is the one the bundle runs: the
-    // dist's bytecode may be another calyx's, and would load as JavaScript.
-    crate::js::compile_folder(&resources)?;
+    let dev_dist = match dev {
+        true => Some(io(dist.canonicalize(), dist)?),
+        false => None,
+    };
+    if let Some(dist) = &dev_dist {
+        // What shows when the build directory is gone, and the mark of a
+        // bundle Sepal made (the check above). The same at every build.
+        io(fs::create_dir_all(&resources), &resources)?;
+        let manifest = serde_json::json!({ "name": name }).to_string();
+        io(fs::write(resources.join("app.json"), manifest), &resources)?;
+        let page = format!(
+            "<!doctype html>\n<title>{name}</title>\n<body style=\"font: 14px system-ui; padding: 24px\">\n<h1 style=\"font-size: 18px\">This is dev's bundle of {name}</h1>\n<p>It runs the build in {dist}, which is not there now. Start dev again (<code>vite build --watch</code>).</p>\n</body>\n",
+            name = xml_escape(name),
+            dist = xml_escape(&dist.display().to_string()),
+        );
+        io(fs::write(resources.join("index.html"), page), &resources)?;
+    } else {
+        copy_dir(dist, &resources)?;
+        // Compiled again by this binary, which is the one the bundle runs: the
+        // dist's bytecode may be another calyx's, and would load as JavaScript.
+        crate::js::compile_folder(&resources)?;
+    }
     // `fs::copy` keeps the executable bit and the linker's ad-hoc signature.
     io(fs::copy(host, macos.join(name)), host)?;
 
@@ -106,8 +189,13 @@ pub fn bundle_macos(
     };
 
     let plist = contents.join("Info.plist");
+    let dev_dist = dev_dist.map(|dist| dist.display().to_string());
+    let id = if dev { format!("{id}.dev") } else { id };
     io(
-        fs::write(&plist, info_plist(name, &id, version, icon_file)),
+        fs::write(
+            &plist,
+            info_plist(name, &id, version, icon_file, dev_dist.as_deref()),
+        ),
         &plist,
     )?;
     Ok(bundle)
@@ -184,7 +272,13 @@ pub fn icns(icon: &Icon) -> Result<Vec<u8>, String> {
     Ok(file)
 }
 
-fn info_plist(name: &str, id: &str, version: &str, icon_file: Option<&str>) -> String {
+fn info_plist(
+    name: &str,
+    id: &str,
+    version: &str,
+    icon_file: Option<&str>,
+    dev_app: Option<&str>,
+) -> String {
     let mut keys = vec![
         ("CFBundleName", name),
         ("CFBundleDisplayName", name),
@@ -198,6 +292,9 @@ fn info_plist(name: &str, id: &str, version: &str, icon_file: Option<&str>) -> S
     ];
     if let Some(icon_file) = icon_file {
         keys.push(("CFBundleIconFile", icon_file));
+    }
+    if let Some(dev_app) = dev_app {
+        keys.push((DEV_APP, dev_app));
     }
 
     let mut plist = String::from(

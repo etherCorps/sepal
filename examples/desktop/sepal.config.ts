@@ -17,6 +17,8 @@ export default defineConfig({
 		dialog: true,
 		clipboard: true,
 		open: true,
-		window: true
+		window: true,
+		// macOS asks the user; dev is asked apart from the installed app.
+		notifications: true
 	}
 });

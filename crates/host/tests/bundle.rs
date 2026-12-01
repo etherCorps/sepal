@@ -413,7 +413,21 @@ fn devs_bundle_is_the_same_program_whatever_the_page() {
         "no page inside"
     );
     assert!(bundle.join("Contents/Resources/AppIcon.icns").is_file());
+    // Its own id, and the build it runs when macOS starts it on its own.
+    let contents = bundle.join("Contents");
+    let plist = fs::read_to_string(contents.join("Info.plist")).unwrap();
+    assert!(
+        plist.contains("<string>com.example.counter.dev</string>"),
+        "{plist}"
+    );
+    assert_eq!(
+        sepal::bundle::dev_app(&contents),
+        Some(dist.canonicalize().unwrap())
+    );
+    let page = fs::read_to_string(contents.join("Resources/index.html")).unwrap();
+    assert!(page.contains("This is dev's bundle of Counter"), "{page}");
     let shipped = cdhash(&[]).0;
+    assert_eq!(sepal::bundle::dev_app(&contents), None, "to ship: none");
 
     let page = dist.join("index.html");
     fs::write(

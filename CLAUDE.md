@@ -693,9 +693,12 @@ at the size when a change adds crates or features.
   another build's item (-25244) even when both are signed with one
   identity, so `delete` falls back to the older `SecKeychainItemDelete`.
   Dev keeps its secrets under `<id>.dev` (`secrets::service`), apart from
-  the shipped app's. **Dev's throwaway bundle holds no page**
+  the shipped app's, and so does anything else run from dev's bundle
+  (`sepal run`; `bundle::runs_from_dev`): identity follows the bundle. **Dev's throwaway bundle holds no page**
   (`--bundle … --dev`, from `dev_window` and `sepal run`;
-  `without_the_page` in `cli.rs`): signed with the page inside, even ad
+  `bundle_dev` in `bundle.rs`; its id is `<id>.dev`, and its Info.plist
+  names the build directory, `SepalDevApp`, which it runs as dev when
+  macOS starts it without arguments): signed with the page inside, even ad
   hoc, every build of the app was another program to macOS, prompted
   again by the keychain. It has to be signed all the same: macOS will not
   ask about notifications for an unsigned bundle. Without the page its
