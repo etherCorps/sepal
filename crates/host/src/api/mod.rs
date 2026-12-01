@@ -245,19 +245,6 @@ pub struct Api {
     /// aimed at. Weak: each is its runtime's.
     page_events: OnceLock<Weak<Sink>>,
     stem_events: OnceLock<Weak<Sink>>,
-    /// Which `Api` this is, for the programs its runtimes start
-    /// (`process::Children`): they end with it.
-    #[cfg_attr(not(unix), allow(dead_code))]
-    owner: u64,
-}
-
-/// The programs this app's runtimes started go with them: a dev reload
-/// makes a new `Api`, and the window closing drops the last one.
-impl Drop for Api {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        self.commands.children().abandon(self.owner);
-    }
 }
 
 impl Api {
@@ -277,10 +264,6 @@ impl Api {
             commands: Arc::default(),
             page_events: OnceLock::new(),
             stem_events: OnceLock::new(),
-            owner: {
-                static NEXT: AtomicU64 = AtomicU64::new(1);
-                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            },
         }
     }
 
@@ -488,7 +471,7 @@ impl Api {
                     Some(self.events_of(from_stem)),
                     None,
                 );
-                let caller = process::Caller::new(self, events);
+                let caller = process::Caller::new(self, self.events_of(from_stem), events);
                 Ok(Box::new(move || process::call(&caller, &action, &args)))
             }
             "os" => {

@@ -12,8 +12,9 @@
 //! Bytes into an empty buffer send one `process.output` signal to the
 //! runtime that spawned the child, and `process.read` takes what there is.
 //!
-//! A child is the runtime's that spawned it, and leads a process group of
-//! its own: when the runtime goes, or the app quits, the group is killed.
+//! A child is the runtime's that spawned it, the page's or the stem's, and
+//! leads a process group of its own: when that runtime goes
+//! (`Sink::when_gone`), or the app quits, the group is killed.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -22,12 +23,12 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use serde_json::{Value, json};
 
 use super::{Api, Scope, denied};
-use crate::events::{Emitted, Events};
+use crate::events::{Emitted, Events, Sink};
 
 /// How much of one pipe's output waits for JavaScript before the pipe stops
 /// being read: the stem's window size.
@@ -35,7 +36,7 @@ pub const BUFFER: usize = 256 * 1024;
 
 /// Programs that run whatever they are given: a list that names one allows
 /// anything, as `true` does. Warned about, not refused.
-pub const SHELLS: [&str; 18] = [
+pub const SHELLS: [&str; 21] = [
     "sh",
     "bash",
     "zsh",
@@ -54,6 +55,9 @@ pub const SHELLS: [&str; 18] = [
     "perl",
     "ruby",
     "node",
+    "bun",
+    "deno",
+    "npx",
 ];
 
 /// The `PATH` an app gets when it is not started from a shell: launchd's on
@@ -155,6 +159,29 @@ fn own_folders() -> Vec<PathBuf> {
 fn executable(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+        && !asks_to_install(path)
+}
+
+/// Whether `path` is one of Apple's stand-ins with nothing behind it. On
+/// macOS `/usr/bin/git`, `python3`, `make`, `clang` and some seventy more
+/// are one file under many names (hard links), which runs the real tool
+/// from the developer folder. Without Xcode or the Command Line Tools it
+/// only asks to install them: there, but not the program. Told apart
+/// without running anything: the same file as `/usr/bin/git`, and no
+/// developer folder (where `xcode-select` points, Xcode, or the tools').
+fn asks_to_install(path: &Path) -> bool {
+    if !cfg!(target_os = "macos") || path.parent() != Some(Path::new("/usr/bin")) {
+        return false;
+    }
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(file), Ok(git)) = (path.metadata(), Path::new("/usr/bin/git").metadata()) else {
+        return false;
+    };
+    let stand_in = file.nlink() > 1 && file.ino() == git.ino() && file.dev() == git.dev();
+    stand_in
+        && !(std::fs::read_link("/var/db/xcode_select_link").is_ok_and(|tools| tools.is_dir())
+            || Path::new("/Applications/Xcode.app/Contents/Developer").is_dir()
+            || Path::new("/Library/Developer/CommandLineTools/usr/bin").is_dir())
 }
 
 /// The file that runs for `program`, a name or an absolute path, looked for
@@ -185,8 +212,18 @@ fn not_found(program: &str, listed: bool, folders: &[PathBuf]) -> String {
     } else {
         ""
     };
+    // Apple's stand-in is passed over: say so, or `/usr/bin` in the list
+    // below reads as a mistake.
+    let name = program.rsplit('/').next().unwrap_or(program);
+    let tools = if asks_to_install(&Path::new("/usr/bin").join(name)) {
+        format!(
+            ". /usr/bin/{name} is Apple's stand-in for a tool of the Command Line Tools, which are not installed: `xcode-select --install` installs them"
+        )
+    } else {
+        String::new()
+    };
     if program.contains('/') {
-        return format!("`{program}` {listed}is not an executable file");
+        return format!("`{program}` {listed}is not an executable file{tools}");
     }
     let home = home();
     // The folders are the app's `PATH` first, each once.
@@ -215,7 +252,7 @@ fn not_found(program: &str, listed: bool, folders: &[PathBuf]) -> String {
         "An app started from the desktop"
     };
     format!(
-        "`{program}` {listed}was not found. Looked in: {looked}. {launcher} does not get the PATH your shell profile sets: install the program in one of these folders, or list its absolute path"
+        "`{program}` {listed}was not found. Looked in: {looked}. {launcher} does not get the PATH your shell profile sets: install the program in one of these folders, or list its absolute path{tools}"
     )
 }
 
@@ -315,14 +352,17 @@ pub struct Children {
 #[derive(Default)]
 struct Table {
     by_id: HashMap<u64, Arc<Running>>,
+    /// The runtimes with children, whose end is waited for: one
+    /// `when_gone` each, however many programs it runs.
+    runtimes: std::collections::HashSet<usize>,
     /// The app is quitting: nothing more starts.
     closed: bool,
 }
 
 struct Running {
     id: u64,
-    /// The `Api` whose runtime spawned it.
-    owner: u64,
+    /// The runtime that spawned it: its sink's address.
+    owner: usize,
     /// The child's pid, and its group's id. Ours to signal until the child
     /// is reaped (`State::exit`), which keeps the number from being reused.
     pid: i32,
@@ -355,11 +395,22 @@ impl Running {
     /// Tell the runtime once that there is something to take. Counted only
     /// when it was queued: unheard, the next bytes try again.
     fn signal(&self, state: &mut State) {
-        if !state.signalled && !state.gone {
-            state.signalled = self
-                .events
-                .emit("process.output", &json!({ "id": self.id }))
-                == Emitted::Sent;
+        if state.signalled || state.gone {
+            return;
+        }
+        match self
+            .events
+            .emit("process.output", &json!({ "id": self.id }))
+        {
+            Emitted::Sent => state.signalled = true,
+            // Its runtime has gone, and nobody will take this: the child
+            // ends here, as `abandon` would end it.
+            Emitted::Gone => {
+                state.gone = true;
+                self.kill(state, libc::SIGKILL);
+                self.room.notify_all();
+            }
+            _ => {}
         }
     }
 
@@ -412,9 +463,10 @@ impl Running {
 }
 
 impl Children {
-    /// Kill the children the runtimes of the `Api` `owner` spawned.
-    pub(crate) fn abandon(&self, owner: u64) {
+    /// Kill the children the runtime `owner` spawned: it has gone.
+    fn abandon(&self, owner: usize) {
         let mut table = self.running.lock().unwrap();
+        table.runtimes.remove(&owner);
         table.by_id.retain(|_, running| {
             if running.owner == owner {
                 running.abandon();
@@ -441,7 +493,7 @@ impl Children {
             .ok_or_else(|| "this process has ended".to_owned())
     }
 
-    fn spawn(&self, by: &Caller, args: &Value) -> Result<Value, String> {
+    fn spawn(self: &Arc<Self>, by: &Caller, args: &Value) -> Result<Value, String> {
         let program = args["program"].as_str().unwrap_or_default();
         let folders = own_folders();
         let path =
@@ -478,9 +530,22 @@ impl Children {
             // whole: `npm run` and a script's own children too.
             .process_group(0);
 
+        // Held to the end: were this the last reference, dropping it with
+        // the table locked would end the runtime's children from in here.
+        let runtime = by
+            .runtime
+            .upgrade()
+            .ok_or("the runtime that asked for the program has gone")?;
+        let owner = Arc::as_ptr(&runtime) as usize;
         let mut table = self.running.lock().unwrap();
         if table.closed {
             return Err("the app is quitting".into());
+        }
+        if table.runtimes.insert(owner) {
+            // Not a weak reference: the last runtime's end is the app's,
+            // and these children have to outlive the `Api` by that much.
+            let children = self.clone();
+            runtime.when_gone(move || children.abandon(owner));
         }
         let mut child = command
             .spawn()
@@ -488,7 +553,7 @@ impl Children {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let running = Arc::new(Running {
             id,
-            owner: by.owner,
+            owner,
             pid: child.id() as i32,
             events: by.events.clone(),
             state: Mutex::default(),
@@ -606,12 +671,11 @@ fn take_text(pipe: &mut Pipe) -> String {
     text
 }
 
-/// Who makes a `process.*` call. Not the `Api` itself: a call that waits
-/// (a write the child does not read) would keep it alive, and its end is
-/// what kills the child.
+/// Who makes a `process.*` call: a runtime, not the `Api`, which the page
+/// and the stem share and which outlives a page whose stem stays.
 pub(super) struct Caller {
     children: Arc<Children>,
-    owner: u64,
+    runtime: Weak<Sink>,
     /// The runtime's events, for a child's signal.
     events: Events,
     /// The key is a list, not `true`: said when a program is not found.
@@ -619,10 +683,10 @@ pub(super) struct Caller {
 }
 
 impl Caller {
-    pub(super) fn new(api: &Api, events: Events) -> Self {
+    pub(super) fn new(api: &Api, runtime: Weak<Sink>, events: Events) -> Self {
         Self {
             children: api.commands.children().clone(),
-            owner: api.owner,
+            runtime,
             events,
             listed: matches!(api.permissions.process, Scope::Some(_)),
         }
@@ -724,8 +788,32 @@ mod tests {
         assert_eq!(take_text(&mut pipe), "a\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}");
     }
 
+    /// Apple's stand-ins are one file under many names; with the tools
+    /// installed, as on any machine that builds this, they are the tools.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apples_stand_ins_count_when_the_tools_are_installed() {
+        use std::os::unix::fs::MetadataExt;
+        let (git, make) = ("/usr/bin/git", "/usr/bin/make");
+        let inode = |path: &str| Path::new(path).metadata().unwrap().ino();
+        assert_eq!(
+            inode(git),
+            inode(make),
+            "no longer one file: see asks_to_install"
+        );
+        assert_ne!(inode(git), inode("/usr/bin/env"));
+        assert!(!asks_to_install(Path::new(git)));
+        assert!(!asks_to_install(Path::new("/usr/bin/env")));
+        assert_eq!(
+            find("git", &[PathBuf::from("/usr/bin")]),
+            Some(PathBuf::from(git))
+        );
+    }
+
     #[test]
     fn the_shells_are_known_by_name_and_version() {
+        assert_eq!(runner("npx"), Some("npx"));
+        assert_eq!(runner("/opt/homebrew/bin/bun"), Some("bun"));
         assert_eq!(runner("/bin/sh"), Some("sh"));
         assert_eq!(runner("python3.12"), Some("python"));
         assert_eq!(runner("node"), Some("node"));

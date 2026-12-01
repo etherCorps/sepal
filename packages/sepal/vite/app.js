@@ -83,7 +83,7 @@ export function manifest(options, root, static_dir) {
  * Programs that run whatever they are given (`SHELLS` in
  * crates/host/src/api/process.rs).
  */
-const SHELLS = ['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'osascript', 'powershell', 'pwsh', 'cmd', 'env', 'xargs', 'python', 'perl', 'ruby', 'node'];
+const SHELLS = ['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'osascript', 'powershell', 'pwsh', 'cmd', 'env', 'xargs', 'python', 'perl', 'ruby', 'node', 'bun', 'deno', 'npx'];
 
 /**
  * What to say about `permissions.process` when it allows running anything:

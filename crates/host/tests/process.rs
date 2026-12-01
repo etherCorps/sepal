@@ -235,6 +235,28 @@ fn ten_megabytes_arrive_whole_and_in_order() {
     assert!(seen["most"].as_u64().unwrap() <= bound, "{seen}");
 }
 
+/// A listener given to `spawn()` is there before the first read: nothing
+/// a quick program writes is missed, however late the caller gets on.
+#[test]
+fn output_given_to_spawn_misses_nothing() {
+    let mut doc = app_with(listed(&["/bin/echo"]));
+    let heard = run(
+        &mut doc,
+        "(async () => {
+            let heard = '';
+            const child = await __api.process.spawn('/bin/echo', ['at once'], {
+                onOutput: (output) => (heard += output.stdout)
+            });
+            await child.exit;
+            // Added after the end: there is nothing left for it.
+            let late = '';
+            child.onOutput((output) => (late += output.stdout));
+            return { heard, late };
+        })()",
+    );
+    assert_eq!(heard, json!({ "heard": "at once\n", "late": "" }));
+}
+
 /// `run()` keeps 1 MB and ends a program that writes more.
 #[test]
 fn run_stops_at_a_megabyte() {

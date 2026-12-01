@@ -102,8 +102,9 @@ export default defineConfig({
 	assert.deepEqual(process_warnings({ process: ['git', '/usr/local/bin/ffmpeg'] }), []);
 	assert.deepEqual(process_warnings({}), []);
 	assert.match(process_warnings({ process: true })[0], /can run any program/);
-	const shells = process_warnings({ process: ['git', 'bash', '/usr/bin/python3.12', 'nodemon'] });
+	const shells = process_warnings({ process: ['git', 'bash', '/usr/bin/python3.12', 'nodemon', 'denoland'] });
 	assert.equal(shells.length, 2);
+	assert.equal(process_warnings({ process: ['bun', 'deno', 'npx'] }).length, 3);
 	assert.match(shells[0], /lists `bash`: bash runs whatever it is given/);
 	assert.match(shells[1], /lists `\/usr\/bin\/python3\.12`: python runs/);
 	assert.equal(manifest({ app: { name: 'Notes', icon: undefined }, permissions: { process: ['sh'] } }, scratch, '')?.warnings.length, 1);

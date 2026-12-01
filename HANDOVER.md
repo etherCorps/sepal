@@ -2370,19 +2370,41 @@ macOS and Linux (`cfg(unix)`); elsewhere the calls do not exist yet.
   locked and signals once more: `read` answers `exit` (`code`, `signal`)
   with the last output, and forgets the child. Text is UTF-8, a character
   cut by a read kept for the next.
-- **Lifetime:** a child is its `Api`'s. Dropping the `Api` (a dev
-  reload, the window closing) sends `SIGKILL` to its children's groups;
-  `with_plugins` does the same for every child left, after the
-  teardowns. `kill()` signals the group (`SIGTERM`, or `SIGKILL`,
+- **Lifetime:** a child is its runtime's (changed on 1 Dec, below). When
+  the runtime's `Sink` is dropped (a dev reload, the window closing, the
+  stem stopping) its children's groups get `SIGKILL`; `with_plugins`
+  does the same for every child left, after the teardowns. `kill()` signals the group (`SIGTERM`, or `SIGKILL`,
   `SIGINT`, `SIGHUP`, `SIGQUIT`). The pid stays the child's until both
   pipes ended and it is reaped, so a signal never reaches a group that
   took the number later. What a child left running in its group after it
   exited and closed its pipes is not tracked.
 - **Found while building:** a `write` the child never reads waits on its
   worker thread; with the `Arc<Api>` in that closure the `Api` was never
-  dropped and the child never killed. `process.*` work holds a `Caller`
-  (the children, the owner, the events) instead
+  dropped and the child never killed
   (`a_child_that_never_reads_its_input_goes_too`).
+- **After review (1 Dec):**
+  - **A page's children end with the page.** They were the `Api`'s,
+    which the page and the stem share: in a `background: true` app the
+    window closed, the stem kept the `Api`, and the page's child waited
+    on a full buffer until quit. Now a child is its runtime's:
+    `Sink::when_gone` runs when the runtime's sink is dropped and kills
+    that runtime's children (`Children::abandon`, by the sink's
+    address). An `emit` that answers `Gone` kills the child too, as asked,
+    but it is not what does the work: a child waiting on a full buffer
+    emits nothing, and neither does a silent one.
+    `a_pages_programs_end_with_the_page_while_the_stem_stays` has a
+    child, its own child, and a `yes` that fills its buffer, against a
+    program of the stem's that goes on.
+  - **Apple's stand-ins** are passed over when no developer tools are
+    installed (`asks_to_install`): the same file as `/usr/bin/git` (the
+    stand-ins are hard links of one file, 78 names on macOS 27), and no
+    developer folder (`/var/db/xcode_select_link`'s target, Xcode's, the
+    Command Line Tools'). Nothing is run. `which()` then answers `null`
+    or the next folder's, and the not-found message says so. Not checked
+    on a Mac without the tools: this one has Xcode.
+  - `spawn()` takes `onOutput`, added before the first read; `run()` uses
+    it. `bun`, `deno` and `npx` are warned about. Docs: output is text, a
+    bundle's working folder is `/`.
 - **JavaScript** (`sepal/process`): `spawn` (a `Child`: `pid`,
   `onOutput`, `write`, `close`, `kill`, `exit`), `run` (to the end, 1 MB,
   the child killed past it) and `which`. One read at a time per child; a
@@ -2392,10 +2414,13 @@ macOS and Linux (`cfg(unix)`); elsewhere the calls do not exist yet.
 - **Not done:** a host that is killed outright (`SIGKILL`, a crash)
   leaves its children running; nothing on macOS ends them without a
   watcher process. Windows.
+- **Not done:** a silent child of a runtime whose sink is never dropped
+  (a stem left stuck) lasts until quit.
 - **Size:** the release host on darwin-arm64 went from 19,033,008
   (`settings`' head) to 19,082,736 bytes (+49,728, three 16 KB pages of
   `__TEXT`): `__text` +48,932, `__cstring` +1,564, `__const` +880. Over
-  the 40 KB estimated.
+  the 40 KB estimated. With the review's changes 19,099,280
+  (+66,272 in all, a fourth page).
 - **Tests:** `tests/process.rs` (arguments as given, exit codes, `cwd`
   and `env`, the list as written, `which`, the not-found message, the
   child's `PATH`, input, `kill`; 10.9 MB in order through the buffer, no

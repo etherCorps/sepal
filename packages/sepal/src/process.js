@@ -8,15 +8,21 @@ import { host_call, listen } from './host-call.js';
 
 /** @typedef {{ code: number | null, signal: string | null }} Exit how it ended: its exit code, or the signal that ended it */
 /** @typedef {{ stdout: string, stderr: string }} Output */
-/** @typedef {{ cwd?: string, env?: Record<string, string> }} Options the folder it runs in, and variables added to the app's own */
+/**
+ * @typedef {object} Options
+ * @property {string} [cwd] the folder it runs in. A bundled app's own is `/`: give one.
+ * @property {Record<string, string>} [env] variables added to the app's own
+ * @property {(output: Output) => void} [onOutput]
+ *   hears what it writes from the first byte on; `child.onOutput` adds more
+ */
 /** @typedef {'SIGTERM' | 'SIGKILL' | 'SIGINT' | 'SIGHUP' | 'SIGQUIT'} Signal */
 /**
  * @typedef {object} Child
  * @property {number} pid
  * @property {(listener: (output: Output) => void) => () => void} onOutput
- *   hear what it writes, as text, as it comes; returns what stops it. Add
- *   it right after `spawn()` resolves: output taken while nobody listens
- *   is dropped.
+ *   hear what it writes, as text, as it comes; returns what stops it. To
+ *   miss nothing, give `onOutput` to `spawn()`: what is taken while nobody
+ *   listens is dropped.
  * @property {(data: string) => Promise<void>} write to its input
  * @property {() => Promise<void>} close end its input
  * @property {(signal?: Signal) => Promise<void>} kill
@@ -46,6 +52,9 @@ const RUN_LIMIT = 1 << 20;
  * A child that writes more than 256 KB nobody takes waits, as it would on
  * a terminal nobody reads.
  *
+ * Output is text (UTF-8). A program that writes binary data to its output
+ * comes out damaged: have it write to a file, and read that.
+ *
  * @param {string} program
  * @param {string[]} [args]
  * @param {Options} [options]
@@ -61,6 +70,7 @@ export async function spawn(program, args = [], options = {}) {
 	const { id, pid } = await host_call('process.spawn', { program, args, cwd: options.cwd, env: options.env });
 	/** @type {Set<(output: Output) => void>} */
 	const listeners = new Set();
+	if (options.onOutput) listeners.add(options.onOutput);
 	/** @type {(exit: Exit) => void} */
 	let ended = () => {};
 	const exit = /** @type {Promise<Exit>} */ (new Promise((resolve) => (ended = resolve)));
@@ -122,17 +132,19 @@ export async function spawn(program, args = [], options = {}) {
  * @returns {Promise<Exit & Output>} rejects past 1 MB of output (the program is killed)
  */
 export async function run(program, args = [], options = {}) {
-	const child = await spawn(program, args, options);
 	let stdout = '';
 	let stderr = '';
 	let over = false;
-	child.onOutput((output) => {
-		if (over) return;
-		stdout += output.stdout;
-		stderr += output.stderr;
-		if (stdout.length + stderr.length > RUN_LIMIT) {
-			over = true;
-			child.kill('SIGKILL').catch(() => {});
+	const child = await spawn(program, args, {
+		...options,
+		onOutput(output) {
+			if (over) return;
+			stdout += output.stdout;
+			stderr += output.stderr;
+			if (stdout.length + stderr.length > RUN_LIMIT) {
+				over = true;
+				child.kill('SIGKILL').catch(() => {});
+			}
 		}
 	});
 	child.close().catch(() => {});
