@@ -1,6 +1,6 @@
 [package]
 name = "sepal"
-version = "0.2.0-alpha.0"
+version = "0.3.0-alpha.0"
 edition = "2024"
 # The newest any dependency asks for: oo7, the keychain on Linux. The
 # `sepal` command checks for the same release before it builds a `native/`
@@ -30,15 +30,15 @@ include = ["/src", "/build.rs", "/examples/drive.rs", "/README.md", "/LICENSE"]
 features = ["screenshot"]
 cargo-args = [
     "--config", 'patch.crates-io.blitz-dom.git="https://github.com/etherCorps/sepal"',
-    "--config", 'patch.crates-io.blitz-dom.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.blitz-dom.tag="v0.3.0-alpha.0"',
     "--config", 'patch.crates-io.anyrender_vello_hybrid.git="https://github.com/etherCorps/sepal"',
-    "--config", 'patch.crates-io.anyrender_vello_hybrid.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.anyrender_vello_hybrid.tag="v0.3.0-alpha.0"',
     "--config", 'patch.crates-io.vello_gpu.git="https://github.com/etherCorps/sepal"',
-    "--config", 'patch.crates-io.vello_gpu.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.vello_gpu.tag="v0.3.0-alpha.0"',
     "--config", 'patch.crates-io.wgpu-hal.git="https://github.com/etherCorps/sepal"',
-    "--config", 'patch.crates-io.wgpu-hal.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.wgpu-hal.tag="v0.3.0-alpha.0"',
     "--config", 'patch.crates-io.rquickjs-sys.git="https://github.com/etherCorps/sepal"',
-    "--config", 'patch.crates-io.rquickjs-sys.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.rquickjs-sys.tag="v0.3.0-alpha.0"',
 ]
 
 [dependencies]

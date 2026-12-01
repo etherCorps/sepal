@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-alpha.0 (1 Dec 2026)
 
 ### Breaking: an app is a web build, loaded from index.html
 

@@ -18,7 +18,7 @@ include = ["/src", "/README.md", "/LICENSE"]
 # the app's pin chooses, and a plugin pinned to another exact version would
 # stop the build. One 0.x line of sepal: `pnpm release` moves this when a
 # release leaves it, and says that this crate needs a release then.
-sepal = { path = "../../crates/host", version = "0.2.0-alpha.0", default-features = false }
+sepal = { path = "../../crates/host", version = "0.3.0-alpha.0", default-features = false }
 # Pinned below 9: 9.0's FSEvents backend wakes the process twice a second
 # while a watch is open (RUNLOOP_STOP_RECHECK_SECONDS), against Sepal's rule
 # of no wake-ups while idle. 8.2 sleeps until FSEvents has something. Never
