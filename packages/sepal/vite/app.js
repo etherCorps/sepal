@@ -104,6 +104,17 @@ export function process_warnings(permissions) {
 }
 
 /**
+ * The flags for dev's throwaway bundle: `--dev`, which leaves the page out
+ * of it and signs it for this Mac, with the app's identity when
+ * `SEPAL_SIGN` names one. Its signature is then the same from one build
+ * of the app to the next, and so is the program the keychain and the
+ * notification settings know.
+ */
+export function dev_bundle_flags() {
+	return process.env.SEPAL_SIGN ? ['--dev', '--sign', process.env.SEPAL_SIGN] : ['--dev'];
+}
+
+/**
  * The app's window in dev. The first call opens it; every later one reloads
  * it in place. Returns a function to call after each successful build.
  *
@@ -130,7 +141,7 @@ export function dev_window(project) {
 		// from, so in dev the host runs out of a throwaway one. It still
 		// loads the app from the build directory, not from the copy inside the bundle.
 		if (process.platform === 'darwin' && name) {
-			const made = spawnSync(bin, ['--bundle', out_dir, resolve(root, 'node_modules/.sepal'), '--unsigned'], {
+			const made = spawnSync(bin, ['--bundle', out_dir, resolve(root, 'node_modules/.sepal'), ...dev_bundle_flags()], {
 				encoding: 'utf8'
 			});
 			if (made.status === 0) {

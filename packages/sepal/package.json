@@ -57,6 +57,10 @@
       "types": "./types/clipboard.d.ts",
       "default": "./src/clipboard.js"
     },
+    "./notifications": {
+      "types": "./types/notifications.d.ts",
+      "default": "./src/notifications.js"
+    },
     "./os": {
       "types": "./types/os.d.ts",
       "default": "./src/os.js"

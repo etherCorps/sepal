@@ -10,6 +10,7 @@ import { info } from 'sepal/os';
 import * as settings from 'sepal/settings';
 import { run, spawn, which } from 'sepal/process';
 import { getSecret } from 'sepal/secrets';
+import { notify, onClick } from 'sepal/notifications';
 import { invoke, on } from 'sepal/native';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -19,6 +20,9 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 // The events stream waits for this before its second event.
 let release = () => {};
+// What `/api/notify` hears of clicks.
+let hearing: (() => void) | null = null;
+const clicks: unknown[] = [];
 let fired = 0;
 let cancelled = 0;
 // How many chunks of /api/big its source has been asked for.
@@ -54,6 +58,7 @@ async function refusals() {
 	await attempt('settings', () => settings.get('theme'));
 	await attempt('process', () => which('sh'));
 	await attempt('secrets', () => getSecret('token'));
+	await attempt('notifications', () => notify({ title: 'refused' }));
 	await attempt('network', () => fetch('https://example.com/'));
 	await attempt('node:fs', () => import(/* @vite-ignore */ 'node:' + 'fs'));
 	await attempt('page module', () => import(/* @vite-ignore */ 'http://app.localhost/' + 'hello.txt'));
@@ -117,6 +122,14 @@ serve(async (request) => {
 			});
 		case '/api/storage':
 			return Response.json((globalThis as any).__sb.stores.get(url.searchParams.get('key')) ?? null);
+		case '/api/notify': {
+			// `{ title, data }`: show it from the stem, and remember the
+			// clicks the stem hears for `/api/clicks`.
+			if (!hearing) hearing = onClick((click) => clicks.push(click));
+			return Response.json({ id: await notify(await request.json()) });
+		}
+		case '/api/clicks':
+			return Response.json(clicks);
 		case '/api/process': {
 			// `{ program, args, keep }`: run it to its end, or with `keep`
 			// start it and answer with its pid, leaving it to the stem.

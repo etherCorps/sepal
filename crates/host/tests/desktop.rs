@@ -781,6 +781,12 @@ fn everything_is_refused_without_permission() {
         ("__api.process.run('sh', ['-c', 'true'])", "process"),
         #[cfg(unix)]
         ("__api.process.which('sh')", "process"),
+        ("__api.notifications.permission()", "notifications"),
+        ("__api.notifications.requestPermission()", "notifications"),
+        (
+            "__api.notifications.notify({ title: 'x' })",
+            "notifications",
+        ),
         ("__api.secrets.getSecret('token')", "secrets"),
         ("__api.secrets.setSecret('token', 'x')", "secrets"),
         ("__api.secrets.deleteSecret('token')", "secrets"),
@@ -1138,6 +1144,160 @@ fn secrets_round_trip_in_a_real_keychain() {
         assert_eq!(run(&mut doc, &call), "null", "{key}");
     }
     assert_eq!(run(&mut doc, "__api.secrets.getSecret('token')"), "null");
+}
+
+/// What is wrong with a call is said before the system is asked. No test
+/// shows a notification: a valid `notify` is only made where a test server
+/// stands in for the desktop's (`notifications_on_a_session_bus`).
+#[test]
+fn notifications_are_checked_before_the_system() {
+    let mut doc = app_with(Permissions {
+        notifications: true,
+        ..Default::default()
+    });
+    for (call, says) in [
+        (
+            "__api.notifications.notify({})",
+            "notifications.notify: bad arguments: expected { title, body?, data? }",
+        ),
+        (
+            "__api.notifications.notify({ title: '' })",
+            "notifications.notify: bad arguments",
+        ),
+        (
+            "__api.notifications.notify({ title: 'x', body: 5 })",
+            "`body` must be a string",
+        ),
+        (
+            "__api.notifications.notify({ title: 'x', data: 'y'.repeat(4096) })",
+            "the notification's data is 4098 bytes of JSON, over the limit of 4096 (4 KB)",
+        ),
+    ] {
+        let result = run(&mut doc, call);
+        assert!(
+            result.starts_with("ERROR:") && result.contains(says),
+            "{call}: {result}"
+        );
+    }
+    // A test binary is not an app in a bundle, which macOS needs to know
+    // whose notifications these are: said, before anything is asked.
+    if cfg!(target_os = "macos") {
+        for call in [
+            "__api.notifications.permission()",
+            "__api.notifications.notify({ title: 'never shown' })",
+        ] {
+            let result = run(&mut doc, call);
+            assert!(
+                result.contains("notifications need the app to run from a bundle"),
+                "{call}: {result}"
+            );
+        }
+    }
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            run(&mut doc, "__api.notifications.permission()"),
+            r#""granted""#
+        );
+    }
+}
+
+/// The desktop's notification server, stood in for by a test one
+/// (`SEPAL_TEST_NOTIFICATIONS=1` in the Linux container, where
+/// `dev.sepal.Test.ClickLast` clicks the last notification), or absent
+/// (`=none`): what is shown, and where its click goes.
+#[cfg(target_os = "linux")]
+#[test]
+fn notifications_on_a_session_bus() {
+    let Some(how) = std::env::var_os("SEPAL_TEST_NOTIFICATIONS") else {
+        return;
+    };
+    let mut doc = app_with(Permissions {
+        notifications: true,
+        ..Default::default()
+    });
+    if how == "none" {
+        let result = run(
+            &mut doc,
+            "__api.notifications.notify({ title: 'nobody shows this' })",
+        );
+        assert!(
+            result
+                .contains("there is nothing to show notifications: no notification server answers"),
+            "{result}"
+        );
+        return;
+    }
+    let click_last = || {
+        let clicked = std::process::Command::new("dbus-send")
+            .args([
+                "--session",
+                "--print-reply",
+                "--dest=org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "dev.sepal.Test.ClickLast",
+            ])
+            .output()
+            .unwrap();
+        assert!(clicked.status.success(), "{clicked:?}");
+    };
+    let heard = |doc: &mut SvelteDocument, count: usize| -> Value {
+        let started = Instant::now();
+        loop {
+            doc.settle();
+            let clicks: Value = serde_json::from_str(
+                &doc.js()
+                    .eval_string("JSON.stringify(globalThis.clicks)")
+                    .unwrap(),
+            )
+            .unwrap();
+            if clicks
+                .as_array()
+                .is_some_and(|clicks| clicks.len() >= count)
+            {
+                return clicks;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "no click arrived: {clicks}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    // Shown, and its click comes back with the data it was given.
+    run(
+        &mut doc,
+        "(globalThis.clicks = [], globalThis.off = __api.notifications.onClick((click) => clicks.push(click)), 1)",
+    );
+    let first = run(
+        &mut doc,
+        "__api.notifications.notify({ title: 'Build done', body: '3 warnings', data: { build: 42 } })",
+    );
+    let first: String = serde_json::from_str(&first).unwrap();
+    click_last();
+    assert_eq!(
+        heard(&mut doc, 1),
+        json!([{ "id": first, "data": { "build": 42 } }])
+    );
+
+    // Nobody listens: the click is held, and the next listener's first.
+    run(&mut doc, "(off(), 1)");
+    doc.wait(0.02);
+    let second = run(&mut doc, "__api.notifications.notify({ title: 'Held' })");
+    let second: String = serde_json::from_str(&second).unwrap();
+    click_last();
+    std::thread::sleep(Duration::from_millis(200));
+    doc.settle();
+    assert_eq!(
+        heard(&mut doc, 1).as_array().unwrap().len(),
+        1,
+        "not heard yet"
+    );
+    run(
+        &mut doc,
+        "(globalThis.off = __api.notifications.onClick((click) => clicks.push(click)), 1)",
+    );
+    assert_eq!(heard(&mut doc, 2)[1], json!({ "id": second, "data": null }));
 }
 
 #[test]

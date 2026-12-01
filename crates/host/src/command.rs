@@ -32,10 +32,10 @@ use crate::app::AppDir;
 use crate::events::{Events, Hub, Sink};
 use crate::settings::{Settings, Store};
 
-/// Keys the host will read itself once its next APIs land (HANDOVER,
-/// "The prebuilt additions"). No plugin may take one, so that adding them
-/// breaks no app. Each moves to `BUILT_IN` as its API lands.
-const RESERVED: [&str; 1] = ["notifications"];
+/// Keys the host will read itself once its next APIs land. No plugin may
+/// take one, so that adding them breaks no app. Each moves to `BUILT_IN`
+/// as its API lands; step 6's all have.
+const RESERVED: [&str; 0] = [];
 
 /// What a command gets besides its argument.
 pub struct Call {
@@ -167,6 +167,9 @@ pub struct Commands {
     /// app's end reaches them all.
     #[cfg(unix)]
     children: Arc<crate::api::process::Children>,
+    /// Where a notification's click goes, and the clicks that wait for a
+    /// first listener.
+    clicks: Arc<crate::api::notifications::Clicks>,
 }
 
 impl Commands {
@@ -178,6 +181,10 @@ impl Commands {
     /// The permission keys the plugins claim.
     pub fn plugins(&self) -> &[&'static str] {
         &self.plugins
+    }
+
+    pub(crate) fn clicks(&self) -> &Arc<crate::api::notifications::Clicks> {
+        &self.clicks
     }
 
     pub(crate) fn hub(&self) -> &Arc<Hub> {

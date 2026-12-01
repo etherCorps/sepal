@@ -168,16 +168,17 @@ fn compile(dist: &Path) -> Result<(), String> {
 
 /// `--bundle <dist> [out-dir] [--sign <identity>] [--notarize <profile>]
 /// [--update-key <file>] [--update-notes <text>] [--licenses <file>]`, or
-/// `--unsigned` for dev's throwaway bundle. `None` if `<dist>` is missing.
+/// `--dev [--sign <identity>]` for dev's throwaway bundle. `None` if
+/// `<dist>` is missing.
 fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, String> {
     let (mut positional, mut identity, mut profile) = (Vec::new(), None, None);
     let (mut update_key, mut update_notes, mut licenses) = (None, None, None);
-    let mut unsigned = false;
+    let mut dev = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--sign" => identity = Some(args.next().ok_or("--sign needs a signing identity")?),
-            "--unsigned" => unsigned = true,
+            "--dev" => dev = true,
             "--update-key" => {
                 update_key = Some(args.next().ok_or("--update-key needs a private key file")?)
             }
@@ -198,8 +199,8 @@ fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, Strin
     let Some(dist) = positional.first().map(Path::new) else {
         return Ok(None);
     };
-    if unsigned && identity.is_some() {
-        return Err("--unsigned and --sign are one or the other".into());
+    if dev && profile.is_some() {
+        return Err("--dev makes a bundle for this machine: it is not notarised".into());
     }
     if profile.is_some() && identity.is_none() {
         return Err(
@@ -215,28 +216,24 @@ fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, Strin
     // A signed bundle is for others: it does not leave without the notices.
     // Checked before anything is written.
     let notices = find_licenses(&host, licenses);
-    if notices.is_none() && identity.is_some() {
+    if notices.is_none() && identity.is_some() && !dev {
         return Err(format!(
             "no {LICENSES} next to {}, and a signed bundle is for others: the licences of the crates in the binary ask for their notices to travel with it. Pass --licenses <file>",
             host.display()
         ));
     }
     let bundle = bundle_macos(dist, &out, &host, commands.clone())?;
+    if dev {
+        without_the_page(&bundle)?;
+    }
     // Before signing: the signature seals it with the rest.
-    if !add_licenses(&bundle, &host, notices.as_deref())? {
+    if !dev && !add_licenses(&bundle, &host, notices.as_deref())? {
         eprintln!(
             "calyx: no {LICENSES} next to {}, so the bundle ships without the third-party notices; pass --licenses <file>",
             host.display()
         );
     }
-    // Dev's bundle, which only gives the host its name and Dock icon,
-    // stays as it is: signed as a whole, even ad hoc, its signature would
-    // cover the page's files, and every build of the app would be another
-    // program to the keychain, asked again for the secrets it stored.
-    // Unsigned, the program is the host binary, whatever it loads.
-    if !unsigned {
-        sign(&bundle, identity.map(String::as_str))?;
-    }
+    sign(&bundle, identity.map(String::as_str), dev)?;
     if let Some(profile) = profile {
         notarize(&bundle, profile)?;
     }
@@ -316,11 +313,14 @@ fn tool(command: &mut std::process::Command) -> Result<(), String> {
 /// it. With a "Developer ID Application" identity the app can be notarised
 /// and then opens on other Macs; that needs the hardened runtime and a
 /// timestamp, which is what the extra flags are.
+///
+/// Dev's bundle is signed for this Mac only, ad hoc or with the identity
+/// given: no hardened runtime, and no timestamp from Apple at every start.
 #[cfg(target_os = "macos")]
-fn sign(bundle: &Path, identity: Option<&str>) -> Result<(), String> {
+fn sign(bundle: &Path, identity: Option<&str>, dev: bool) -> Result<(), String> {
     let mut codesign = std::process::Command::new("codesign");
     codesign.arg("--force");
-    if identity.is_some() {
+    if identity.is_some() && !dev {
         codesign.args(["--options", "runtime", "--timestamp"]);
     }
     tool(
@@ -328,6 +328,37 @@ fn sign(bundle: &Path, identity: Option<&str>) -> Result<(), String> {
             .args(["--sign", identity.unwrap_or("-")])
             .arg(bundle),
     )
+}
+
+/// Take the page out of dev's bundle, which only gives the host its name,
+/// its Dock icon and its place with macOS: dev loads the app from its build
+/// directory. What a signature covers is then the same from one build of
+/// the app to the next, and so is the program macOS sees: the keychain
+/// asks before another program reads a secret, and the user allows
+/// notifications per program. With the page inside, every build was a new
+/// one. The two files stay, empty, as the mark of a bundle Sepal made
+/// (`bundle_macos` replaces no other).
+fn without_the_page(bundle: &Path) -> Result<(), String> {
+    let resources = bundle.join("Contents/Resources");
+    let failed = |error: std::io::Error| format!("cannot write {}: {error}", resources.display());
+    for entry in std::fs::read_dir(&resources).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        if entry.file_name() == "AppIcon.icns" {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).map_err(failed)?;
+        } else {
+            std::fs::remove_file(&path).map_err(failed)?;
+        }
+    }
+    std::fs::write(resources.join("app.json"), "{}\n").map_err(failed)?;
+    std::fs::write(
+        resources.join("index.html"),
+        "<!-- dev's bundle: the app is loaded from its build directory -->\n",
+    )
+    .map_err(failed)
 }
 
 /// Send the signed bundle to Apple, wait for the verdict, and staple the
@@ -360,7 +391,7 @@ fn notarize(bundle: &Path, profile: &str) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn sign(_bundle: &Path, identity: Option<&str>) -> Result<(), String> {
+fn sign(_bundle: &Path, identity: Option<&str>, _dev: bool) -> Result<(), String> {
     match identity {
         // Nothing to do: an unsigned bundle is all another platform can produce.
         None => Ok(()),

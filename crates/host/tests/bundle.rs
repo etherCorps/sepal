@@ -368,30 +368,61 @@ fn bundle_puts_the_notices_in_before_it_signs() {
     }
 }
 
-/// Dev's bundle is left unsigned, so that the keychain knows the app by
-/// its host binary and not by a signature over the page's files, which
-/// change with every build: `secrets` would be asked for again each time.
+/// Dev's bundle holds no page, so its signature is the same whatever the
+/// app's files are: to macOS it is one program from one build of the app
+/// to the next (the keychain asks before another program reads a secret,
+/// and notifications are allowed per program). A bundle to ship is sealed
+/// with its page, and differs.
 #[cfg(target_os = "macos")]
 #[test]
-fn devs_bundle_is_not_signed() {
-    let dir = scratch("unsigned");
-    let out = dir.join("out");
-    let bundle = |more: &[&str]| {
+fn devs_bundle_is_the_same_program_whatever_the_page() {
+    let dir = scratch("dev-bundle");
+    let dist = dir.join("dist");
+    let copied = std::process::Command::new("cp")
+        .arg("-R")
+        .args([counter_dist(), dist.as_path()])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let cdhash = |flags: &[&str]| {
+        let out = dir.join("out");
         let mut args = vec![
             "--bundle".to_owned(),
-            counter_dist().display().to_string(),
+            dist.display().to_string(),
             out.display().to_string(),
         ];
-        args.extend(more.iter().map(|arg| arg.to_string()));
-        sepal::App::new().run_args(&args)
+        args.extend(flags.iter().map(|flag| flag.to_string()));
+        sepal::App::new().run_args(&args).unwrap();
+        let bundle = out.join("Counter.app");
+        let shown = std::process::Command::new("codesign")
+            .args(["--display", "--verbose=3"])
+            .arg(&bundle)
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&shown.stderr).into_owned();
+        let hash = shown
+            .lines()
+            .find_map(|line| line.strip_prefix("CDHash="))
+            .unwrap_or_else(|| panic!("not signed: {shown}"))
+            .to_owned();
+        (hash, bundle)
     };
-    bundle(&["--unsigned"]).unwrap();
-    let sealed = out.join("Counter.app/Contents/_CodeSignature");
-    assert!(!sealed.exists(), "nothing sealed the bundle");
-    bundle(&[]).unwrap();
-    assert!(sealed.exists(), "as every other bundle is");
-    let both = bundle(&["--unsigned", "--sign", "-"]).unwrap_err();
-    assert!(both.contains("one or the other"), "{both}");
+    let (first, bundle) = cdhash(&["--dev"]);
+    assert!(
+        !bundle.join("Contents/Resources/assets").exists(),
+        "no page inside"
+    );
+    assert!(bundle.join("Contents/Resources/AppIcon.icns").is_file());
+    let shipped = cdhash(&[]).0;
+
+    let page = dist.join("index.html");
+    fs::write(
+        &page,
+        fs::read_to_string(&page).unwrap() + "<!-- changed -->",
+    )
+    .unwrap();
+    assert_eq!(cdhash(&["--dev"]).0, first, "dev: the same program");
+    assert_ne!(cdhash(&[]).0, shipped, "to ship: sealed with its page");
 }
 
 #[test]

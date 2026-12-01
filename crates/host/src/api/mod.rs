@@ -11,6 +11,7 @@
 mod dialog;
 pub(crate) mod fs;
 mod http;
+pub mod notifications;
 mod open;
 pub(crate) mod os;
 #[cfg(unix)]
@@ -107,6 +108,8 @@ pub struct Permissions {
     pub process: Scope,
     /// The OS's keychain (`sepal/secrets`).
     pub secrets: bool,
+    /// The system's notifications (`sepal/notifications`).
+    pub notifications: bool,
     /// The entries of the keys this host's plugins claim, as written: what
     /// they mean is each plugin's (`Call::permission`). Absent or `false` is
     /// not granted.
@@ -114,7 +117,7 @@ pub struct Permissions {
 }
 
 /// The keys the host itself reads.
-pub const BUILT_IN: [&str; 10] = [
+pub const BUILT_IN: [&str; 11] = [
     "http",
     "fs",
     "dialog",
@@ -125,6 +128,7 @@ pub const BUILT_IN: [&str; 10] = [
     "settings",
     "process",
     "secrets",
+    "notifications",
 ];
 
 impl Permissions {
@@ -189,6 +193,7 @@ impl Permissions {
             settings: flag("settings")?,
             process,
             secrets: flag("secrets")?,
+            notifications: flag("notifications")?,
             plugins,
         })
     }
@@ -254,6 +259,8 @@ pub struct Api {
     /// Run by dev (`--watch`): its secrets are kept apart from the
     /// shipped app's.
     dev: bool,
+    /// The app's name, for what the system shows it under.
+    name: String,
     /// Paths the user chose in a dialog. Choosing a file is consent to use
     /// it, for as long as the app runs.
     picked: Arc<Mutex<Vec<PathBuf>>>,
@@ -285,6 +292,7 @@ impl Api {
             permissions,
             app_id,
             dev: false,
+            name: String::new(),
             picked: Arc::default(),
             bodies: Mutex::default(),
             next_body: Mutex::new(1),
@@ -298,6 +306,12 @@ impl Api {
             page_events: OnceLock::new(),
             stem_events: OnceLock::new(),
         }
+    }
+
+    /// The app's name.
+    pub fn named(mut self, name: Option<&str>) -> Self {
+        self.name = name.unwrap_or("Sepal").to_owned();
+        self
     }
 
     /// The app is run by dev.
@@ -395,8 +409,17 @@ impl Api {
         if listening && name.starts_with("process.") && self.permissions.process == Scope::None {
             return Err(denied(&format!("the event {name}"), "process"));
         }
+        if listening && name.starts_with("notifications.") && !self.permissions.notifications {
+            return Err(denied(&format!("the event {name}"), "notifications"));
+        }
         if let Some(sink) = self.events_of(from_stem).upgrade() {
             sink.listen(name, listening);
+        }
+        // The clicks nobody had heard yet: the one that started the app.
+        if listening && name == "notifications.click" {
+            self.commands
+                .clicks()
+                .listening(self.commands.hub(), self.events_of(from_stem));
         }
         Ok("null".to_owned())
     }
@@ -512,6 +535,18 @@ impl Api {
                 );
                 let caller = process::Caller::new(self, self.events_of(from_stem), events);
                 Ok(Box::new(move || process::call(&caller, &action, &args)))
+            }
+            "notifications" => {
+                notifications::check(self, &action, &args)?;
+                let caller = notifications::Caller {
+                    clicks: self.commands.clicks().clone(),
+                    hub: self.commands.hub().clone(),
+                    runtime: self.events_of(from_stem),
+                    app: self.name.clone(),
+                };
+                Ok(Box::new(move || {
+                    notifications::call(&caller, &action, &args)
+                }))
             }
             "secrets" => {
                 secrets::check(self, &action, &args)?;
