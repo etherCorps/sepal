@@ -488,8 +488,7 @@ impl App {
     /// Run one command as the page would call it, with `permissions` as the
     /// app's manifest has them: its answer, as JSON, or its error. No page,
     /// no window: for a plugin's own tests of its commands and refusals.
-    /// Its events go nowhere (`Emitted::Gone`); a test that needs them loads
-    /// an app folder ([`load`](Self::load)) and makes a document.
+    /// Its events go nowhere ([`Emitted::Gone`](crate::Emitted::Gone)).
     pub fn invoke(&self, name: &str, args: Value, permissions: Value) -> Result<Value, String> {
         self.check()?;
         let permissions = Permissions::parse_claiming(&permissions, self.commands.plugins())?;
@@ -507,7 +506,9 @@ impl App {
     }
 
     /// Load an app folder the way `run` does: with these commands, claiming
-    /// the plugins' permission keys. For tests, here and in plugin crates.
+    /// the plugins' permission keys. For the host's own tests: its result
+    /// is a type from a hidden module.
+    #[doc(hidden)]
     pub fn load(&self, dir: &Path) -> Result<AppDir, String> {
         self.check()?;
         AppDir::load(dir, Arc::new(self.commands.clone()))

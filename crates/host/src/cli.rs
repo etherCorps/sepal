@@ -6,7 +6,7 @@
 //! `calyx --screenshot out.png <dist> [WIDTHxHEIGHT]`
 //! `calyx --bundle <dist> [out-dir] [--sign <identity>] [--notarize <profile>]
 //!        [--update-key <file>] [--update-notes <text>] [--licenses <file>]`
-//!                                        write <name>.app (default: next to <dist>, in bundle/),
+//!                                        write `<name>.app` (default: next to `<dist>`, in bundle/),
 //!                                        and with a key also the signed update for it; the
 //!                                        third-party notices go in Contents/SharedSupport
 //!                                        (default: the THIRD-PARTY-LICENSES.txt next to calyx;

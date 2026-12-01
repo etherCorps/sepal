@@ -79,7 +79,7 @@ Also:
   rebuilds it when `native/` (or a crate it has by path) changes, and `sepal
   run`, `screenshot` and `bundle` use it. Every app on a machine shares one
   Cargo build directory, so the first build takes minutes and the next app's
-  seconds. It needs Rust 1.91 or later; without it, dev says what to install.
+  seconds. It needs Rust 1.95 or later; without it, dev says what to install.
   `sepal native update` moves `native/` to a new release of sepal, which dev
   and `bundle` ask for when it names an older one. The shared cache is about
   5 GB per Rust compiler; a build removes another compiler's after 30 days
@@ -97,6 +97,23 @@ Also:
   their fixes without a word; it now stops, printing the
   `[patch.crates-io]` lines to add. For apps that build their own host
   later; the prebuilt hosts do not change.
+- **The `sepal` crate is ready for crates.io**, and `sepal-watch` with it;
+  neither is published yet. The crate carries what it compiles in
+  (`AsyncLocalStorage` for the stem moved into it from the npm package,
+  which never loaded it), a README and the licence, and says the Rust it
+  needs (`rust-version`). `App::load` is hidden: it returned a type from a
+  hidden module. What is documented (`App`, `Plugin`, `Call`, `Setup`,
+  `Events`, `Emitted`, `Settings`) is the API; anything else can change in
+  any release.
+- **`sepal check` names a plugin written for another sepal.** A plugin's
+  package says which sepal it fits in its peer range, a caret (one 0.x
+  line), the same as its crate's requirement; an installed plugin whose
+  range does not accept the installed sepal is named, with both, before
+  cargo fails to find a sepal for both. `sepal-watch`'s peer range was the
+  exact version and is a caret now.
+- **Building a host needs Rust 1.95**, not 1.91: the keychain's crate on
+  Linux (oo7) asks for it, and the `sepal` command now checks for the same
+  release on every OS.
 - **The prebuilt hosts are a quarter smaller**, built with fat LTO in one
   codegen unit (the new `dist` profile) and as fast in the headless bench:
   darwin-arm64 18.5 MB, darwin-x64 20.4 MB, linux-arm64-gnu 22.2 MB,

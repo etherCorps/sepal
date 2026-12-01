@@ -55,7 +55,7 @@ pub const ENTRY: &str = "http://app.localhost/_server/index.js";
 /// its own code, so nothing the bundle sets up could be there in time.
 pub const ASYNC_HOOKS: &str = "node:async_hooks";
 pub(crate) const ASYNC_HOOKS_MODULE: &str = concat!(
-    include_str!("../../../packages/sepal/src/async-context.js"),
+    include_str!("async-context.js"),
     "\nexport default { AsyncLocalStorage };\n"
 );
 
@@ -106,7 +106,7 @@ pub enum Reply {
 }
 
 /// How much of a response body is on its way to the page: sent, and not yet
-/// taken by its reader. Past [`CREDIT_BYTES`] the server code's next chunk is
+/// taken by its reader. Past `CREDIT_BYTES` the server code's next chunk is
 /// held, and the reader wakes the stem (`Message::Credit`) once it has taken
 /// enough. Only then: reading a body that never filled the window wakes
 /// nothing.

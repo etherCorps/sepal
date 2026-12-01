@@ -1,0 +1,13 @@
+{
+	// The JavaScript the host crate compiles in and that has types
+	// (crates/host/src/async-context.js, the stem's node:async_hooks):
+	// checked like src/, nothing emitted.
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"declaration": false,
+		"emitDeclarationOnly": false,
+		"rootDir": "../../crates/host/src"
+	},
+	"include": ["../../crates/host/src/async-context.js"]
+}

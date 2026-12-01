@@ -20,7 +20,7 @@
     "check": "tsc -p tsconfig.json"
   },
   "peerDependencies": {
-    "sepal": "workspace:*"
+    "sepal": "workspace:^"
   },
   "devDependencies": {
     "sepal": "workspace:*",

@@ -2,11 +2,44 @@
 name = "sepal"
 version = "0.2.0-alpha.0"
 edition = "2024"
+# The newest any dependency asks for: oo7, the keychain on Linux. The
+# `sepal` command checks for the same release before it builds a `native/`
+# (`RUST` in packages/sepal/vite/native.js; tests/package.rs compares them).
+rust-version = "1.95"
 description = "Runs a Svelte app compiled for the Sepal renderer in a native window"
 license = "MIT"
 repository = "https://github.com/etherCorps/sepal"
-# Shipped as prebuilt binaries through npm, not through crates.io.
-publish = false
+homepage = "https://github.com/etherCorps/sepal"
+# docs.rs cannot build the crate (below): the README's section on an app's
+# own host is its documentation.
+documentation = "https://github.com/etherCorps/sepal#your-own-host-native"
+readme = "README.md"
+keywords = ["svelte", "gui", "desktop", "blitz", "native"]
+categories = ["gui"]
+# What crates.io gets. Not `tests/`: they read the examples' builds and the
+# plugins, which no package holds. tests/package.rs checks this list against
+# what `cargo package --list` takes, and that the build reads nothing else.
+include = ["/src", "/build.rs", "/examples/drive.rs", "/README.md", "/LICENSE"]
+
+# docs.rs builds the packaged crate alone, where nothing names Sepal's
+# patched copies, and build.rs stops it. An attempt: the five patch lines as
+# cargo's arguments, from this release's tag (`pnpm release` moves it). If
+# docs.rs fetches dependencies before it reads them, its page says the build
+# failed, as it would without these.
+[package.metadata.docs.rs]
+features = ["screenshot"]
+cargo-args = [
+    "--config", 'patch.crates-io.blitz-dom.git="https://github.com/etherCorps/sepal"',
+    "--config", 'patch.crates-io.blitz-dom.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.anyrender_vello_hybrid.git="https://github.com/etherCorps/sepal"',
+    "--config", 'patch.crates-io.anyrender_vello_hybrid.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.vello_gpu.git="https://github.com/etherCorps/sepal"',
+    "--config", 'patch.crates-io.vello_gpu.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.wgpu-hal.git="https://github.com/etherCorps/sepal"',
+    "--config", 'patch.crates-io.wgpu-hal.tag="v0.2.0-alpha.0"',
+    "--config", 'patch.crates-io.rquickjs-sys.git="https://github.com/etherCorps/sepal"',
+    "--config", 'patch.crates-io.rquickjs-sys.tag="v0.2.0-alpha.0"',
+]
 
 [dependencies]
 blitz-dom = { version = "=0.3.0-beta.4", features = ["scrollbars"] }

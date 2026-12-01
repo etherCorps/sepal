@@ -8,9 +8,10 @@
 
 //!
 //! The crate's API is [`App`]: an app's own host, with its commands and
-//! plugins (`src/command.rs`). The modules below are public for the host's
-//! own tests and tools, and hidden from the documentation: they are not
-//! part of that API.
+//! plugins (`src/command.rs`). **Anything not on this page can change in
+//! any release.** The other modules are public for the host's own tests
+//! and tools, and hidden from the documentation: they are not part of
+//! that API.
 
 mod cli;
 mod command;

@@ -90,7 +90,7 @@ QuickJS-ng 0.16.2 has `JS_SetPromiseHook`, but it fires no BEFORE or AFTER
 around promise reactions, and `await` makes no promise of its own (issue
 #1740), so it cannot carry such a value. The host gives the two functions to
 JavaScript as `__sb_host.continuation()` and `__sb_host.set_continuation(value)`
-(`src/js/quickjs.rs`), and `packages/sepal/src/async-context.js` builds
+(`src/js/quickjs.rs`), and `crates/host/src/async-context.js` builds
 `AsyncLocalStorage` on them, as the V8 host does on its own embedder data.
 `crates/host/tests/continuation.rs` has a test for each rule above, on both
 engines (the `FinalizationRegistry` one on QuickJS only).

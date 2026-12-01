@@ -20,3 +20,5 @@ crates/wgpu-hal/Cargo.lock
 # Left behind only if packages/sepal/test/preset.test.js crashes.
 packages/sepal/test/.scratch-*
 examples/native/delay/Cargo.lock
+# cargo writes this when the plugin is packaged or built on its own; a library has none
+plugins/watch/Cargo.lock

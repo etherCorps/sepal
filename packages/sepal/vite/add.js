@@ -14,7 +14,7 @@ import { dirname, join, sep } from 'node:path';
 import { tsPlugin } from '@sveltejs/acorn-typescript';
 import { Parser } from 'acorn';
 import MagicString from 'magic-string';
-import { init, native_manifest, tag_problem, VERSION } from './native.js';
+import { caret_accepts, init, native_manifest, tag_problem, VERSION } from './native.js';
 
 /**
  * Sepal's own plugins, by short name. `sepal add watch` means these and
@@ -40,15 +40,16 @@ export function package_manager(root) {
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 /**
- * The plugin an installed package is, or null.
+ * The plugin an installed package is, or null. `sepal` is its peer range
+ * on sepal, which is its crate's requirement too.
  * @param {string} root @param {string} name
- * @returns {{ info: PluginInfo, version: string, dir: string } | null}
+ * @returns {{ info: PluginInfo, version: string, dir: string, sepal: string | undefined } | null}
  */
 export function installed_plugin(root, name) {
 	const manifest = join(root, 'node_modules', name, 'package.json');
 	if (!existsSync(manifest)) return null;
 	const pkg = json(manifest);
-	return pkg.sepal?.plugin ? { info: pkg.sepal.plugin, version: pkg.version, dir: realpathSync(dirname(manifest)) } : null;
+	return pkg.sepal?.plugin ? { info: pkg.sepal.plugin, version: pkg.version, dir: realpathSync(dirname(manifest)), sepal: pkg.peerDependencies?.sepal } : null;
 }
 
 /** The project's dependencies, by name. @param {string} root @returns {string[]} */
@@ -208,11 +209,25 @@ export function write_plugins_rs(root) {
  * `sepal check`'s own part: what has to agree between the npm packages,
  * native/ and the config. svelte-check runs beside it.
  * @param {string} root @param {Record<string, unknown> | undefined} permissions the config's
+ * @param {string} [version] this sepal's
  * @returns {string[]} the problems
  */
-export function check(root, permissions) {
+export function check(root, permissions, version = VERSION) {
 	const problems = [];
 	const installed = plugins(root);
+	for (const plugin of installed) {
+		// Said here, before cargo says "failed to select a version for `sepal`":
+		// native/ pins sepal exactly, and a build holds one sepal 0.x.
+		// ponytail: carets only, which is what the template and `workspace:^`
+		// publish; a range of another shape is not judged. A range parser
+		// when a plugin ships one.
+		const range = /^\^(\S+)$/.exec(plugin.sepal ?? '')?.[1];
+		if (range && !caret_accepts(range, version)) {
+			problems.push(
+				`${plugin.info.crate} ${plugin.version} is written for sepal ^${range}, and this is sepal ${version}: cargo finds no sepal that fits both. A plugin fits one 0.x line of sepal; install a ${plugin.info.crate} released for this one`
+			);
+		}
+	}
 	const manifest = native_manifest(root);
 	if (manifest) {
 		const tag = tag_problem(manifest, VERSION);
