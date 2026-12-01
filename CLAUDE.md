@@ -100,7 +100,7 @@ at the size when a change adds crates or features.
   runtime before its first script, `__sb_host.locales`), `async-context.js` (`AsyncLocalStorage`), `native.js`
   (`invoke()`: commands written in Rust; `on()`: their events, whose
   listeners are in `host-call.js`), `fs.js`, `dialog.js`, `clipboard.js`,
-  `shell.js`, `window.js`, `app.js`, `os.js` (desktop APIs; public names are camelCase),
+  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
   `dom.js` (the opt-in DOM layer for web component libraries), `lru.js`
@@ -649,6 +649,21 @@ at the size when a change adds crates or features.
   listeners get `listener(undefined, { dropped })` where they would have
   been. `emit` never blocks: OS callback threads and main-thread commands
   call it.
+- **The settings are one store per `App`** (`settings.rs`, in
+  `Commands`, like the hub): the page, the stem and Rust
+  (`Call::settings`, `Setup::settings`) share it, and so does everything
+  an `App` loads, a dev reload included. The file is `settings.json` in
+  the data directory, set by `cli.rs` from the app's id; the first place
+  given wins, so tests call `keep_settings_in` first, and must: a test
+  never writes to the real data directory. A change is written (temporary
+  file named by the pid, `sync_all`, rename) and broadcast with the
+  store's `changing` lock held, so file, memory and `settings.change`
+  agree on the order; the runtime that made it does not hear it
+  (`Hub::broadcast`'s `except`). The values have a lock of their own,
+  never held across the write: a `get` must not wait for the disk
+  (`sync_all` is a full flush on macOS, ~5 ms), and behind one lock it
+  waited for every pending `set`. Two instances of one app overwrite each
+  other's settings until single-instance exists.
 - **An unknown permission key stops the app** (`Permissions::parse_claiming`),
   so every load in `cli.rs` goes through `AppDir::load` with the app's
   commands, claiming the plugins' keys: in a window, from inside a bundle,
@@ -664,7 +679,9 @@ at the size when a change adds crates or features.
   is the host's, right after the window is made (`Host::can_create_surfaces`,
   with a waker of its own): blitz-shell's own waits for `ResumeReady`, which
   comes only after AppKit's pass to show the window.
-- **Start-up runs on three threads.** `window::start_fonts` lists the
+- **Start-up runs on three threads.** `window::start_fonts` reads the
+  user's locales (once per process, kept in `os::locales`: every
+  runtime's `navigator` needs them before its first script) and lists the
   system's fonts (and asks for the Han fallback list) on a thread from
   `main`, while `run` makes the event loop; `VelloHybridWindowRenderer::prepare`
   (anyrender patch 12) makes the GPU device and the pipelines on another.

@@ -2,7 +2,9 @@ import { mount } from 'sepal';
 import * as clipboard from 'sepal/clipboard';
 import * as dialog from 'sepal/dialog';
 import * as fs from 'sepal/fs';
+import * as native from 'sepal/native';
 import * as os from 'sepal/os';
+import * as settings from 'sepal/settings';
 import * as shell from 'sepal/shell';
 import * as appWindow from 'sepal/window';
 import './app.css';
@@ -15,4 +17,4 @@ mount(App);
 declare global {
 	var __api: Record<string, unknown>;
 }
-globalThis.__api = { clipboard, dialog, fs, os, shell, window: appWindow };
+globalThis.__api = { clipboard, dialog, fs, native, os, settings, shell, window: appWindow };

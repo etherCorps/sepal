@@ -50,7 +50,7 @@ pub(crate) fn run(
     commands: Arc<Commands>,
     hooks: Vec<Hooks>,
 ) -> Result<(), String> {
-    let hub = commands.hub().clone();
+    let all = commands.clone();
     const USAGE: &str = "usage: calyx [--watch | --screenshot out.png] <dist> [WIDTHxHEIGHT]\n       calyx --bundle <dist> [out-dir] [--sign <identity>] [--notarize <keychain-profile>] [--update-key <file>] [--update-notes <text>] [--licenses <file>]\n       calyx --compile <dist>\n       calyx --updater-keygen <private-key-file>\n       calyx --version";
 
     // Launched from Finder or the Dock: no arguments, the app is inside the bundle.
@@ -66,7 +66,8 @@ pub(crate) fn run(
             .and_then(Path::parent)
             .map(Path::to_owned);
         let permissions = app.manifest.permissions.clone();
-        return with_plugins(hooks, &permissions, &hub, Box::new(|| window(app, None)));
+        keep_settings(&app);
+        return with_plugins(hooks, &permissions, &all, Box::new(|| window(app, None)));
     }
 
     if let [flag] = args
@@ -107,6 +108,7 @@ pub(crate) fn run(
     let (mut app, rest) = load(args, &commands)?.ok_or(USAGE)?;
     app.dev = watch;
     let permissions = app.manifest.permissions.clone();
+    keep_settings(&app);
 
     let body = move || match shot {
         Some(out) => {
@@ -124,7 +126,17 @@ pub(crate) fn run(
             window(app, watch.then(|| Box::new(reload) as _))
         }
     };
-    with_plugins(hooks, &permissions, &hub, Box::new(body))
+    with_plugins(hooks, &permissions, &all, Box::new(body))
+}
+
+/// The app's settings live in its data directory, named by its id. Only
+/// a path: nothing is read until the app uses them.
+fn keep_settings(app: &AppDir) {
+    if let Some(id) = app.manifest.app_id()
+        && let Ok(data) = crate::api::named_dir("data", Some(&id))
+    {
+        app.commands.keep_settings_in(data.join("settings.json"));
+    }
 }
 
 /// `--compile <dist>`: the app's modules to bytecode, with this binary, so

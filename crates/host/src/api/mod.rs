@@ -98,6 +98,8 @@ pub struct Permissions {
     pub os: bool,
     /// Environment variables `os.env` may read, by name: `os: { env: [...] }`.
     pub os_env: Vec<String>,
+    /// The app's settings (`sepal/settings`).
+    pub settings: bool,
     /// The entries of the keys this host's plugins claim, as written: what
     /// they mean is each plugin's (`Call::permission`). Absent or `false` is
     /// not granted.
@@ -105,7 +107,16 @@ pub struct Permissions {
 }
 
 /// The keys the host itself reads.
-pub const BUILT_IN: [&str; 7] = ["http", "fs", "dialog", "clipboard", "open", "window", "os"];
+pub const BUILT_IN: [&str; 8] = [
+    "http",
+    "fs",
+    "dialog",
+    "clipboard",
+    "open",
+    "window",
+    "os",
+    "settings",
+];
 
 impl Permissions {
     /// Read the block, with no plugin keys. See [`Permissions::parse_claiming`].
@@ -156,6 +167,7 @@ impl Permissions {
             window: flag("window")?,
             os,
             os_env,
+            settings: flag("settings")?,
             plugins,
         })
     }
@@ -322,6 +334,9 @@ impl Api {
         {
             return Err(denied(&format!("the event {name}"), key));
         }
+        if listening && name.starts_with("settings.") && !self.permissions.settings {
+            return Err(denied(&format!("the event {name}"), "settings"));
+        }
         if let Some(sink) = self.events_of(from_stem).upgrade() {
             sink.listen(name, listening);
         }
@@ -417,6 +432,15 @@ impl Api {
                     return Err(denied("showing a dialog", "dialog"));
                 }
                 Ok(Box::new(move || dialog::call(&api, &action, &args)))
+            }
+            "settings" => {
+                if !self.permissions.settings {
+                    return Err(denied("using the app's settings", "settings"));
+                }
+                let settings = self.commands.settings(Some(self.events_of(from_stem)));
+                Ok(Box::new(move || {
+                    crate::settings::call(&settings, &action, &args)
+                }))
             }
             "os" => {
                 os::check(self, &action, &args)?;

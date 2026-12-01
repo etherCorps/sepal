@@ -30,11 +30,12 @@ use crate::api::fs::{Folders, allowed, path_argument};
 use crate::api::{BUILT_IN, Permissions, Scope, Work, denied};
 use crate::app::AppDir;
 use crate::events::{Events, Hub, Sink};
+use crate::settings::{Settings, Store};
 
 /// Keys the host will read itself once its next APIs land (HANDOVER,
 /// "The prebuilt additions"). No plugin may take one, so that adding them
 /// breaks no app. Each moves to `BUILT_IN` as its API lands.
-const RESERVED: [&str; 4] = ["process", "settings", "secrets", "notifications"];
+const RESERVED: [&str; 3] = ["process", "secrets", "notifications"];
 
 /// What a command gets besides its argument.
 pub struct Call {
@@ -44,6 +45,7 @@ pub struct Call {
     permission: Option<Value>,
     events: Events,
     folders: Folders,
+    settings: Settings,
 }
 
 impl Call {
@@ -63,6 +65,13 @@ impl Call {
     /// handle puts its name first.
     pub fn events(&self) -> Events {
         self.events.clone()
+    }
+
+    /// The app's settings, the ones `sepal/settings` reads and writes. Rust
+    /// needs no key for them. A change made here is heard by every runtime
+    /// that listens, the caller's too.
+    pub fn settings(&self) -> Settings {
+        self.settings.clone()
     }
 
     /// A path a command was given, checked as `fs` checks its own. `path`
@@ -90,6 +99,7 @@ impl Call {
 pub struct Setup {
     permission: Option<Value>,
     events: Events,
+    settings: Settings,
 }
 
 impl Setup {
@@ -104,6 +114,12 @@ impl Setup {
     /// setup runs: keep the handle.
     pub fn events(&self) -> Events {
         self.events.clone()
+    }
+
+    /// The app's settings, as [`Call::settings`]: keep the handle to read or
+    /// change them later, from any thread.
+    pub fn settings(&self) -> Settings {
+        self.settings.clone()
     }
 }
 
@@ -144,6 +160,9 @@ pub struct Commands {
     /// Every runtime's events: shared by everything loaded with these
     /// commands, so it outlives a dev reload.
     hub: Arc<Hub>,
+    /// The app's settings, one store for the page, the stem and Rust, which
+    /// outlives a dev reload too.
+    settings: Arc<Store>,
 }
 
 impl Commands {
@@ -154,6 +173,20 @@ impl Commands {
 
     pub(crate) fn hub(&self) -> &Arc<Hub> {
         &self.hub
+    }
+
+    /// The app's settings, as `writer` changes them: a runtime, which does
+    /// not hear its own changes, or `None` for Rust.
+    pub(crate) fn settings(&self, writer: Option<Weak<Sink>>) -> Settings {
+        Settings::new(self.settings.clone(), self.hub.clone(), writer)
+    }
+
+    /// Keep the settings in `file`, unless a place was given already. The
+    /// host gives the app's data directory when it starts; a test gives a
+    /// scratch file first.
+    #[doc(hidden)]
+    pub fn keep_settings_in(&self, file: PathBuf) {
+        self.settings.keep_in(file);
     }
 
     /// The plugin whose events `name` is (`watch.change`), if any: listening
@@ -204,6 +237,7 @@ impl Commands {
             permission,
             events: Events::new(self.hub.clone(), Some(caller), command.plugin),
             folders,
+            settings: self.settings(None),
         };
         let run = command.run.clone();
         Ok((command.main_thread, Box::new(move || run(&call, args))))
@@ -293,7 +327,7 @@ pub(crate) struct Hooks {
 pub(crate) fn with_plugins(
     hooks: Vec<Hooks>,
     permissions: &Permissions,
-    hub: &Arc<Hub>,
+    commands: &Commands,
     body: Box<dyn FnOnce() -> Result<(), String> + '_>,
 ) -> Result<(), String> {
     let mut teardowns = Vec::new();
@@ -302,7 +336,8 @@ pub(crate) fn with_plugins(
         if let Some(setup) = hook.setup {
             let setup_with = Setup {
                 permission: permissions.plugin(hook.name).cloned(),
-                events: Events::new(hub.clone(), None, Some(hook.name)),
+                events: Events::new(commands.hub.clone(), None, Some(hook.name)),
+                settings: commands.settings(None),
             };
             if let Err(error) = setup(&setup_with) {
                 failed = Some(format!("the plugin {} did not start: {error}", hook.name));
@@ -456,6 +491,13 @@ impl App {
     pub fn load(&self, dir: &Path) -> Result<AppDir, String> {
         self.check()?;
         AppDir::load(dir, Arc::new(self.commands.clone()))
+    }
+
+    /// Keep the app's settings in `file` instead of its data directory.
+    /// For tests, which must not write there.
+    #[doc(hidden)]
+    pub fn keep_settings_in(&self, file: PathBuf) {
+        self.commands.keep_settings_in(file);
     }
 
     /// The handle `plugin`'s setup gets ([`Setup::events`]): to every

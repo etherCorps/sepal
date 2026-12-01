@@ -117,6 +117,17 @@ impl Hub {
         sink
     }
 
+    /// `name` to every runtime that listens, but `except` (the one whose
+    /// change it is, as the web's `storage` event).
+    pub(crate) fn broadcast(&self, name: &str, json: &str, except: Option<&Weak<Sink>>) {
+        for sink in self.sinks() {
+            if except.is_some_and(|except| std::ptr::eq(except.as_ptr(), Arc::as_ptr(&sink))) {
+                continue;
+            }
+            sink.push(name, json);
+        }
+    }
+
     fn sinks(&self) -> Vec<Arc<Sink>> {
         self.sinks
             .lock()

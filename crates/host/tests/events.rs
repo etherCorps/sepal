@@ -367,12 +367,16 @@ fn listening_for_a_plugins_events_needs_its_key() {
         .unwrap();
     page_listens(&mut doc, "probe.tick");
     page_listens(&mut doc, "mine.tick");
+    page_listens(&mut doc, "settings.change");
     doc.wait(0.02);
     let errors = doc.js().eval_string("JSON.stringify(errors)").unwrap();
     let errors: Vec<String> = serde_json::from_str(&errors).unwrap();
     assert_eq!(
         errors,
-        ["the event probe.tick is not allowed: add it to `permissions.probe` in sepal.config"]
+        [
+            "the event probe.tick is not allowed: add it to `permissions.probe` in sepal.config",
+            "the event settings.change is not allowed: add it to `permissions.settings` in sepal.config"
+        ]
     );
 
     // An app's own command's handle sends names as given: the plugin's
@@ -381,6 +385,85 @@ fn listening_for_a_plugins_events_needs_its_key() {
     let events = handle(&handles, "mine");
     assert_eq!(events.emit("probe.tick", &1), Emitted::Unheard);
     assert_eq!(events.emit("mine.tick", &2), Emitted::Sent);
+}
+
+/// The settings are one store: a change from the page is read and heard in
+/// the stem, one from the stem in the page, and one from Rust in both. A
+/// runtime does not hear its own, as the web's `storage` event.
+#[test]
+fn settings_changes_reach_the_other_runtimes() {
+    let app = App::new().command("put", |call: &Call, (key, value): (String, Value)| {
+        call.settings().set(&key, &value)
+    });
+    let dir = fixture("settings", json!({ "settings": true }));
+    let loaded = app.load(&dir).unwrap();
+    loaded
+        .commands
+        .keep_settings_in(dir.join("data/settings.json"));
+    let mut doc = SvelteDocument::for_app(&loaded).unwrap();
+    doc.layout(480, 320);
+    page_listens(&mut doc, "settings.change");
+    stem(&mut doc, "/api/on", json!({ "name": "settings.change" }));
+
+    let stem_hears = |doc: &mut SvelteDocument, count: usize| {
+        let started = Instant::now();
+        loop {
+            let heard = stem_heard(doc);
+            if heard.len() >= count {
+                return heard;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "{heard:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let change = |key: &str, value: Value| json!({ "name": "settings.change", "value": { "key": key, "value": value } });
+
+    page(&mut doc, "settings.set('theme', 'dark')");
+    assert_eq!(stem_hears(&mut doc, 1), [change("theme", json!("dark"))]);
+    assert_eq!(
+        stem(
+            &mut doc,
+            "/api/settings",
+            json!({ "action": "get", "key": "theme" })
+        ),
+        json!({ "value": "dark" })
+    );
+
+    stem(
+        &mut doc,
+        "/api/settings",
+        json!({ "action": "set", "key": "size", "value": 14 }),
+    );
+    page(&mut doc, "new Promise((done) => setTimeout(done, 50))");
+    assert_eq!(
+        page_heard(&doc, "settings.change"),
+        [json!({ "key": "size", "value": 14 })]
+    );
+    assert_eq!(page(&mut doc, "settings.get('size')"), json!(14));
+
+    // From Rust: everyone, the runtime whose call it was included.
+    page(&mut doc, "invoke('put', ['mode', 'compact'])");
+    let heard = stem_hears(&mut doc, 2);
+    assert_eq!(heard[1], change("mode", json!("compact")));
+    page(&mut doc, "new Promise((done) => setTimeout(done, 50))");
+    assert_eq!(
+        page_heard(&doc, "settings.change"),
+        [
+            json!({ "key": "size", "value": 14 }),
+            json!({ "key": "mode", "value": "compact" })
+        ]
+    );
+
+    // A removal: no value.
+    page(&mut doc, "settings.remove('theme')");
+    assert_eq!(
+        stem_hears(&mut doc, 3)[2],
+        json!({ "name": "settings.change", "value": { "key": "theme" } })
+    );
+    assert_eq!(
+        stem(&mut doc, "/api/settings", json!({ "action": "all" })),
+        json!({ "size": 14, "mode": "compact" })
+    );
 }
 
 #[test]

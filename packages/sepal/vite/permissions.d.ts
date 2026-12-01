@@ -33,4 +33,6 @@ export interface Permissions {
 	 * `env`, which gives `info()` too.
 	 */
 	os?: boolean | { env?: string[] };
+	/** The app's settings (`sepal/settings`), shared with the app's Rust. */
+	settings?: boolean;
 }

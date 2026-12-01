@@ -113,6 +113,8 @@ const PAGE = `<!doctype html>
  * - `os`: the system's details (`sepal/os`'s `info()`). Environment
  *   variables only by name: `os: { env: ['EDITOR'] }`, which gives `info()`
  *   too. The locale needs none: it is `navigator.language`.
+ * - `settings`: the app's settings (`sepal/settings`), a store the page,
+ *   the server code and the app's Rust share.
  *
  * An interface (vite/permissions.d.ts, `sepal/permissions`), so that a
  * plugin's package can add its key:

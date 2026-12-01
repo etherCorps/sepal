@@ -753,7 +753,8 @@ permissions: {
 	clipboard: true,
 	open: true,
 	window: true,
-	os: { env: ['EDITOR'] }               // the system's details, and these variables by name
+	os: { env: ['EDITOR'] },              // the system's details, and these variables by name
+	settings: true                        // the app's settings store
 }
 ```
 
@@ -768,6 +769,7 @@ permissions: {
 | `info()`: platform, arch, system name and version, locales, host name, dark mode | `sepal/os` | `os` |
 | `env(name)`: an environment variable | `sepal/os` | its name in `os.env` |
 | `navigator.language`, `navigator.languages`: the user's locales; `navigator.platform` (`MacIntel`, `Linux x86_64`, `Win32`) | a global, nothing to import | none |
+| `get`, `set`, `remove`, `all`, `onChange`: the app's settings, any JSON value by key | `sepal/settings` | `settings` |
 | `quit()` | `sepal/app` | none |
 | `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
 | `on(name, listener)`: events a command or plugin sends from Rust; returns `off()` | `sepal/native` | none for the app's own; a plugin's, its key |
@@ -804,6 +806,18 @@ How the permissions work:
   web, in the page and the server code alike (`en-US` when the system
   names none, as Linux's `LANG=C.UTF-8` does). `arch` is `arm64` or `x64`,
   the names the npm packages and the update feed use.
+- **`settings`** is the app's own store: `settings.json` in its data
+  directory, written whole (to a temporary file renamed over the old one)
+  before `set` resolves, at most 1 MB. The page, the server code and the
+  app's Rust share it (`call.settings()` and `setup.settings()` in a
+  command or a plugin, with no key), and `onChange` hears what the others
+  change, not its own runtime's, like the web's `storage` event. Read it
+  through the API: the host keeps it in memory, so an edit to the file
+  while the app runs is not seen, and is overwritten by the next change.
+  For the same reason two running instances of one app (the dev build
+  beside the installed one) overwrite each other's settings, until an app
+  can be single-instance. `get` answers from memory; `set` is a flush to
+  the disk, about 5 ms on a Mac: on a choice made, not on every key press.
 - **`env()` answers from the app's own environment, which differs between
   dev and a bundle.** Run from a terminal, the app inherits the shell's
   variables; a bundle opened from Finder (or the Dock, or at login) gets
@@ -837,8 +851,7 @@ What to know:
   the clipboard in a real window. `setTitle`, `setDecorations`,
   `startDragging` and `close` are wired to the window but were not observed.
 - **Missing:** notifications, menus, tray, global shortcuts, multiple windows,
-  window size and position, running other programs, a settings store, the
-  keychain. All but menus, tray, shortcuts and windows are coming to calyx
+  window size and position, running other programs, the keychain. All but menus, tray, shortcuts and windows are coming to calyx
   (HANDOVER, step 6).
 
 `examples/desktop` has a button for each.
@@ -1038,7 +1051,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
   src/native.js           sepal/native: invoke(), commands written in Rust, and on(), their events
-  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js   desktop APIs
+  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
   vite/vite.js            sepal/vite: sepal(), the Vite preset (a web build from index.html), and withSepal(), SvelteKit's options

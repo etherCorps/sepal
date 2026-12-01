@@ -94,14 +94,20 @@ impl Dev {
 /// The system's fonts, being listed on a thread since launch (`start_fonts`).
 static FONTS: Mutex<Option<thread::JoinHandle<FontContext>>> = Mutex::new(None);
 
-/// Start listing the system's fonts, for the window's document. On macOS
+/// Start listing the system's fonts, for the window's document, and read
+/// the user's locales. On macOS
 /// that takes ~30 ms, half of it waiting on the system, and nothing needs
 /// it before the page is parsed: on a thread, it runs while the event loop
 /// is made. Call it as soon as a window is sure to open.
 pub fn start_fonts() {
-    let spawned = thread::Builder::new()
-        .name("sepal-fonts".into())
-        .spawn(font_context);
+    let spawned = thread::Builder::new().name("sepal-fonts".into()).spawn(|| {
+        // Every runtime's `navigator` needs the locales, and the first
+        // read in a process is the slow one: here, not on the main
+        // thread when the document is made. This thread is joined
+        // before the engine is.
+        crate::api::os::locales();
+        font_context()
+    });
     *FONTS.lock().unwrap() = spawned.ok();
 }
 

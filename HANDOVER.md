@@ -2217,6 +2217,18 @@ Built as designed:
   40-49 against 42-48 ms), and the other stages agree within 0.5 ms. The
   read could move to the font thread, which runs while the event loop is
   made; not done for 0.7 ms.
+- **Done on 1 Dec (branch `settings`, its own commit):** the locales are
+  read once per process and kept (`os::locales`, a `OnceLock`), and a
+  window reads them on the font thread, which `start_fonts` starts from
+  `main` and `run` joins before the document, so before the engine. The
+  document and the stem then take the kept list; headless paths read at
+  their first use, as before. Probed the same way (10 launches each,
+  alternating, this commit against the one before it): engine made to
+  ready 0.86 ms before, 0.16 ms after (0.16-0.17 in every launch), and
+  the font thread still ends before the event loop is made (the join
+  waits 0.01 ms, median, both ways). First frame 243.77 against 243.78
+  ms from exec: no difference to see, as 0.7 ms in 244 would be. A
+  change of language is seen at the next launch.
 - **Size:** the release host on darwin-arm64 went from 18,983,200 to
   18,983,344 bytes (+144). The code grew by about 9 KB (`__text` +8,384,
   `__cstring` +388, `__const` +216), which the `__TEXT` segment's padding
@@ -2224,7 +2236,63 @@ Built as designed:
   workflow's host job next runs.
 - **Tests:** the refusal lines (`os`, `os.env`) in desktop.rs and the
   stem's; `the_system_and_the_environment_variables_listed`;
-  `the_stem_has_the_locales`; the strict reading of the key.
+  `the_stem_has_navigator`; the strict reading of the key;
+  `linux_locales_from_the_environment` (Linux only: a child process with
+  `LANG`, `LC_ALL` and `LANGUAGE` set).
+
+##### 6.2 `settings` (30 Nov, branch `settings`)
+
+Built as designed, with one difference: `Settings::all()` returns a
+`Result`, as `get` does, since reading the file can fail.
+- **The store** (`src/settings.rs`): one per `App`, in `Commands` next
+  to the hub, so the page, the stem, Rust and a dev reload share it. The
+  file is `settings.json` in the data directory; `cli.rs` gives it from
+  the app's id when the app starts, and nothing is read until the first
+  use. A change is refused past 1 MB; otherwise it is written (a
+  temporary file, `sync_all`, renamed over) and only then put in memory
+  and broadcast, all under the store's lock. A change to the value it
+  already has writes nothing and sends nothing. A file that is not a JSON
+  object is an error, and is left as it is: it may be the user's to
+  recover.
+- **JavaScript:** `settings.get`, `set`, `remove`, `all` under
+  `permissions.settings`, on a worker thread. `get` answers `{ value }` or
+  `{}`, so a stored `null` and a missing key differ; `set(key,
+  undefined)` removes, as JSON drops it. `onChange((key, value))` is
+  `on('settings.change')`; listening needs the key as well. On a drop
+  notice it is called with `key` null: read `all()` again.
+- **Rust:** `Call::settings()` and `Setup::settings()`, a `Settings`
+  handle (`get::<T>`, `set`, `remove`, `all`), with no key. A change
+  from Rust reaches every runtime that listens, the caller's included;
+  one from a runtime reaches the others (`Hub::broadcast` with
+  `except`).
+- **Tests never touch the real data directory:** `Commands::keep_settings_in`
+  and `App::keep_settings_in` (hidden) give the file first, and the first
+  place given wins.
+- **Size:** the release host on darwin-arm64 went from 18,983,376 (`os`'s
+  head) to 19,032,992 bytes (+49,616: the `__TEXT` segment grew by three
+  16 KB pages). The code is about 35 KB of it (`__text` +33,108,
+  `__cstring` +1,144, `__const` +592), over the 20 KB estimated: serde's
+  generic code for the store's `get::<T>` and `set`, and the pretty
+  printer the file is written with. linux-x64-gnu at the next release.
+- **Tests:** the refusal lines (page and stem), and the listening one;
+  `the_settings_are_a_file_the_apps_rust_shares` (the file, the atomic
+  write, a stored `null`, removal, the 1 MB bound, a fresh store reading
+  the file, a broken file left alone);
+  `settings_changes_reach_the_other_runtimes` (page to stem, stem to page,
+  Rust to both, a removal, neither hearing its own);
+  `setups_run_before_the_app_and_teardowns_after` (a setup's write).
+- **After review (1 Dec):** a `get` no longer waits for the disk. One
+  lock was held across the write and its `sync_all` (`F_FULLFSYNC` on
+  macOS, 5.4 ms a `set` on this Mac), and std's mutex is not fair: a
+  `get` issued during 100 sets in a row waited for all that were left,
+  211 to 534 ms over five rounds. Now changes take turns on `changing`
+  and the values' lock is held for a look or a swap only: the same `get`
+  takes 2-3 µs, and the 100 sets take what they did (518-544 ms against
+  522-552). `a_get_does_not_wait_for_a_write` holds a write on a FIFO to
+  check it. The temporary file is `settings.json.<pid>.tmp`, so two
+  instances of one app do not write into each other's; they still
+  overwrite each other's settings (each keeps the values in memory),
+  until single-instance exists. Docs say both, and that `set` is a flush.
 
 #### 7. Publish the `sepal` crate
 
