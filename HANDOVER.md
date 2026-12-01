@@ -2151,8 +2151,8 @@ await getSecret('github-token');   // string | null
 import { notify, onClick, permission, requestPermission } from 'sepal/notifications';
 await permission();          // 'granted' | 'denied' | 'default', the web's names
 await requestPermission();   // asks, where the OS asks; answers as permission()
-const id = await notify({ title: 'Build done', body: '3 warnings' });
-const off = onClick((id) => …);
+const id = await notify({ title: 'Build done', body: '3 warnings', data: { build: 42 } });
+const off = onClick(({ id, data }) => …);
 ```
 
 - **Key:** `notifications: true`.
@@ -2181,12 +2181,35 @@ const off = onClick((id) => …);
 - **Where a click goes:** to the runtime that showed it, or to every
   listening runtime when that one has gone, so a click after a dev reload
   still lands (question 6).
+- **A click nobody hears yet is held** (Shivam's question, 1 Dec). On
+  macOS a click on a notification in Notification Center starts the app
+  when it is not running, and the click reaches the delegate while the
+  app launches: no runtime showed that notification, and no script has
+  called `onClick` yet, so as an event it would be dropped as unheard.
+  - The host keeps a click that no runtime took, the last 16 of them,
+    and gives them, in order, to the first runtime that listens for
+    `notifications.click`. So an app calls `onClick` when it starts and
+    hears the click that started it, as its first one. Nothing waits on
+    a timer: a held click moves when `events.listen` arrives.
+  - For that the delegate is there before the app finishes launching:
+    the window's start-up sets it, when the app has the key and runs
+    from a bundle. An app without the key loads none of it.
+  - **Which notification it was:** `notify()` takes `data`, any JSON up
+    to 4 KB, and a click carries it back with the id, `{ id, data }`.
+    The id is only good for the run that showed it; `data` is what the
+    app routes on (`{ issue: 12 }`). On macOS it rides in the
+    notification's `userInfo`, which the system keeps and hands to the
+    app it starts.
+  - **Linux does not start the app.** `org.freedesktop.Notifications`
+    tells the connection that showed the notification, and that is gone
+    with the app; the click is lost, and the docs say so. (The portal can
+    start a Flatpak app through D-Bus activation, which needs the app
+    installed as one: with the Flatpak work, not here.) Within a run,
+    held clicks work the same on both.
 - **Only title and body at first,** with a click on the notification
   itself. Buttons (actions), sounds and images come later (question 7):
   buttons work differently on each system (macOS registers categories
-  ahead of time; the portal takes them per notification). A click while
-  the app is not running does not start it: that needs the app registered
-  with the OS, which is the bundle's and autostart's part.
+  ahead of time; the portal takes them per notification).
 - **Pulls in:** on macOS `objc2-user-notifications` (in the `objc2`
   family the host already uses); on Linux, the zbus it shares.
 - **Size:** about 100 KB on macOS, and 100 to 200 KB more on Linux.
