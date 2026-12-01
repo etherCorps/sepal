@@ -3023,6 +3023,19 @@ feature to turn them off).
   "Documentation" link on crates.io goes to the README's section, as
   before. The same log showed cargo's new lint on `homepage` equal to
   `repository`; the line is removed.
+- **Another way to a docs.rs page exists, tried here, not built: let the
+  guard pass on docs.rs.** docs.rs sets `DOCS_RS=1`. With four lines in
+  `build.rs` that return before the error when it is set, `cargo doc
+  --lib --features screenshot --no-deps` on the published 0.3.0-alpha.0
+  package, against the stock crates, passes (1 min 8 s on this Mac,
+  stable 1.95) and writes the seven items: rustdoc does not type-check
+  function bodies, and the calls only the patched copies have are all in
+  bodies. So the earlier line here, "without the guard `rustdoc` would
+  stop on the calls only the patched copies have", was wrong. What it
+  costs: the guard has a door (a real build with `DOCS_RS` set and some
+  stock crate gets past it; all five stock does not compile), and one
+  more thing only a publish can try, in docs.rs's Linux sandbox. It is
+  Shivam's call; nothing in PR B does it.
 
 ##### sepal-watch
 
@@ -3595,10 +3608,16 @@ sepal-watch's `^0.3.0-alpha.0` accepts it: `pnpm release` leaves
 ```sh
 git switch main && git pull --ff-only origin main && git status --short   # nothing
 pnpm release prerelease        # 0.3.0-alpha.0 -> 0.3.0-alpha.1, commits "Release 0.3.0-alpha.1"
-git show --stat HEAD           # RELEASE_FILES
+git show --stat HEAD           # 11 files, a line each: 7 package.json, the crate's Cargo.toml, 2 Cargo.lock, CHANGELOG.md
 git push origin main           # release.yml: tests, hosts, pack, crates.io, tag, npm, GitHub Release
 gh run watch "$(gh run list --workflow release.yml --branch main --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
+
+(Run in a throwaway clone of the branch on 1 Dec: that commit, those 11
+files, `check-versions.js` passes, `cargo metadata --locked` accepts
+both locks, and `cargo package --no-verify` on the crate, which is
+`cargo publish --no-verify` without the upload, packs 43 files with the
+commit in `.cargo_vcs_info.json`, the one the job's first step compares.)
 
 **First run of the `crates` job.** If it fails before `cargo publish`
 (the environment, the trusted publisher), nothing is published anywhere:
