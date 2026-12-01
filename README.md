@@ -754,7 +754,8 @@ permissions: {
 	open: true,
 	window: true,
 	os: { env: ['EDITOR'] },              // the system's details, and these variables by name
-	settings: true                        // the app's settings store
+	settings: true,                       // the app's settings store
+	process: ['git']                      // the programs the app may run
 }
 ```
 
@@ -770,6 +771,7 @@ permissions: {
 | `env(name)`: an environment variable | `sepal/os` | its name in `os.env` |
 | `navigator.language`, `navigator.languages`: the user's locales; `navigator.platform` (`MacIntel`, `Linux x86_64`, `Win32`) | a global, nothing to import | none |
 | `get`, `set`, `remove`, `all`, `onChange`: the app's settings, any JSON value by key | `sepal/settings` | `settings` |
+| `spawn`, `run`, `which`: run a program, take its output as it comes | `sepal/process` | the program in `process` |
 | `quit()` | `sepal/app` | none |
 | `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
 | `on(name, listener)`: events a command or plugin sends from Rust; returns `off()` | `sepal/native` | none for the app's own; a plugin's, its key |
@@ -824,6 +826,82 @@ How the permissions work:
   launchd's, without anything exported in `~/.zshrc` or another shell
   profile. A variable set there is found in dev and `null` in the shipped
   app.
+- **`process`** lists the programs `sepal/process` may run: names
+  (`'git'`) and absolute paths (`'/usr/local/bin/ffmpeg'`), and a call has
+  to name one as it is listed. `true` allows any. macOS and Linux.
+
+  ```ts
+  import { spawn, run, which } from 'sepal/process';
+
+  const { code, stdout } = await run('git', ['rev-parse', 'HEAD']); // to its end, up to 1 MB of output
+
+  const child = await spawn('git', ['log', '--oneline'], {
+  	cwd: repo,
+  	onOutput: ({ stdout, stderr }) => show(stdout) // text, as it comes, from the first byte
+  });
+  const { code, signal } = await child.exit;
+  // child.write(text), child.close() (its input), child.kill() (SIGTERM; 'SIGKILL' to insist)
+
+  if (!(await which('git'))) tell_the_user_to_install_git();
+  ```
+
+  - **No shell.** The program gets its arguments as they are: nothing
+    reads `$HOME`, `*` or `;` in them.
+  - **The list limits which programs start, not what they do.** A listed
+    program does whatever its arguments ask, and some run others: `git`
+    runs hooks, aliases and `core.sshCommand`, `npm run` runs scripts,
+    `find -exec` runs anything. Check arguments that come from outside the
+    app (a file's content, a URL). A list that names a shell or a script
+    runner (`sh`, `bash`, `env`, `xargs`, `python`, `node`, `bun`, `deno`,
+    `npx`, …) allows
+    everything, as `true` does: the build, `sepal check` and dev warn.
+  - **Where a name is found.** A bundle opened from Finder gets
+    `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, not the one your shell profile
+    sets, so a name is looked for in the app's `PATH` and then in the
+    usual install folders: `/etc/paths` and `/etc/paths.d` (macOS),
+    Homebrew's and MacPorts', `/usr/local/bin`, `/snap/bin`, then
+    `~/.local/bin`, `~/.cargo/bin`, and the shim folders of Volta, mise,
+    asdf, Bun, Deno, pnpm, Nix and Linuxbrew. No shell is run to find
+    them. The child gets the same folders as its `PATH`, so a listed `npm`
+    finds `node`. When a listed program is not found, the call rejects
+    and names every folder it looked in; `which(name)` answers the file
+    that would run, or `null`, without running it.
+  - **nvm is not covered.** Its folders are one per Node version, and
+    which is current is the shell's to say. List the absolute path
+    (`~/.nvm/versions/node/v22.11.0/bin/node` written out in full), or use
+    a version manager that has a shim folder.
+  - **Dev warns** at launch about each listed name the bundle would not
+    run as dev does: one only your shell's `PATH` has, or one the bundle
+    finds as another file (Homebrew's `git` in dev, `/usr/bin/git` in the
+    bundle).
+  - **Apple's stand-ins.** On macOS `/usr/bin/git`, `python3`, `make`,
+    `clang` and some seventy more are one file under many names, which
+    runs the real tool from Xcode or the Command Line Tools. On a Mac with
+    neither, the file is there but only asks to install them. The host
+    tells that without running anything (the file is the same one as
+    `/usr/bin/git`, and there is no developer folder: none where
+    `xcode-select` points, no Xcode, no Command Line Tools) and passes it
+    over: `which('git')` is `null` there, or Homebrew's, and the not-found
+    message says the tools are missing and that `xcode-select --install`
+    installs them.
+  - **Pass `cwd`.** A bundle opened from Finder runs in `/`, dev in the
+    project's folder: a program that reads or writes relative paths needs
+    its folder given.
+  - **Output is text, taken, not pushed.** It is read as UTF-8; a program
+    that writes binary data to its output (an image, an archive) comes
+    out damaged: have it write to a file and read that. The host keeps up
+    to 256 KB of each of the child's streams; past that the child waits,
+    as it would on a terminal nobody reads. `onOutput` given to `spawn()`
+    hears everything; `child.onOutput()` adds a listener later, for what
+    comes from then on. `exit` settles after the last output.
+  - **A child belongs to the runtime that started it**, the page or the
+    server code, each its own: in an app that stays in the background,
+    the window closing ends the page's programs and not the server
+    code's. When its runtime goes (a dev reload, the window closing, the
+    app quitting) the child is killed, with everything it started: each
+    child leads a process group, and the group gets the signal, from
+    `kill()` too. A program that leaves its group (a daemon) is not
+    reached. A program that should outlive the app is not this API's.
 - **Any other key stops the app at launch,** naming it, unless a plugin the
   host was built with claims it. A plugin's key is the plugin's name, and
   its value is the plugin's to read.
@@ -1051,7 +1129,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
   src/native.js           sepal/native: invoke(), commands written in Rust, and on(), their events
-  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js   desktop APIs
+  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js, process.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
   vite/vite.js            sepal/vite: sepal(), the Vite preset (a web build from index.html), and withSepal(), SvelteKit's options

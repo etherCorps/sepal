@@ -49,7 +49,7 @@ export const SEPAL_ICON = fileURLToPath(new URL('./icon.png', import.meta.url));
  * @param {import('./vite.js').Config} options
  * @param {string} root the project
  * @param {string} static_dir where the icon is looked for; empty when there is none
- * @returns {{ json: string, icon: string | null } | null}
+ * @returns {{ json: string, icon: string | null, warnings: string[] } | null}
  */
 export function manifest(options, root, static_dir) {
 	if (!options.app && !options.permissions) return null;
@@ -76,7 +76,31 @@ export function manifest(options, root, static_dir) {
 		}
 	}
 	const json = JSON.stringify(options.permissions ? { ...app, permissions: options.permissions } : app, null, '\t') + '\n';
-	return { json, icon };
+	return { json, icon, warnings: process_warnings(options.permissions) };
+}
+
+/**
+ * Programs that run whatever they are given (`SHELLS` in
+ * crates/host/src/api/process.rs).
+ */
+const SHELLS = ['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'osascript', 'powershell', 'pwsh', 'cmd', 'env', 'xargs', 'python', 'perl', 'ruby', 'node', 'bun', 'deno', 'npx'];
+
+/**
+ * What to say about `permissions.process` when it allows running anything:
+ * `true`, or a list that names a shell or a script runner. A warning, not
+ * an error: some apps are for exactly that.
+ * @param {{ process?: unknown } | undefined} permissions
+ * @returns {string[]}
+ */
+export function process_warnings(permissions) {
+	const allowed = permissions?.process;
+	if (allowed === true) return ['permissions.process is true: the app can run any program. List the programs it needs instead'];
+	if (!Array.isArray(allowed)) return [];
+	return allowed.flatMap((entry) => {
+		// Without its folder and version: `/usr/bin/python3.12` is `python`.
+		const name = String(entry).split('/').pop()?.replace(/[\d.]+$/, '') ?? '';
+		return SHELLS.includes(name) ? [`permissions.process lists \`${entry}\`: ${name} runs whatever it is given, so the app can run any program`] : [];
+	});
 }
 
 /**

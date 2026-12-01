@@ -35,7 +35,7 @@ use crate::settings::{Settings, Store};
 /// Keys the host will read itself once its next APIs land (HANDOVER,
 /// "The prebuilt additions"). No plugin may take one, so that adding them
 /// breaks no app. Each moves to `BUILT_IN` as its API lands.
-const RESERVED: [&str; 3] = ["process", "secrets", "notifications"];
+const RESERVED: [&str; 2] = ["secrets", "notifications"];
 
 /// What a command gets besides its argument.
 pub struct Call {
@@ -163,9 +163,18 @@ pub struct Commands {
     /// The app's settings, one store for the page, the stem and Rust, which
     /// outlives a dev reload too.
     settings: Arc<Store>,
+    /// The programs the runtimes started (`sepal/process`), so that the
+    /// app's end reaches them all.
+    #[cfg(unix)]
+    children: Arc<crate::api::process::Children>,
 }
 
 impl Commands {
+    #[cfg(unix)]
+    pub(crate) fn children(&self) -> &Arc<crate::api::process::Children> {
+        &self.children
+    }
+
     /// The permission keys the plugins claim.
     pub fn plugins(&self) -> &[&'static str] {
         &self.plugins
@@ -353,6 +362,10 @@ pub(crate) fn with_plugins(
     for teardown in teardowns.into_iter().rev() {
         teardown();
     }
+    // After the teardowns, which may still talk to one: a runtime that is
+    // stuck, and so never dropped, does not keep its programs running.
+    #[cfg(unix)]
+    commands.children().close();
     result
 }
 

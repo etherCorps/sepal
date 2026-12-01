@@ -35,4 +35,11 @@ export interface Permissions {
 	os?: boolean | { env?: string[] };
 	/** The app's settings (`sepal/settings`), shared with the app's Rust. */
 	settings?: boolean;
+	/**
+	 * The programs `sepal/process` may run: names (`'git'`, found in the
+	 * app's `PATH` and the usual install folders) and absolute paths. `true`
+	 * allows any. The list limits which programs start, not what they do:
+	 * `git` runs hooks and aliases, and a shell or `node` runs anything.
+	 */
+	process?: boolean | string[];
 }

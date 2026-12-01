@@ -110,6 +110,7 @@ impl Hub {
         let sink = Arc::new(Sink {
             queue: Mutex::default(),
             wake: Box::new(wake),
+            ended: Mutex::default(),
         });
         let mut sinks = self.sinks.lock().unwrap();
         sinks.retain(|sink| sink.strong_count() > 0);
@@ -142,6 +143,22 @@ impl Hub {
 pub struct Sink {
     queue: Mutex<Queue>,
     wake: Box<dyn Fn() + Send + Sync>,
+    /// What to do when the runtime has gone (`when_gone`).
+    ended: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+}
+
+/// The runtime has gone: what waited for that runs, on a thread of its
+/// own. The last reference may be one an `emit` held for a moment, on a
+/// thread that holds locks the work needs.
+impl Drop for Sink {
+    fn drop(&mut self) {
+        let ended = std::mem::take(self.ended.get_mut().unwrap());
+        if !ended.is_empty() {
+            let _ = std::thread::Builder::new()
+                .name("sepal-runtime-gone".into())
+                .spawn(move || ended.into_iter().for_each(|run| run()));
+        }
+    }
 }
 
 #[derive(Default)]
@@ -166,6 +183,12 @@ enum Entry {
 }
 
 impl Sink {
+    /// Do `run` once this runtime has gone (a dev reload, its window
+    /// closing, the stem stopping): what the host holds for it ends then.
+    pub(crate) fn when_gone(&self, run: impl FnOnce() + Send + 'static) {
+        self.ended.lock().unwrap().push(Box::new(run));
+    }
+
     /// Start or stop listening for `name`.
     pub(crate) fn listen(&self, name: &str, listening: bool) {
         let mut queue = self.queue.lock().unwrap();

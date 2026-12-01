@@ -108,6 +108,12 @@ pub(crate) fn run(
     let (mut app, rest) = load(args, &commands)?.ok_or(USAGE)?;
     app.dev = watch;
     let permissions = app.manifest.permissions.clone();
+    #[cfg(unix)]
+    if watch {
+        for warning in crate::api::process::warnings(&permissions.process) {
+            eprintln!("[host] warning: {warning}");
+        }
+    }
     keep_settings(&app);
 
     let body = move || match shot {

@@ -280,6 +280,8 @@ fn the_stem_is_refused_what_the_manifest_does_not_allow() {
     says("clipboard", "using the clipboard is not allowed");
     says("os", "reading the system's details is not allowed");
     says("settings", "using the app's settings is not allowed");
+    #[cfg(unix)]
+    says("process", "running sh is not allowed");
     says("network", "a request to https://example.com is not allowed");
     says("node:fs", "there is no Node here");
     says("page module", "server code loads only from _server/");
@@ -627,4 +629,98 @@ fn the_page_can_quit_the_app_too() {
         );
         doc.wait(0.02);
     }
+}
+
+/// The stem runs programs as the page does, and they are its own: a
+/// child it left running ends with it.
+#[cfg(unix)]
+#[test]
+fn the_stems_programs_end_with_it() {
+    let app = fixture("process", |manifest| {
+        manifest["permissions"]["process"] = serde_json::json!(["/bin/echo", "sh"]);
+    });
+    let mut doc = open(&app);
+    let seen = run(
+        &mut doc,
+        "const ask = async (body) => (await fetch('/api/process', { method: 'POST', body: JSON.stringify(body) })).json();
+         seen.echo = await ask({ program: '/bin/echo', args: ['from the stem'] });
+         seen.kept = await ask({ program: 'sh', args: ['-c', 'sleep 300'], keep: true });",
+    );
+    assert_eq!(seen["echo"]["stdout"], "from the stem\n", "{seen}");
+    assert_eq!(seen["echo"]["code"], 0, "{seen}");
+    let pid = seen["kept"]["pid"].as_u64().unwrap().to_string();
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(alive());
+    drop(doc);
+    let started = Instant::now();
+    while alive() {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the stem's child outlived it"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The page's programs are the page's, not the app's: in an app that
+/// stays in the background, the window closing ends them while the stem,
+/// and what the stem runs, go on. One of them writes without end, and so
+/// waits on a full buffer once nobody takes its output.
+#[cfg(unix)]
+#[test]
+fn a_pages_programs_end_with_the_page_while_the_stem_stays() {
+    let app = fixture("page-process", |manifest| {
+        manifest["background"] = json!(true);
+        manifest["permissions"]["process"] = json!(["sh", "yes"]);
+    });
+    let mut doc = open(&app);
+    let seen = run(
+        &mut doc,
+        "const child = await programs.spawn('sh', ['-c', 'sleep 300 & echo $!; wait'], {
+             onOutput: (output) => (seen.grandchild = Number(output.stdout))
+         });
+         seen.child = child.pid;
+         seen.endless = (await programs.spawn('yes')).pid;
+         const kept = await fetch('/api/process', { method: 'POST', body: JSON.stringify({ program: 'sh', args: ['-c', 'sleep 300'], keep: true }) });
+         seen.stems = (await kept.json()).pid;
+         while (!seen.grandchild) await new Promise((later) => setTimeout(later, 5));",
+    );
+    let alive = |pid: &Value| {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let gone = |pid: &Value| {
+        let started = Instant::now();
+        while alive(pid) {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the process {pid} is still running"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    for pid in ["child", "grandchild", "endless", "stems"] {
+        assert!(alive(&seen[pid]), "{pid}: {seen}");
+    }
+
+    let stem = doc.stem().unwrap();
+    drop(doc);
+    gone(&seen["child"]);
+    gone(&seen["grandchild"]);
+    gone(&seen["endless"]);
+    assert!(stem.status().running());
+    assert!(alive(&seen["stems"]), "the stem's own program goes on");
+    drop(stem);
+    gone(&seen["stems"]);
 }

@@ -100,7 +100,7 @@ at the size when a change adds crates or features.
   runtime before its first script, `__sb_host.locales`), `async-context.js` (`AsyncLocalStorage`), `native.js`
   (`invoke()`: commands written in Rust; `on()`: their events, whose
   listeners are in `host-call.js`), `fs.js`, `dialog.js`, `clipboard.js`,
-  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js` (desktop APIs; public names are camelCase),
+  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js`, `process.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
   `dom.js` (the opt-in DOM layer for web component libraries), `lru.js`
@@ -664,6 +664,24 @@ at the size when a change adds crates or features.
   (`sync_all` is a full flush on macOS, ~5 ms), and behind one lock it
   waited for every pending `set`. Two instances of one app overwrite each
   other's settings until single-instance exists.
+- **A child process is its runtime's, not the `Api`'s** (`api/process.rs`,
+  unix only). The page and the stem share the `Api`, and in a
+  `background: true` app the stem keeps it alive after the window closed:
+  tied to it, the page's child was never killed. A child ends when its
+  runtime's `Sink` is dropped (`Sink::when_gone`, one per runtime with
+  children; it runs on a thread of its own, since the last reference may
+  be one an `emit` held with locks taken), and `with_plugins` kills what
+  is left after the teardowns (`close`). The hook holds the `Children`
+  strongly: the last runtime's end comes after the `Api` and its
+  `Commands` are gone. A child is reaped only after both its
+  pipes ended, by the thread that read stdout, with its state locked: the
+  zombie keeps the pid until then, so `kill(-pid)` cannot reach a
+  stranger's group. Output is signalled once and taken (`process.output`,
+  `process.read`), as `sepal-watch` does; a full buffer (`BUFFER`) stops
+  the pipe's thread on a condvar, which is not polling. A name is found
+  in the app's `PATH` and then the usual install folders (`folders`),
+  never by running a shell; Apple's stand-ins in `/usr/bin` are passed
+  over when no developer tools are installed (`asks_to_install`).
 - **An unknown permission key stops the app** (`Permissions::parse_claiming`),
   so every load in `cli.rs` goes through `AppDir::load` with the app's
   commands, claiming the plugins' keys: in a window, from inside a bundle,

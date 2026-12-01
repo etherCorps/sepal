@@ -1997,19 +1997,63 @@ const off = onChange((key, value) => …);   // value undefined: removed
 **`process`: running programs** (`sepal/process`)
 
 ```ts
-import { spawn, run } from 'sepal/process';
+import { spawn, run, which } from 'sepal/process';
 const child = await spawn('git', ['status', '--porcelain'], { cwd, env });
 child.onOutput(({ stdout, stderr }) => …);  // text, as it comes
 child.write('input');  child.close();  child.kill();
 const { code, signal } = await child.exit;
 const { code, stdout, stderr } = await run('git', ['rev-parse', 'HEAD']); // waits, up to 1 MB of output
+await which('git'); // '/opt/homebrew/bin/git', or null
 ```
 
 - **Never through a shell:** a program and its arguments, as an array, run
   directly. An argument is never parsed as shell syntax.
 - **Key:** `process` is `true` (any program) or a list of program names
-  (looked up on `PATH`) and absolute paths, `['git', '/usr/local/bin/ffmpeg']`.
-  The program is resolved before it runs, and has to be one of them.
+  and absolute paths, `['git', '/usr/local/bin/ffmpeg']`. The program
+  asked for has to be one of them, as written, and is resolved before it
+  runs.
+- **Finding a name** (Shivam, 1 Dec). A bundle opened from Finder gets
+  `PATH=/usr/bin:/bin:/usr/sbin:/sbin` from launchd, not the shell
+  profile's, so a program from Homebrew or `~/.local/bin` is found in dev
+  and missing in the shipped app. A name is therefore looked for in the
+  usual install folders as well, and nothing is executed to find them (no
+  login shell: it runs the user's shell config at every launch, which can
+  take seconds, prompt, or fail). The first folder that has the name as an
+  executable file wins, in this order:
+  1. the app's own `PATH`;
+  2. the system's: on macOS what `path_helper` gives a login shell, read
+     as files (`/etc/paths`, then `/etc/paths.d/*` in name order), then
+     `/opt/homebrew/bin`, `/opt/homebrew/sbin`, `/opt/local/bin`; on Linux
+     `/usr/local/bin` and `/snap/bin`;
+  3. the user's: `~/.local/bin`, `~/.cargo/bin`, then the shim folders,
+     `~/.volta/bin`, mise's (`~/.local/share/mise/shims`), asdf's
+     (`~/.asdf/shims`), `~/.bun/bin`, `~/.deno/bin`, pnpm's home
+     (`~/Library/pnpm` on macOS, `~/.local/share/pnpm` on Linux),
+     `~/.nix-profile/bin`, the Nix system profile
+     (`/nix/var/nix/profiles/default/bin`, `/run/current-system/sw/bin`)
+     and Linuxbrew (`/home/linuxbrew/.linuxbrew/bin`, `~/.linuxbrew/bin`).
+
+  The system's own folders come first, through the app's `PATH`, so a
+  file dropped into a user folder cannot take the place of `/usr/bin/git`.
+  - **The child gets the same list as its `PATH`** (unless `env` gives
+    one), so a listed `npm` finds `node` through its `#!/usr/bin/env node`.
+  - **nvm is not covered:** its folders are per version
+    (`~/.nvm/versions/node/v22.1.0/bin`), and which one is current is the
+    shell's to say. The docs say so, and to list the absolute path, or to
+    use a version manager with shims.
+  - **Not found**, the call rejects, naming where it looked:
+    "`git` is in permissions.process but was not found. Looked in:
+    /usr/bin, /bin, … , ~/.cargo/bin, … . A bundle opened from Finder does
+    not get the PATH your shell profile sets: install the program in one
+    of these folders, or list its absolute path."
+  - **Dev warns at launch** for each listed name the bundle would not run
+    as dev does: the same lookup with the launcher's `PATH` in place of
+    the shell's (`/usr/bin:/bin:/usr/sbin:/sbin` on macOS,
+    `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` on
+    Linux) finds no file, or another file than dev's (compared as real
+    paths: a Homebrew `git` in dev, `/usr/bin/git` in the bundle).
+  - **`which(name)`** in `sepal/process`: the path that would run, or
+    `null`. For listed names only; any other is refused as `spawn` is.
 - **Changed: what the list limits, in the docs.** The list limits which
   programs start, not what they do. A listed program does whatever its
   arguments ask of it, and some run others: `git` runs hooks, aliases and
@@ -2293,6 +2337,100 @@ Built as designed, with one difference: `Settings::all()` returns a
   instances of one app do not write into each other's; they still
   overwrite each other's settings (each keeps the values in memory),
   until single-instance exists. Docs say both, and that `set` is a flush.
+
+##### 6.3 `process` (1 Dec, branch `process`)
+
+Built as designed, with name resolution as decided on 1 Dec (above).
+macOS and Linux (`cfg(unix)`); elsewhere the calls do not exist yet.
+- **The key:** `permissions.process` is a `Scope`; an entry that is
+  neither a name nor an absolute path stops the app. A call has to name a
+  program as it is listed (`'git'` listed does not allow `/usr/bin/git`),
+  checked before a thread starts; finding it is the thread's.
+- **Finding a name** (`process::folders`, `find`): the app's `PATH`
+  (absolute entries, each once), `/etc/paths` and `/etc/paths.d/*` read
+  as files on macOS, the install folders, then the user's and the shim
+  folders, in the order above. The child's `PATH` is that list unless
+  `env` gives one. Not found, the call rejects with every folder it
+  looked in (`~` for the home), the app's own `PATH` marked.
+- **Dev's warnings** (`process::warnings`, from `cli.rs` under
+  `--watch`): `true`, each shell or runner (by name, without folder and
+  version: `/usr/bin/python3.12` is `python`), and each name the same
+  lookup with the launcher's `PATH` finds nowhere or as another real
+  file. The build and `sepal check` warn about `true` and the shells
+  (`process_warnings` in `vite/app.js`, through `manifest()`'s
+  `warnings`); the lookup is dev's alone, since it is about this machine.
+- **Children** (`process::Children`, in `Commands` like the hub): each
+  child leads a process group (`process_group(0)`). stdout and stderr
+  each have a thread blocked in `read`, filling a buffer of at most
+  256 KB (plus the 64 KB chunk that filled it) and then waiting on a
+  condvar until `process.read` takes it. Bytes into an empty buffer send
+  one `process.output` to the runtime that spawned it, counted only when
+  queued. The stdout thread joins stderr's, waits for the child without
+  reaping it (`waitid` with `WNOWAIT`), then reaps it with the state
+  locked and signals once more: `read` answers `exit` (`code`, `signal`)
+  with the last output, and forgets the child. Text is UTF-8, a character
+  cut by a read kept for the next.
+- **Lifetime:** a child is its runtime's (changed on 1 Dec, below). When
+  the runtime's `Sink` is dropped (a dev reload, the window closing, the
+  stem stopping) its children's groups get `SIGKILL`; `with_plugins`
+  does the same for every child left, after the teardowns. `kill()` signals the group (`SIGTERM`, or `SIGKILL`,
+  `SIGINT`, `SIGHUP`, `SIGQUIT`). The pid stays the child's until both
+  pipes ended and it is reaped, so a signal never reaches a group that
+  took the number later. What a child left running in its group after it
+  exited and closed its pipes is not tracked.
+- **Found while building:** a `write` the child never reads waits on its
+  worker thread; with the `Arc<Api>` in that closure the `Api` was never
+  dropped and the child never killed
+  (`a_child_that_never_reads_its_input_goes_too`).
+- **After review (1 Dec):**
+  - **A page's children end with the page.** They were the `Api`'s,
+    which the page and the stem share: in a `background: true` app the
+    window closed, the stem kept the `Api`, and the page's child waited
+    on a full buffer until quit. Now a child is its runtime's:
+    `Sink::when_gone` runs when the runtime's sink is dropped and kills
+    that runtime's children (`Children::abandon`, by the sink's
+    address). An `emit` that answers `Gone` kills the child too, as asked,
+    but it is not what does the work: a child waiting on a full buffer
+    emits nothing, and neither does a silent one.
+    `a_pages_programs_end_with_the_page_while_the_stem_stays` has a
+    child, its own child, and a `yes` that fills its buffer, against a
+    program of the stem's that goes on.
+  - **Apple's stand-ins** are passed over when no developer tools are
+    installed (`asks_to_install`): the same file as `/usr/bin/git` (the
+    stand-ins are hard links of one file, 78 names on macOS 27), and no
+    developer folder (`/var/db/xcode_select_link`'s target, Xcode's, the
+    Command Line Tools'). Nothing is run. `which()` then answers `null`
+    or the next folder's, and the not-found message says so. Not checked
+    on a Mac without the tools: this one has Xcode.
+  - `spawn()` takes `onOutput`, added before the first read; `run()` uses
+    it. `bun`, `deno` and `npx` are warned about. Docs: output is text, a
+    bundle's working folder is `/`.
+- **JavaScript** (`sepal/process`): `spawn` (a `Child`: `pid`,
+  `onOutput`, `write`, `close`, `kill`, `exit`), `run` (to the end, 1 MB,
+  the child killed past it) and `which`. One read at a time per child; a
+  signal during a read means another. Output taken while there is no
+  `onOutput` listener is dropped, so it is added right after `spawn()`
+  resolves.
+- **Not done:** a host that is killed outright (`SIGKILL`, a crash)
+  leaves its children running; nothing on macOS ends them without a
+  watcher process. Windows.
+- **Not done:** a silent child of a runtime whose sink is never dropped
+  (a stem left stuck) lasts until quit.
+- **Size:** the release host on darwin-arm64 went from 19,033,008
+  (`settings`' head) to 19,082,736 bytes (+49,728, three 16 KB pages of
+  `__TEXT`): `__text` +48,932, `__cstring` +1,564, `__const` +880. Over
+  the 40 KB estimated. With the review's changes 19,099,280
+  (+66,272 in all, a fourth page).
+- **Tests:** `tests/process.rs` (arguments as given, exit codes, `cwd`
+  and `env`, the list as written, `which`, the not-found message, the
+  child's `PATH`, input, `kill`; 10.9 MB in order through the buffer, no
+  read over 320 KB; `run`'s 1 MB; a child's own child killed with the
+  runtime and by `kill()`; a blocked write; idle turns with a child
+  alive), `the_stems_programs_end_with_it`, the refusal lines (page,
+  stem, listening), the strict key, and in `process.rs` the cut
+  character, the shells, the folders' order and dev's warnings against
+  two folder trees. `add.test.js` has the build's warnings. The dev
+  warning was also seen in a real `--watch` launch.
 
 #### 7. Publish the `sepal` crate
 

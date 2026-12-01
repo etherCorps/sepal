@@ -106,6 +106,7 @@ export default function adapter({ out = 'dist' } = {}) {
 
 			const assets = resolve(root, builder.config.files?.assets ?? 'static');
 			const written = manifest(session.options, root, existsSync(assets) ? assets : '');
+			for (const warning of written?.warnings ?? []) builder.log.warn(`sepal: ${warning}`);
 			if (written) writeFileSync(join(to, 'app.json'), written.json);
 			if (written?.icon) cpSync(written.icon, join(to, 'icon.png'));
 			const compiled = compile_bytecode(to, (message) => builder.log.warn(message));
