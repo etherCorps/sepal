@@ -100,7 +100,7 @@ at the size when a change adds crates or features.
   runtime before its first script, `__sb_host.locales`), `async-context.js` (`AsyncLocalStorage`), `native.js`
   (`invoke()`: commands written in Rust; `on()`: their events, whose
   listeners are in `host-call.js`), `fs.js`, `dialog.js`, `clipboard.js`,
-  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js`, `process.js`, `secrets.js` (desktop APIs; public names are camelCase),
+  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js`, `process.js`, `secrets.js`, `notifications.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
   `dom.js` (the opt-in DOM layer for web component libraries), `lru.js`
@@ -693,18 +693,36 @@ at the size when a change adds crates or features.
   another build's item (-25244) even when both are signed with one
   identity, so `delete` falls back to the older `SecKeychainItemDelete`.
   Dev keeps its secrets under `<id>.dev` (`secrets::service`), apart from
-  the shipped app's. **Dev's throwaway bundle is not signed**
-  (`--bundle … --unsigned`, from `dev_window` and `sepal run`): signed as
-  a whole, even ad hoc, its signature covers the page's files, and every
-  build of the app was another program, prompted again. Unsigned, the
-  program is the host binary: the prebuilt calyx never changes, and an
-  app's own host is signed after each cargo build when `SEPAL_SIGN` names
-  an identity (`sign_dev_host` in `vite/native.js`). On Linux the kept
+  the shipped app's. **Dev's throwaway bundle holds no page**
+  (`--bundle … --dev`, from `dev_window` and `sepal run`;
+  `without_the_page` in `cli.rs`): signed with the page inside, even ad
+  hoc, every build of the app was another program to macOS, prompted
+  again by the keychain. It has to be signed all the same: macOS will not
+  ask about notifications for an unsigned bundle. Without the page its
+  signature is the same until the host, the app's name, its version or
+  its icon changes; with `SEPAL_SIGN` it is signed with that identity
+  instead, and so is an app's own host after each cargo build
+  (`sign_dev_host` in `vite/native.js`). On Linux the kept
   keyring and bus are dropped when a call finds them gone, and the call
   made once more on new ones.
   **Tests never touch the keychain**: `secrets_round_trip_in_a_real_keychain`
   runs only with `SEPAL_TEST_KEYCHAIN=1` (the Linux container with a
   keyring daemon, or by hand).
+- **A notification's click is held when nobody hears it**
+  (`api/notifications.rs`, `Clicks`, in `Commands`): it goes to the
+  runtime that showed the notification, else to every listener, else it
+  waits (the last 16) for the first `events.listen` of
+  `notifications.click`, which `Api::listen` hands them to. On macOS a
+  click can start the app, so `window::run` sets the centre's delegate
+  before the event loop runs (`at_launch`, only with the key, 0.09 ms),
+  and the `data` rides in the notification's `userInfo`. macOS refuses,
+  without asking the user, an app whose bundle is unsigned or lies under
+  `/tmp` ("Failed to find or validate client" in usernoted's log), and
+  asking for the centre from a bare binary throws: `center()` checks for
+  a bundle first. On Linux a thread (`sepal-notifications`) waits for the
+  server's signals on the shared session bus, started by the first
+  `notify`. **Tests show no notification**: a valid `notify` is only
+  made under `SEPAL_TEST_NOTIFICATIONS`, against a test server.
 - **An unknown permission key stops the app** (`Permissions::parse_claiming`),
   so every load in `cli.rs` goes through `AppDir::load` with the app's
   commands, claiming the plugins' keys: in a window, from inside a bundle,

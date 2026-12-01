@@ -2523,7 +2523,9 @@ Built as designed: `getSecret`, `setSecret`, `deleteSecret` under
     share secrets, and a write from dev never puts the shipped app's own
     secret behind a prompt. The keychain test checks the two are apart.
   - **Dev's throwaway bundle is not signed** (`calyx --bundle … --unsigned`,
-    from `dev_window` and `sepal run`). The program the keychain sees is
+    from `dev_window` and `sepal run`; **replaced in 6.5 by `--dev`**, a
+    signed bundle without the page, since macOS refuses notifications
+    from an unsigned one). The program the keychain sees is
     then the host binary: the prebuilt calyx is the same from one build
     of the app to the next, and nothing asks until a Sepal upgrade.
     Checked with the probe (an unsigned bundle, the page changed: not
@@ -2617,6 +2619,83 @@ Built as designed: `getSecret`, `setSecret`, `deleteSecret` under
 - **Not run:** KWallet; the Secret portal (no Flatpak build of an app
   exists); a locked keyring's prompt; the tests on linux-x64 (only its
   build).
+
+##### 6.5 `notifications` (1 Dec, branch `notifications`)
+
+Built as designed, with the answer to the click that starts the app
+(above): `notify({ title, body, data })`, `onClick(({ id, data }))`,
+`permission()`, `requestPermission()`, under `permissions.notifications`.
+- **Clicks** (`api/notifications.rs`, `Clicks`, one per `App` in
+  `Commands`): to the runtime that showed the notification; that one
+  gone, to every runtime that listens; nobody, held (the last 16) and
+  given to the first `events.listen` of `notifications.click`. The host
+  remembers the last 256 notifications' runtime and `data`.
+- **macOS:** `objc2-user-notifications` 0.3 and `block2`, both of the
+  family the host has. The delegate is set in `window::run` before the
+  event loop runs, for an app with the key (0.09 ms; 1.4 ms the first
+  time on this Mac). It shows notifications while the app is in front
+  too. `data` is in `userInfo`, as JSON under one key. The calls wait for
+  the centre's completion blocks on their worker thread.
+- **Linux:** `Notify` on `org.freedesktop.Notifications` through the
+  shared session bus, with the click as the `default` action; a thread,
+  `sepal-notifications`, started by the first `notify`, waits for
+  `ActionInvoked` and `NotificationClosed` on that connection, and is
+  started again on a new connection when the bus went. Inside Flatpak,
+  `AddNotification` on the portal and its `ActionInvoked`.
+- **Found on macOS, by hand** (a probe app calling the API; macOS 27):
+  - **A bundle under `/tmp` is refused without the user being asked**
+    (`UNErrorDomain` 1; usernoted logs "Failed to find or validate
+    client"), however it is signed and launched. From the project's
+    `node_modules/.sepal`, where dev keeps its bundle, macOS asked.
+  - **An unsigned bundle is refused the same way.** Signed ad hoc as a
+    whole, or with an identity, and run directly as dev runs it, it is
+    known to macOS. So #30's unsigned dev bundle could not notify.
+  - **Dev's bundle is therefore signed again, and holds no page**
+    (`--dev` in place of `--unsigned`; `without_the_page`): the host,
+    `Info.plist` and the icon, with two empty files as Sepal's mark. Its
+    signature is the same from one build of the app to the next
+    (`devs_bundle_is_the_same_program_whatever_the_page` compares the
+    code-directory hashes), which is what the keychain needed, and it is
+    signed, which is what notifications need. With `SEPAL_SIGN` it is
+    signed with that identity, plainly: no hardened runtime, no
+    timestamp.
+  - An error from `requestAuthorization` is passed on ("macOS did not
+    ask the user about this app's notifications: …") instead of reading
+    as the user's refusal.
+- **Not seen on macOS: a notification on screen, and a click.** The
+  permission prompt came up and nobody was there to answer it (the probe
+  was stopped after a few seconds, which macOS recorded as "denied" for
+  `dev.sepal.notify-probe`; it is in System Settings, Notifications, as
+  "Notify Probe", to remove by hand). What ran on macOS: the permission
+  state (`default`, then `denied`), the refusals above, `notify`
+  rejecting when denied, the delegate being set at launch without harm.
+  What did not: `addNotificationRequest`, the delegate's two methods,
+  `data` through `userInfo`, and a click starting the app. That needs a
+  person at the Mac once: allow the prompt, click the notification, quit
+  the app, click one in Notification Centre.
+- **Linux, in the container** against a test server on a session bus
+  (a Python `org.freedesktop.Notifications` that takes `Notify` and
+  clicks the last one when told): the notification arrives with the
+  app's name, title, body and the `default` action; its click comes back
+  as `{ id, data }`; a click with no listener is held and is the next
+  listener's first; with no server `notify` rejects, saying so.
+- **Idle wake-ups, with a notification shown** (the container, `drive`
+  idling 20 s after `notify`, per thread from `/proc`): `zruntime`,
+  `async-io` and `sepal-notifications` 0 each. One click woke `zruntime`
+  and `sepal-notifications` once each.
+- **Size:** darwin-arm64 19,100,768 to 19,150,464 (+49,696).
+  linux-arm64 24,912,800 to 24,994,848 (+82,048). **linux-x64, the one
+  the limit is about: 28,432,800 to 28,534,768 (+101,968)**, 1,465,232
+  under 30,000,000, inside the estimate. Step 6 as a whole took linux-x64
+  from 26,086,032 (after `process`) to 28,534,768.
+- **Tests:** `a_click_finds_a_listener_or_waits_for_one` (the routing,
+  with sinks and no system), `notifications_are_checked_before_the_system`
+  (arguments, the 4 KB of `data`, and on macOS the bundle a test binary
+  is not), the refusal lines (page, stem, listening), and
+  `notifications_on_a_session_bus`, which does nothing without
+  `SEPAL_TEST_NOTIFICATIONS`. No test shows a notification.
+- **Not run:** everything on macOS past the permission prompt (above);
+  a real notification server (GNOME's, KDE's, dunst); the portal.
 
 #### 7. Publish the `sepal` crate
 
