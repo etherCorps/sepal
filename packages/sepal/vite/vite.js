@@ -121,6 +121,7 @@ const PAGE = `<!doctype html>
  *   allows any program.
  * - `secrets`: the OS's keychain (`sepal/secrets`), for the app's own
  *   tokens and passwords.
+ * - `notifications`: the system's notifications (`sepal/notifications`).
  *
  * An interface (vite/permissions.d.ts, `sepal/permissions`), so that a
  * plugin's package can add its key:

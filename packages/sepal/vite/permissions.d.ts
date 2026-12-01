@@ -48,4 +48,9 @@ export interface Permissions {
 	 * on Linux other programs of the user's can read an unlocked keyring.
 	 */
 	secrets?: boolean;
+	/**
+	 * The system's notifications (`sepal/notifications`). On macOS the user
+	 * is asked as well, the first time.
+	 */
+	notifications?: boolean;
 }

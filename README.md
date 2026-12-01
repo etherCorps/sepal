@@ -756,7 +756,8 @@ permissions: {
 	os: { env: ['EDITOR'] },              // the system's details, and these variables by name
 	settings: true,                       // the app's settings store
 	process: ['git'],                     // the programs the app may run
-	secrets: true                         // the OS's keychain, for the app's own secrets
+	secrets: true,                        // the OS's keychain, for the app's own secrets
+	notifications: true                   // the system's notifications
 }
 ```
 
@@ -774,6 +775,7 @@ permissions: {
 | `get`, `set`, `remove`, `all`, `onChange`: the app's settings, any JSON value by key | `sepal/settings` | `settings` |
 | `spawn`, `run`, `which`: run a program, take its output as it comes | `sepal/process` | the program in `process` |
 | `getSecret`, `setSecret`, `deleteSecret`: tokens and passwords in the OS's keychain | `sepal/secrets` | `secrets` |
+| `notify`, `onClick`, `permission`, `requestPermission`: the system's notifications | `sepal/notifications` | `notifications` |
 | `quit()` | `sepal/app` | none |
 | `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
 | `on(name, listener)`: events a command or plugin sends from Rust; returns `off()` | `sepal/native` | none for the app's own; a plugin's, its key |
@@ -943,11 +945,17 @@ How the permissions work:
     build: every update is another program, and its users are asked for
     their password, once per secret, after every update.
   - **Dev and the shipped app do not share secrets.** Dev keeps its own
-    under `<id>.dev`. The two are different programs to macOS, and with
+    under `<id>.dev`, and so does `sepal run`: on macOS both run from the
+    throwaway bundle in `node_modules/.sepal`, and the identity follows
+    the bundle, not the command. Only a bundle made by `sepal bundle` is
+    `<id>`, for secrets and notifications alike. The two are different programs to macOS, and with
     one name a write from dev would put the shipped app's own secret
     behind a prompt. Log in again in dev.
   - **In dev nothing asks** while the host stays the same binary: the
-    prebuilt calyx, until you upgrade Sepal. An app with `native/` has its
+    prebuilt calyx, until you upgrade Sepal (dev's bundle holds the host,
+    the app's name and its icon, not the page, so a build of the app
+    changes nothing macOS looks at; a new name, version or icon does). An
+    app with `native/` has its
     host rebuilt by cargo, and each rebuild is another program: macOS asks
     again for each secret the last build stored, and "Always Allow" lasts
     until the next rebuild. Set `SEPAL_SIGN` to a signing identity
@@ -956,6 +964,55 @@ How the permissions work:
     `sepal bundle` signs with the same identity unless `--sign` names
     another. Without an identity the prompts stay: an ad-hoc signature
     cannot say that two builds are the same app.
+- **`notifications`** shows the system's notifications: a title, a body,
+  and a click on the notification itself.
+
+  ```ts
+  import { notify, onClick, permission, requestPermission } from 'sepal/notifications';
+
+  onClick(({ id, data }) => open_issue(data.issue)); // when the app starts
+  await notify({ title: 'Build done', body: '3 warnings', data: { issue: 12 } });
+  await permission(); // 'granted' | 'denied' | 'default'
+  ```
+
+  - **`data` says which notification it was.** Any JSON up to 4 KB, given
+    to `notify()` and handed back with the click. The id `notify()`
+    returns is only good for the run that showed the notification.
+  - **A click nobody hears yet is kept** for the first `onClick`
+    listener, the last 16 of them. On macOS a click on a notification in
+    Notification Centre starts the app when it is not running: call
+    `onClick` when the app starts, and that click is the first it hears,
+    with the `data` the earlier run gave it. Otherwise a click goes to the
+    runtime that showed the notification (the page or the server code),
+    or to every listener once that one has gone.
+  - **macOS asks the user**, the first time the app notifies, or when
+    `requestPermission()` says. **`notify()` does not settle while that
+    prompt is unanswered**, and the prompt can sit in a corner of the
+    screen for as long as the user likes: call `requestPermission()` at
+    a moment of the app's choosing, and `notify()` afterwards.
+    `permission()` is the answer so far, and
+    a `notify()` the user has turned off rejects and says so, instead of
+    nothing showing. The app has to run from a bundle (dev, `sepal run`
+    and `sepal bundle` make one; a bare `calyx dist` is refused), and not
+    from a folder under `/tmp`: macOS does not look for apps there, and
+    refuses without asking.
+  - **Dev is its own app to macOS**: dev's bundle has the id `<id>.dev`,
+    as its secrets do, so it is allowed or refused apart from an
+    installed copy, and a click on one's notification never starts the
+    other. It is listed under the app's name in System Settings,
+    Notifications, next to the installed one. Started by macOS (a click
+    in Notification Centre after dev quit, a double click in
+    `node_modules/.sepal`), dev's bundle runs the last build in the
+    project's build directory, without the reload; with that directory
+    gone, it shows a page that says what it is.
+  - **Linux** uses the desktop's notification server
+    (`org.freedesktop.Notifications`), or the portal inside Flatpak, on
+    the session bus the host opens at first use. Nothing asks, so
+    `permission()` is `granted`; with no server, `notify()` rejects and
+    says so. **A click does not start the app on Linux**: the server
+    tells the app that showed the notification, and a click after it
+    quit is lost.
+  - Buttons, sounds and images are not there yet.
 - **Any other key stops the app at launch,** naming it, unless a plugin the
   host was built with claims it. A plugin's key is the plugin's name, and
   its value is the plugin's to read.
@@ -1183,7 +1240,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
   src/native.js           sepal/native: invoke(), commands written in Rust, and on(), their events
-  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js, process.js, secrets.js   desktop APIs
+  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js, process.js, secrets.js, notifications.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
   vite/vite.js            sepal/vite: sepal(), the Vite preset (a web build from index.html), and withSepal(), SvelteKit's options

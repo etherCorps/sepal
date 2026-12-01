@@ -3,6 +3,7 @@ import * as clipboard from 'sepal/clipboard';
 import * as dialog from 'sepal/dialog';
 import * as fs from 'sepal/fs';
 import * as native from 'sepal/native';
+import * as notifications from 'sepal/notifications';
 import * as os from 'sepal/os';
 import * as process from 'sepal/process';
 import * as secrets from 'sepal/secrets';
@@ -19,4 +20,4 @@ mount(App);
 declare global {
 	var __api: Record<string, unknown>;
 }
-globalThis.__api = { clipboard, dialog, fs, native, os, process, secrets, settings, shell, window: appWindow };
+globalThis.__api = { clipboard, dialog, fs, native, notifications, os, process, secrets, settings, shell, window: appWindow };

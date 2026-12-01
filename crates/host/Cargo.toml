@@ -95,9 +95,25 @@ objc2-app-kit = { version = "0.3", optional = true, default-features = false, fe
     "NSImage",
     "NSResponder",
 ] }
+# `sepal/notifications`: UNUserNotificationCenter, and the blocks its
+# answers come in. block2 is in the tree already (AppKit's).
+objc2-user-notifications = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "block2",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationResponse",
+    "UNNotificationSettings",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
+block2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = [
     "NSBundle",
     "NSData",
+    "NSDictionary",
+    "NSError",
     "NSProcessInfo",
     "NSString",
     "NSUserDefaults",
@@ -118,6 +134,8 @@ window = [
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
+    "dep:objc2-user-notifications",
+    "dep:block2",
 ]
 screenshot = ["dep:blitz-paint", "dep:anyrender", "dep:anyrender_vello_cpu", "dep:png"]
 # Run the app in V8 (with its JIT) instead of QuickJS. Bigger binary, faster

@@ -2151,8 +2151,8 @@ await getSecret('github-token');   // string | null
 import { notify, onClick, permission, requestPermission } from 'sepal/notifications';
 await permission();          // 'granted' | 'denied' | 'default', the web's names
 await requestPermission();   // asks, where the OS asks; answers as permission()
-const id = await notify({ title: 'Build done', body: '3 warnings' });
-const off = onClick((id) => …);
+const id = await notify({ title: 'Build done', body: '3 warnings', data: { build: 42 } });
+const off = onClick(({ id, data }) => …);
 ```
 
 - **Key:** `notifications: true`.
@@ -2181,12 +2181,35 @@ const off = onClick((id) => …);
 - **Where a click goes:** to the runtime that showed it, or to every
   listening runtime when that one has gone, so a click after a dev reload
   still lands (question 6).
+- **A click nobody hears yet is held** (Shivam's question, 1 Dec). On
+  macOS a click on a notification in Notification Center starts the app
+  when it is not running, and the click reaches the delegate while the
+  app launches: no runtime showed that notification, and no script has
+  called `onClick` yet, so as an event it would be dropped as unheard.
+  - The host keeps a click that no runtime took, the last 16 of them,
+    and gives them, in order, to the first runtime that listens for
+    `notifications.click`. So an app calls `onClick` when it starts and
+    hears the click that started it, as its first one. Nothing waits on
+    a timer: a held click moves when `events.listen` arrives.
+  - For that the delegate is there before the app finishes launching:
+    the window's start-up sets it, when the app has the key and runs
+    from a bundle. An app without the key loads none of it.
+  - **Which notification it was:** `notify()` takes `data`, any JSON up
+    to 4 KB, and a click carries it back with the id, `{ id, data }`.
+    The id is only good for the run that showed it; `data` is what the
+    app routes on (`{ issue: 12 }`). On macOS it rides in the
+    notification's `userInfo`, which the system keeps and hands to the
+    app it starts.
+  - **Linux does not start the app.** `org.freedesktop.Notifications`
+    tells the connection that showed the notification, and that is gone
+    with the app; the click is lost, and the docs say so. (The portal can
+    start a Flatpak app through D-Bus activation, which needs the app
+    installed as one: with the Flatpak work, not here.) Within a run,
+    held clicks work the same on both.
 - **Only title and body at first,** with a click on the notification
   itself. Buttons (actions), sounds and images come later (question 7):
   buttons work differently on each system (macOS registers categories
-  ahead of time; the portal takes them per notification). A click while
-  the app is not running does not start it: that needs the app registered
-  with the OS, which is the bundle's and autostart's part.
+  ahead of time; the portal takes them per notification).
 - **Pulls in:** on macOS `objc2-user-notifications` (in the `objc2`
   family the host already uses); on Linux, the zbus it shares.
 - **Size:** about 100 KB on macOS, and 100 to 200 KB more on Linux.
@@ -2500,7 +2523,9 @@ Built as designed: `getSecret`, `setSecret`, `deleteSecret` under
     share secrets, and a write from dev never puts the shipped app's own
     secret behind a prompt. The keychain test checks the two are apart.
   - **Dev's throwaway bundle is not signed** (`calyx --bundle … --unsigned`,
-    from `dev_window` and `sepal run`). The program the keychain sees is
+    from `dev_window` and `sepal run`; **replaced in 6.5 by `--dev`**, a
+    signed bundle without the page, since macOS refuses notifications
+    from an unsigned one). The program the keychain sees is
     then the host binary: the prebuilt calyx is the same from one build
     of the app to the next, and nothing asks until a Sepal upgrade.
     Checked with the probe (an unsigned bundle, the page changed: not
@@ -2594,6 +2619,115 @@ Built as designed: `getSecret`, `setSecret`, `deleteSecret` under
 - **Not run:** KWallet; the Secret portal (no Flatpak build of an app
   exists); a locked keyring's prompt; the tests on linux-x64 (only its
   build).
+
+##### 6.5 `notifications` (1 Dec, branch `notifications`)
+
+Built as designed, with the answer to the click that starts the app
+(above): `notify({ title, body, data })`, `onClick(({ id, data }))`,
+`permission()`, `requestPermission()`, under `permissions.notifications`.
+- **Clicks** (`api/notifications.rs`, `Clicks`, one per `App` in
+  `Commands`): to the runtime that showed the notification; that one
+  gone, to every runtime that listens; nobody, held (the last 16) and
+  given to the first `events.listen` of `notifications.click`. The host
+  remembers the last 256 notifications' runtime and `data`.
+- **macOS:** `objc2-user-notifications` 0.3 and `block2`, both of the
+  family the host has. The delegate is set in `window::run` before the
+  event loop runs, for an app with the key (0.09 ms; 1.4 ms the first
+  time on this Mac). It shows notifications while the app is in front
+  too. `data` is in `userInfo`, as JSON under one key. The calls wait for
+  the centre's completion blocks on their worker thread.
+- **Linux:** `Notify` on `org.freedesktop.Notifications` through the
+  shared session bus, with the click as the `default` action; a thread,
+  `sepal-notifications`, started by the first `notify`, waits for
+  `ActionInvoked` and `NotificationClosed` on that connection, and is
+  started again on a new connection when the bus went. Inside Flatpak,
+  `AddNotification` on the portal and its `ActionInvoked`.
+- **Found on macOS, by hand** (a probe app calling the API; macOS 27):
+  - **A bundle under `/tmp` is refused without the user being asked**
+    (`UNErrorDomain` 1; usernoted logs "Failed to find or validate
+    client"), however it is signed and launched. From the project's
+    `node_modules/.sepal`, where dev keeps its bundle, macOS asked.
+  - **An unsigned bundle is refused the same way.** Signed ad hoc as a
+    whole, or with an identity, and run directly as dev runs it, it is
+    known to macOS. So #30's unsigned dev bundle could not notify.
+  - **Dev's bundle is therefore signed again, and holds no page**
+    (`--dev` in place of `--unsigned`; `bundle_dev`): the host,
+    `Info.plist` and the icon, with a stub `app.json` and page as Sepal's
+    mark. Its
+    signature is the same from one build of the app to the next
+    (`devs_bundle_is_the_same_program_whatever_the_page` compares the
+    code-directory hashes), which is what the keychain needed, and it is
+    signed, which is what notifications need. With `SEPAL_SIGN` it is
+    signed with that identity, plainly: no hardened runtime, no
+    timestamp.
+  - **Dev's bundle has the id `<id>.dev`** (review of #31), as dev's
+    keychain items have. With the app's id, dev and an installed copy
+    shared one notification permission and macOS could start either for
+    a click. Nothing in the host reads the bundle's id: the data
+    directory, the settings and the secrets' name come from `app.json`.
+    What does follow the bundle's id is macOS's own: the notification
+    permission, and, signed with an identity, the keychain's idea of the
+    program (the identifier is part of the requirement an item's access
+    list keeps). **Identity follows the bundle, not the command** (Shivam,
+    1 Dec 2026): anything running from the throwaway bundle is
+    `<id>.dev` for secrets as well as notifications, `sepal run`
+    included (`bundle::runs_from_dev`); only a bundle made by
+    `sepal bundle` is `<id>`. Without a bundle (Linux, an app with no
+    name) `--watch` alone decides, as before.
+  - **Started by macOS, dev's bundle runs the last build**: its
+    Info.plist names the build directory (`SepalDevApp`, the canonical
+    path, the same at every build, so the signature holds), and a launch
+    without arguments loads it as dev, without the reload
+    (`bundle::dev_app`, `cli.rs`). So a click in Notification Centre
+    after dev quit starts the app as dev left it, and `onClick` hears it.
+    With the directory gone, the bundle's own page says it is dev's
+    bundle and where the build was.
+  - An error from `requestAuthorization` is passed on ("macOS did not
+    ask the user about this app's notifications: …") instead of reading
+    as the user's refusal.
+- **Seen on macOS, by hand with Shivam** (1 Dec 2026, macOS 27,
+  `examples/desktop`, which has the buttons for it; both bundles signed
+  ad hoc):
+  - Dev (`com.example.desktop-apis.dev`): the prompt came on the first
+    `notify()`; refused, `notify()` rejected with "the user has turned
+    this app's notifications off". Allowed in System Settings,
+    `permission()` said `granted` without a restart, a notification
+    showed, and a click on it while the app ran reached `onClick` with
+    its `{ id, data }`.
+  - Dev had quit, and a click on an entry in Notification Centre started
+    dev's bundle (no arguments), which ran the last build; `onClick`
+    heard that click with the `data` the earlier run gave.
+  - Turned off in System Settings: `permission()` said `denied` and
+    `notify()` rejected with the message.
+  - A bundle made by `sepal bundle` (`com.example.desktop-apis`) was
+    asked on its own (`default`, then `granted`); after it quit, a click
+    in Notification Centre started it, and `onClick` got the click with
+    its data.
+  - Not looked at: the banner's title, body and icon were not read back,
+    and a bundle signed with an identity was not tried.
+- **Linux, in the container** against a test server on a session bus
+  (a Python `org.freedesktop.Notifications` that takes `Notify` and
+  clicks the last one when told): the notification arrives with the
+  app's name, title, body and the `default` action; its click comes back
+  as `{ id, data }`; a click with no listener is held and is the next
+  listener's first; with no server `notify` rejects, saying so.
+- **Idle wake-ups, with a notification shown** (the container, `drive`
+  idling 20 s after `notify`, per thread from `/proc`): `zruntime`,
+  `async-io` and `sepal-notifications` 0 each. One click woke `zruntime`
+  and `sepal-notifications` once each.
+- **Size:** darwin-arm64 19,100,768 to 19,150,464 (+49,696).
+  linux-arm64 24,912,800 to 24,994,848 (+82,048). **linux-x64, the one
+  the limit is about: 28,432,800 to 28,534,768 (+101,968)**, 1,465,232
+  under 30,000,000, inside the estimate. Step 6 as a whole took linux-x64
+  from 26,086,032 (after `process`) to 28,534,768.
+- **Tests:** `a_click_finds_a_listener_or_waits_for_one` (the routing,
+  with sinks and no system), `notifications_are_checked_before_the_system`
+  (arguments, the 4 KB of `data`, and on macOS the bundle a test binary
+  is not), the refusal lines (page, stem, listening), and
+  `notifications_on_a_session_bus`, which does nothing without
+  `SEPAL_TEST_NOTIFICATIONS`. No test shows a notification.
+- **Not run:** everything on macOS past the permission prompt (above);
+  a real notification server (GNOME's, KDE's, dunst); the portal.
 
 #### 7. Publish the `sepal` crate
 

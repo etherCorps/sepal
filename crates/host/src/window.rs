@@ -166,6 +166,11 @@ pub fn run(app: AppDir, reload: Option<Reload>) -> Result<(), String> {
     // Made while the fonts are listed (`start_fonts`): mostly waiting on
     // the system too.
     let event_loop = create_default_event_loop();
+    // A click on a notification can be what starts the app, and comes
+    // while it launches: heard from here on, and held for the page.
+    if app.manifest.permissions.notifications {
+        crate::api::notifications::at_launch(app.commands.clicks(), app.commands.hub());
+    }
     let mut doc = SvelteDocument::for_window_with_fonts(&app, fonts())?;
     if std::env::var_os("SEPAL_HUD").is_some_and(|value| value == "1") {
         doc.set_hud(true);

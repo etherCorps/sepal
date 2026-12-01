@@ -91,9 +91,7 @@ function bundled(bin, dir) {
 		return bin;
 	}
 	if (!name) return bin;
-	// Unsigned: the keychain then knows the app by its host, not by a
-	// signature over files that change with every build.
-	const made = spawnSync(bin, ['--bundle', dir, resolve('node_modules/.sepal'), '--unsigned'], { encoding: 'utf8' });
+	const made = spawnSync(bin, ['--bundle', dir, resolve('node_modules/.sepal'), ...(process.env.SEPAL_SIGN ? ['--dev', '--sign', process.env.SEPAL_SIGN] : ['--dev'])], { encoding: 'utf8' });
 	if (made.status !== 0) {
 		console.warn(`sepal: running unbundled: ${made.stderr.trim()}`);
 		return bin;
