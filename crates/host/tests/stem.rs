@@ -278,9 +278,36 @@ fn the_stem_is_refused_what_the_manifest_does_not_allow() {
     // Run on the main thread, through the document, and refused there.
     says("window", "changing the window is not allowed");
     says("clipboard", "using the clipboard is not allowed");
+    says("os", "reading the system's details is not allowed");
     says("network", "a request to https://example.com is not allowed");
     says("node:fs", "there is no Node here");
     says("page module", "server code loads only from _server/");
+}
+
+/// The stem has `navigator` too, the user's locales and the platform,
+/// without a permission.
+#[test]
+fn the_stem_has_navigator() {
+    let app = fixture("locales", |_| {});
+    let mut doc = open(&app);
+    let seen = run(
+        &mut doc,
+        "seen.navigator = await (await fetch('/api/navigator')).json();",
+    );
+    assert_eq!(
+        seen["navigator"]["languages"],
+        serde_json::json!(sepal::api::locales())
+    );
+    let platform = if cfg!(target_os = "macos") {
+        "MacIntel"
+    } else if cfg!(windows) {
+        "Win32"
+    } else if cfg!(target_arch = "aarch64") {
+        "Linux aarch64"
+    } else {
+        "Linux x86_64"
+    };
+    assert_eq!(seen["navigator"]["platform"], platform);
 }
 
 /// `calyx --compile` compiles `_server/` too, reading it as the stem does,

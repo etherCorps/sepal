@@ -1299,7 +1299,6 @@ provide({
 	window: g,
 	self: g,
 	document,
-	navigator: { userAgent: 'sepal', platform: '', language: 'en-US', languages: ['en-US'], maxTouchPoints: 0, onLine: true },
 	location,
 	history,
 	sessionStorage: memory_storage(),

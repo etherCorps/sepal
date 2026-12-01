@@ -27,4 +27,10 @@ export interface Permissions {
 	open?: boolean;
 	/** Changing the window: minimise, maximise, decorations, close, drag. */
 	window?: boolean;
+	/**
+	 * The system's details (`info()` in `sepal/os`): platform, version, locale,
+	 * host name, dark mode. Environment variables only by name, listed in
+	 * `env`, which gives `info()` too.
+	 */
+	os?: boolean | { env?: string[] };
 }

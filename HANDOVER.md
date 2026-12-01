@@ -1873,6 +1873,359 @@ and stay within the 30 MB budget. Secrets and notifications share one D-Bus
 stack on Linux, designed portal-first for Flatpak. `permissions.process` warns
 when it allows a shell (`osascript`, `sh`, `powershell`).
 
+##### Design (30 Nov), with Shivam's answers
+
+Five APIs that calyx itself gains, each with its own permission key: the keys
+`RESERVED` has held since step 2 (`process`, `settings`, `os`, `secrets`,
+`notifications`), so no plugin has taken them. Shivam answered the seven
+questions on 30 Nov, all as recommended, and changed five things (marked
+**Changed**).
+
+**Built one PR each, in this order,** each a draft, reported before the next
+starts:
+1. `os`;
+2. `settings`;
+3. `process`;
+4. `secrets` and its D-Bus stack;
+5. `notifications`, which shares that stack.
+
+Each PR records the release host's size before and after, on darwin-arm64
+here and on linux-x64-gnu (the largest, 25.4 MB of the 30 MB budget) from
+the release workflow's host job when it next runs. Each new API follows the
+desktop-API rule (CLAUDE.md):
+- a key in `api::Permissions`;
+- the check in the host;
+- a refusal built with `denied()`;
+- a line in the "refused without permission" test.
+
+Each key moves from `RESERVED` to `BUILT_IN` as its API lands, in the host
+and in `sepal check`'s list (`vite/add.js`), and gets its type in
+`vite/permissions.d.ts`.
+
+**What all five share:**
+- **Runtimes:** the page and the stem alike, through the same `Api`, as the
+  existing desktop APIs. A call is the host call `<group>.<action>`, on a
+  worker thread, never doing work inside the call itself (invariant 0).
+  The one main-thread part is a notification on macOS, whose clicks come
+  through `UNUserNotificationCenter`'s delegate.
+- **Events:** step 3's hub. A built-in's events are aimed at the runtime
+  that called (`Api::events_of`), and broadcast where noted below. Their
+  names are their group's: `process.*`, `settings.*`, `notifications.*`.
+- **Module names follow today's:** `sepal/os`, `sepal/settings`,
+  `sepal/process`, `sepal/secrets`, `sepal/notifications`. Public names are
+  camelCase.
+
+---
+
+**`os`: OS info, locale, environment** (`sepal/os`)
+
+```ts
+import { info, env } from 'sepal/os';
+await info();        // { platform: 'macos', arch: 'aarch64', name: 'macOS', version: '15.3', locale: 'en-IN', locales: [...], hostname, dark }
+await env('EDITOR'); // string | null
+```
+
+- **Key:** `os: true` gives `info()`. `env(name)` needs the name in a list,
+  `os: { env: ['EDITOR', 'LANG'] }`, which gives `info()` too.
+  Environment variables often hold tokens, so `true` does not open them
+  (question 4).
+- **Values:** `platform` and `arch` are Rust's (`macos`, `linux`,
+  `windows`; `aarch64`, `x86_64`). `name` and `version` are the system's:
+  `macOS` and `15.3` from `sysctl kern.osproductversion`; on Linux
+  `/etc/os-release`'s `NAME` and `VERSION_ID`. `hostname` from
+  `gethostname`. `dark` from the user's appearance setting
+  (`AppleInterfaceStyle` on macOS; on Linux the settings portal's
+  `org.freedesktop.appearance color-scheme` once the D-Bus stack is there,
+  `null` until then).
+- **Changed: the web's own APIs, for every app, without a key.** The
+  locale is `navigator.language` and `navigator.languages` in the page and
+  the stem, as on the web (and in Node, which has had `navigator` since
+  21). `web.js` installs `navigator`, from the locales the host hands each
+  runtime before its first script (`__sb_host.locales`). Dark mode is CSS's
+  `prefers-color-scheme` already: blitz-shell sets the document's colour
+  scheme from the window's theme, and again on `ThemeChanged` (not yet
+  checked by eye in a window).
+  `matchMedia('(prefers-color-scheme: dark)')` will answer from the same
+  place once `matchMedia` works; today the DOM layer's says `false` to
+  everything.
+- **Change events:** none at first. `dark` and the locale can change while
+  the app runs; `os.change` can come when an app needs it.
+- **Pulls in:** `sys-locale` (small; decided on 24 Nov). The rest is `libc`
+  and the `objc2` crates the host has.
+- **Size:** about 40 KB.
+
+**`settings`: a store of the app's settings** (`sepal/settings`, and Rust)
+
+```ts
+import { get, set, remove, all, onChange } from 'sepal/settings';
+await set('theme', 'dark');   // any JSON value
+await get('theme');           // 'dark' | undefined
+const off = onChange((key, value) => …);   // value undefined: removed
+```
+
+- **Storage:** `settings.json` in the app's data directory (the `fs`
+  `data` folder), written whole and atomically on each change (a
+  temporary file renamed over it), at most 1 MB. Read at the first use,
+  then kept in memory by the host, one store per app, shared by the page,
+  the stem and Rust, so their reads agree. Writes are serialised: the file
+  always holds the last one.
+- **Key:** `settings: true` for JavaScript (question 3).
+- **Changed: Rust uses the same store** (decided 24 Nov). This is what
+  sets it apart from `localStorage` when that comes: `localStorage` is the
+  page's, by the web's rules; `settings` is the app's, readable and
+  writable by its commands and plugins as well.
+
+  ```rust
+  // In a command, or a plugin's setup:
+  let settings = call.settings();             // setup.settings()
+  let theme: Option<String> = settings.get("theme")?;
+  settings.set("theme", &"light")?;
+  settings.remove("theme")?;
+  let everything: serde_json::Map<String, Value> = settings.all();
+  ```
+
+  Rust needs no key: code compiled into the host is the app's own, and a
+  plugin's Rust could write the file anyway. A setting changed from Rust
+  reaches every runtime that listens. A Rust `on_change` comes when a
+  plugin needs one (a shortcut plugin following its setting).
+- **Events:** `settings.change`, `{ key, value }`. A write from JavaScript
+  goes to every listening runtime except the one that wrote, as the web's
+  `storage` event; a write from Rust to every listening runtime.
+- **Pulls in:** nothing new.
+- **Size:** about 20 KB.
+
+**`process`: running programs** (`sepal/process`)
+
+```ts
+import { spawn, run } from 'sepal/process';
+const child = await spawn('git', ['status', '--porcelain'], { cwd, env });
+child.onOutput(({ stdout, stderr }) => …);  // text, as it comes
+child.write('input');  child.close();  child.kill();
+const { code, signal } = await child.exit;
+const { code, stdout, stderr } = await run('git', ['rev-parse', 'HEAD']); // waits, up to 1 MB of output
+```
+
+- **Never through a shell:** a program and its arguments, as an array, run
+  directly. An argument is never parsed as shell syntax.
+- **Key:** `process` is `true` (any program) or a list of program names
+  (looked up on `PATH`) and absolute paths, `['git', '/usr/local/bin/ffmpeg']`.
+  The program is resolved before it runs, and has to be one of them.
+- **Changed: what the list limits, in the docs.** The list limits which
+  programs start, not what they do. A listed program does whatever its
+  arguments ask of it, and some run others: `git` runs hooks, aliases and
+  `core.sshCommand`, `npm run` runs scripts, `find -exec` runs anything.
+  Arguments from outside the app (a file's content, a URL) are the app's
+  to check.
+- **The shell warning:** a list that names a shell or a script runner can
+  run anything, and so can `true`. The shells and runners are `sh`, `bash`,
+  `zsh`, `fish`, `dash`, `ksh`, `csh`, `tcsh`, `osascript`, `powershell`,
+  `pwsh`, `cmd`, `env`, `xargs`, `python`, `perl`, `ruby` and `node`. When
+  the key allows one, three places warn, naming it:
+  - the build (`sepal()` and the adapter, when they write `app.json`);
+  - `sepal check`;
+  - the host at launch, in dev.
+
+  A warning, not a refusal (question 2).
+- **Output, taken, not pushed** (question 1): the same signal-and-take as
+  `sepal-watch` (step 5).
+  - Each process's output collects in a buffer of up to 256 KB (the
+    stem's window size), and the first bytes into an empty buffer send one
+    `process.output` signal, aimed at the runtime that spawned it.
+  - JavaScript takes the buffer (`process.read`).
+  - **A full buffer stops reading the pipe,** so the child blocks on its
+    next write, as it would writing to a terminal nobody reads. Nothing is
+    dropped and memory stays bounded.
+  - `process.exit` comes once, after the last output.
+- **Lifetime.** A child is the runtime's that spawned it.
+  - **Changed: its whole process group goes with it.** Each child starts
+    in a process group of its own (`setpgid`, `process_group(0)`), and
+    when its runtime goes (a dev reload, the window closing) the host
+    sends `SIGKILL` to the group: `npm run` and a script's own children go
+    too, not only the child. The same at quit, after the teardowns.
+    `child.kill()` sends `SIGTERM` to the group (`kill('SIGKILL')` to send
+    that).
+  - A grandchild that leaves the group itself (`setsid`, a daemon) is not
+    the host's to find, and survives.
+  - A process that should outlive the app is not this API's.
+- **Pulls in:** nothing new (`std::process`, and `libc` for the group). One
+  thread per pipe while a child runs, blocked in `read`, which is not
+  polling.
+- **Size:** about 40 KB.
+
+**`secrets`: the OS's keychain** (`sepal/secrets`)
+
+```ts
+import { getSecret, setSecret, deleteSecret } from 'sepal/secrets';
+await setSecret('github-token', token);
+await getSecret('github-token');   // string | null
+```
+
+- **Key:** `secrets: true`. The app's secrets are its own: the service
+  name is the app's id, and no app can name another's. Values are strings,
+  up to 64 KB.
+- **macOS:** the login keychain, as a generic password under the app's
+  id, through Security.framework: `keyring` 3 with only its `apple-native`
+  backend, or `security-framework`, which `keyring` uses underneath,
+  whichever measures smaller (question 5).
+- **Linux, portal-first:**
+  - **Inside Flatpak** (`/.flatpak-info`): the Secret portal
+    (`org.freedesktop.portal.Secret`), whose key encrypts a file in the app's
+    data directory.
+  - **Otherwise:** the Secret Service (`org.freedesktop.secrets`: GNOME
+    Keyring, KWallet).
+  - **Neither there:** an error that says so, never a plaintext fallback.
+
+  `keyring` 3 has no portal backend, so on Linux this is `oo7`, which does
+  both, over zbus (question 5).
+- **The shared D-Bus stack:** `zbus`, pure Rust: no libdbus, no C library to
+  build against.
+  - **Changed: opened at the first use.** One session-bus connection,
+    opened by the first secrets or notifications call and shared by both,
+    so an app that uses neither has no connection and no extra thread.
+  - zbus runs its own thread, blocked on the socket until the bus has
+    something, which is not polling. The calls are made with `block_on` on
+    the worker thread that already runs each host call: no async runtime
+    in calyx.
+  - **Checked in the PR:** idle wake-ups counted with the connection open,
+    as for the watcher.
+- **Events:** none.
+- **Size:** on macOS about 200 KB. On Linux, measured on 24 Nov as 1.0 MB
+  for a standalone `keyring` library, 300 KB of which the host already has;
+  `oo7` with zbus is expected to be about the same, 0.7 to 1 MB new.
+
+**`notifications`** (`sepal/notifications`)
+
+```ts
+import { notify, onClick, permission, requestPermission } from 'sepal/notifications';
+await permission();          // 'granted' | 'denied' | 'default', the web's names
+await requestPermission();   // asks, where the OS asks; answers as permission()
+const id = await notify({ title: 'Build done', body: '3 warnings' });
+const off = onClick((id) => …);
+```
+
+- **Key:** `notifications: true`.
+- **macOS:** `UNUserNotificationCenter`.
+  - It needs the app to run from a bundle. A bundle, and dev's throwaway
+    one in `node_modules/.sepal`, has one; a bare `calyx dist` is refused,
+    saying so.
+  - **Changed: the permission is the app's to see.** The first
+    notification makes macOS ask the user. `permission()` reads the
+    answer (`getNotificationSettings`: authorised, denied, or not asked
+    yet), and `requestPermission()` asks at a moment the app chooses. A
+    `notify` that is denied rejects, saying the user turned this app's
+    notifications off in System Settings, instead of nothing showing.
+  - A click reaches the delegate on the main thread; it becomes
+    `notifications.click`, `{ id }`.
+- **Linux, portal-first:**
+  - **Inside Flatpak:** the Notification portal (`AddNotification`, its
+    `ActionInvoked` signal).
+  - **Otherwise:** `org.freedesktop.Notifications` (`Notify`, and its
+    `ActionInvoked` and `NotificationClosed` signals).
+  - `permission()` is `granted`: neither asks the user. A server that is
+    not there rejects `notify`, saying so.
+
+  Both use the D-Bus connection secrets uses, opened at the first use. A
+  signal arrives on the bus's socket, so nothing polls.
+- **Where a click goes:** to the runtime that showed it, or to every
+  listening runtime when that one has gone, so a click after a dev reload
+  still lands (question 6).
+- **Only title and body at first,** with a click on the notification
+  itself. Buttons (actions), sounds and images come later (question 7):
+  buttons work differently on each system (macOS registers categories
+  ahead of time; the portal takes them per notification). A click while
+  the app is not running does not start it: that needs the app registered
+  with the OS, which is the bundle's and autostart's part.
+- **Pulls in:** on macOS `objc2-user-notifications` (in the `objc2`
+  family the host already uses); on Linux, the zbus it shares.
+- **Size:** about 100 KB on macOS, and 100 to 200 KB more on Linux.
+
+**The total:** about 0.4 MB on macOS. On Linux, 1.0 to 1.5 MB, within the
+24 Nov estimate: linux-x64-gnu would go from 25.4 to about 26.9 MB, under
+30.
+
+**Tests:** each API gets its refusal line in the "refused without
+permission" test, and a test of its own:
+- `os`: values present and of the right shape; `env` only by name;
+  `navigator.language` in the page and the stem;
+- `settings`: a write from the page read and heard in the stem, a write
+  from Rust heard in both, the atomic file, the 1 MB bound;
+- `process`: a program's output in order through a full buffer, nothing
+  lost (a child writing 10 MB), the list and the warning, `kill`, a
+  child's own children killed with its runtime, idle turns with a child
+  alive;
+- `secrets` and `notifications`: on macOS by hand, since tests must not
+  touch the user's keychain or show notifications (as with dialogs). On
+  Linux, with `dbus-run-session`, `gnome-keyring-daemon` and a notification
+  daemon in the CI job, if they install cheaply; otherwise by hand.
+
+**Answers (Shivam, 30 Nov):**
+1. `process` output is taken, as `sepal-watch` does.
+2. Shells are warned about, not refused.
+3. `settings` needs its key.
+4. `os: true` opens what `info()` lists; environment variables only by
+   name.
+5. `oo7` on Linux (`keyring` has no portal); on macOS, whichever measures
+   smaller.
+6. A click goes to the runtime that showed the notification, or to every
+   listener if that one has gone.
+7. Notification buttons later.
+
+##### 6.1 `os` (30 Nov, branch `os`)
+
+Built as designed:
+- **`sepal/os`:** `info()` and `env(name)`, the host calls `os.info` and
+  `os.env` (`api/os.rs`), on a worker thread. `os` moved from `RESERVED`
+  to `BUILT_IN`.
+- **The key:** `Permissions::os` (`true`, or an object) and
+  `Permissions::os_env` (the names), read strictly: `os: ['HOME']`,
+  `os: { env: true }` and an unknown field are errors. `env` refuses a
+  name not listed with `permissions.os.env` in the message.
+- **`navigator`, for every app:** the host evaluates `__sb_host.locales =
+  [...]; __sb_host.platform = ...` in each runtime before its first
+  script, and `web.js` installs `navigator` (`language`, `languages`,
+  `platform`, `userAgent`, `onLine`) from it. The DOM layer's own
+  `navigator`, with `en-US` written in, is gone.
+- **Fixed on review:** sys-locale turns Linux's `LANG=C.UTF-8` or `POSIX`
+  into `C` or `POSIX`, no language tag, and finds nothing with no variable
+  set; `locales()` drops those and falls back to `en-US`, so
+  `navigator.languages`, `info().locales` and `info().locale` agree (the
+  Linux cases run in a child process, `linux_locales_from_the_environment`).
+  `arch` is `arm64` or `x64`, as the packages and the feed name it
+  (`updater::arch`). `navigator.platform` says what a browser does
+  (`MacIntel`, `Linux x86_64`, `Linux aarch64`, `Win32`), for libraries
+  that choose between Cmd and Ctrl. The docs say that `env()` answers from
+  the app's own environment, which a bundle opened from Finder gets from
+  launchd, without the shell profile's exports.
+- **`dark`:** `AppleInterfaceStyle` through `NSUserDefaults` on macOS (a
+  window build's `objc2-foundation`, one feature more); `null` on Linux
+  until the D-Bus stack.
+- **Measured:** `sys-locale`'s first call in a process costs 2.5 to 6 ms
+  headless (CoreFoundation reads the preferences; hundreds of ms on a
+  loaded machine), and 50 to 200 µs in a window, where AppKit has read them
+  already. The stem reads them after its early-stop check, so a stem
+  stopped at once does not wait for it: before that change
+  `stopping_right_after_start_interrupts_an_entry_that_never_returns`
+  failed under load (the stop took 392 ms), and after it passed every run.
+- **Start-up, probed** (`[probe]` lines in a worktree copy, the counter
+  bundled with each dist host, 10 launches each, alternating; the
+  probes were never in the tree): the locale read adds 0.71 ms on the UI
+  thread when the document is made (engine made to ready: 0.13 ms on main,
+  0.84 ms here), in every round. To the first frame: +2.0 ms (median,
+  245.3 against 247.3 ms) with the order alternating, +3.5 ms with main
+  always launched first. The rest of that difference falls before any of
+  this branch's code runs, in making the event loop (+1.3 ms, ranges
+  40-49 against 42-48 ms), and the other stages agree within 0.5 ms. The
+  read could move to the font thread, which runs while the event loop is
+  made; not done for 0.7 ms.
+- **Size:** the release host on darwin-arm64 went from 18,983,200 to
+  18,983,344 bytes (+144). The code grew by about 9 KB (`__text` +8,384,
+  `__cstring` +388, `__const` +216), which the `__TEXT` segment's padding
+  to its 16 KB pages absorbed. linux-x64-gnu is measured when the release
+  workflow's host job next runs.
+- **Tests:** the refusal lines (`os`, `os.env`) in desktop.rs and the
+  stem's; `the_system_and_the_environment_variables_listed`;
+  `the_stem_has_the_locales`; the strict reading of the key.
+
 #### 7. Publish the `sepal` crate
 
 Publish to crates.io (claim the name early; it was free on 24 Nov), then add it

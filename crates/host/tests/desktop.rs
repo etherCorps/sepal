@@ -196,6 +196,17 @@ fn permissions_are_read_strictly() {
     };
     assert_eq!(manifest.permissions, expected);
 
+    // `os`: `true` for its details, environment variables by name.
+    let os = |block: &str| {
+        let permissions = Manifest::parse(block, dir).unwrap().permissions;
+        (permissions.os, permissions.os_env)
+    };
+    assert_eq!(os(r#"{ "permissions": { "os": true } }"#), (true, vec![]));
+    assert_eq!(
+        os(r#"{ "permissions": { "os": { "env": ["EDITOR"] } } }"#),
+        (true, vec!["EDITOR".to_owned()])
+    );
+
     // No block: nothing is allowed.
     assert_eq!(
         Manifest::parse("{}", dir).unwrap().permissions,
@@ -207,6 +218,9 @@ fn permissions_are_read_strictly() {
         r#"{ "permissions": { "http": "https://api.example.com" } }"#,
         r#"{ "permissions": { "fs": ["data", 7] } }"#,
         r#"{ "permissions": { "dialog": "yes" } }"#,
+        r#"{ "permissions": { "os": ["HOME"] } }"#,
+        r#"{ "permissions": { "os": { "env": true } } }"#,
+        r#"{ "permissions": { "os": { "vars": ["HOME"] } } }"#,
         r#"{ "permissions": true }"#,
     ] {
         assert!(Manifest::parse(bad, dir).is_err(), "{bad}");
@@ -743,6 +757,8 @@ fn everything_is_refused_without_permission() {
         ("__api.shell.open('https://svelte.dev')", "open"),
         ("__api.window.minimize()", "window"),
         ("__api.window.close()", "window"),
+        ("__api.os.info()", "os"),
+        ("__api.os.env('HOME')", "os.env"),
         (read.as_str(), "fs"),
         ("fetch('https://example.com')", "http"),
     ] {
@@ -755,6 +771,131 @@ fn everything_is_refused_without_permission() {
     // Except the title, which is the app's own, as a page's is on the web.
     let result = run(&mut doc, "__api.window.setTitle('x')");
     assert!(!result.starts_with("ERROR:"), "setTitle: {result}");
+}
+
+/// `os.info` under `permissions.os`, an environment variable only by its
+/// name in `permissions.os.env`, and the locales for every app.
+#[test]
+fn the_system_and_the_environment_variables_listed() {
+    let mut doc = app_with(Permissions {
+        os: true,
+        os_env: vec!["HOME".into(), "SEPAL_NEVER_SET".into()],
+        ..Default::default()
+    });
+    let info: Value = serde_json::from_str(&run(&mut doc, "__api.os.info()")).unwrap();
+    assert_eq!(info["platform"], std::env::consts::OS);
+    assert_eq!(info["arch"], sepal::updater::arch());
+    assert!(["arm64", "x64"].contains(&sepal::updater::arch()));
+    let locales = sepal::api::locales();
+    assert!(!locales.is_empty());
+    assert_eq!(info["locales"], json!(locales));
+    assert_eq!(info["locale"], info["locales"][0]);
+    assert!(
+        info["hostname"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty()),
+        "{info}"
+    );
+    if cfg!(target_os = "macos") {
+        assert_eq!(info["name"], "macOS");
+        assert!(
+            info["version"]
+                .as_str()
+                .is_some_and(|version| version.split('.').all(|part| part.parse::<u32>().is_ok())),
+            "{info}"
+        );
+        assert!(info["dark"].is_boolean(), "{info}");
+    }
+
+    assert_eq!(
+        run(&mut doc, "__api.os.env('HOME')"),
+        json!(std::env::var("HOME").unwrap()).to_string()
+    );
+    assert_eq!(run(&mut doc, "__api.os.env('SEPAL_NEVER_SET')"), "null");
+    let refused = run(&mut doc, "__api.os.env('PATH')");
+    assert!(
+        refused.contains("reading the environment variable PATH is not allowed")
+            && refused.contains("`permissions.os.env`"),
+        "{refused}"
+    );
+
+    // The locales and the platform are every app's, as on the web.
+    let mut doc = app_with(Permissions::default());
+    assert_eq!(
+        run(&mut doc, "navigator.languages"),
+        json!(locales).to_string()
+    );
+    assert_eq!(
+        run(&mut doc, "navigator.language"),
+        info["locale"].to_string()
+    );
+    assert_eq!(
+        run(&mut doc, "navigator.platform"),
+        json!(NAVIGATOR_PLATFORM).to_string()
+    );
+}
+
+/// What a browser's `navigator.platform` says on this system.
+const NAVIGATOR_PLATFORM: &str = if cfg!(target_os = "macos") {
+    "MacIntel"
+} else if cfg!(windows) {
+    "Win32"
+} else if cfg!(target_arch = "aarch64") {
+    "Linux aarch64"
+} else {
+    "Linux x86_64"
+};
+
+/// On Linux the locales come from `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and
+/// `LANG`. `C` and `POSIX` name no language, and nothing set means `en-US`.
+/// Each case runs in a child process (this test binary again), with only
+/// those variables: setting them here would race the other tests.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_locales_from_the_environment() {
+    let locales = |vars: &[(&str, &str)]| -> Value {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "locales_of_this_process",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("SEPAL_LOCALES_CHILD", "1");
+        for name in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
+            child.env_remove(name);
+        }
+        child.envs(vars.iter().copied());
+        let output = child.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let line = stdout
+            .lines()
+            // After libtest's own `test locales_of_this_process ... `.
+            .find_map(|line| line.split_once("LOCALES=").map(|(_, list)| list))
+            .unwrap_or_else(|| panic!("{vars:?}: {stdout}"));
+        serde_json::from_str(line).unwrap()
+    };
+    assert_eq!(locales(&[("LANG", "C.UTF-8")]), json!(["en-US"]));
+    assert_eq!(locales(&[("LC_ALL", "POSIX")]), json!(["en-US"]));
+    assert_eq!(locales(&[]), json!(["en-US"]));
+    assert_eq!(
+        locales(&[("LC_ALL", "C"), ("LANG", "de_DE.UTF-8")]),
+        json!(["de-DE"])
+    );
+    assert_eq!(
+        locales(&[("LANGUAGE", "fr_FR:C"), ("LANG", "C.UTF-8")]),
+        json!(["fr-FR"])
+    );
+}
+
+/// The child of `linux_locales_from_the_environment`; does nothing in a
+/// normal run.
+#[test]
+fn locales_of_this_process() {
+    if std::env::var_os("SEPAL_LOCALES_CHILD").is_some() {
+        println!("LOCALES={}", json!(sepal::api::locales()));
+    }
 }
 
 /// With permission, the window and clipboard calls reach the shell. There is

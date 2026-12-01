@@ -12,6 +12,7 @@ mod dialog;
 pub(crate) mod fs;
 mod http;
 mod open;
+pub(crate) mod os;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ use serde_json::Value;
 pub use fs::named_dir;
 pub use http::url_allowed;
 pub use open::open_target;
+pub use os::locales;
 
 /// Work for a background thread: returns JSON, or the message to reject with.
 pub type Work = Box<dyn FnOnce() -> Result<String, String> + Send>;
@@ -92,6 +94,10 @@ pub struct Permissions {
     pub clipboard: bool,
     pub open: bool,
     pub window: bool,
+    /// The system's details (`os.info`): `os: true`, or `os: { env }`.
+    pub os: bool,
+    /// Environment variables `os.env` may read, by name: `os: { env: [...] }`.
+    pub os_env: Vec<String>,
     /// The entries of the keys this host's plugins claim, as written: what
     /// they mean is each plugin's (`Call::permission`). Absent or `false` is
     /// not granted.
@@ -99,7 +105,7 @@ pub struct Permissions {
 }
 
 /// The keys the host itself reads.
-pub const BUILT_IN: [&str; 6] = ["http", "fs", "dialog", "clipboard", "open", "window"];
+pub const BUILT_IN: [&str; 7] = ["http", "fs", "dialog", "clipboard", "open", "window", "os"];
 
 impl Permissions {
     /// Read the block, with no plugin keys. See [`Permissions::parse_claiming`].
@@ -140,6 +146,7 @@ impl Permissions {
                 ));
             }
         }
+        let (os, os_env) = read_os(&block["os"])?;
         Ok(Self {
             http: scope("http")?,
             fs: scope("fs")?,
@@ -147,6 +154,8 @@ impl Permissions {
             clipboard: flag("clipboard")?,
             open: flag("open")?,
             window: flag("window")?,
+            os,
+            os_env,
             plugins,
         })
     }
@@ -156,6 +165,23 @@ impl Permissions {
         self.plugins
             .get(key)
             .filter(|value| !matches!(value, Value::Null | Value::Bool(false)))
+    }
+}
+
+/// `permissions.os`: `true`, or `{ env: [names] }`, which allows `info` too.
+fn read_os(value: &Value) -> Result<(bool, Vec<String>), String> {
+    let wrong = || "app.json: permissions.os must be true, false or { env: [names] }".to_owned();
+    match value {
+        Value::Null | Value::Bool(false) => Ok((false, Vec::new())),
+        Value::Bool(true) => Ok((true, Vec::new())),
+        Value::Object(entries) if entries.keys().all(|key| key == "env") => {
+            match Scope::from_value(&entries.get("env").cloned().unwrap_or_default(), "os.env")? {
+                Scope::Some(names) => Ok((true, names)),
+                Scope::None => Ok((true, Vec::new())),
+                Scope::All => Err(wrong()),
+            }
+        }
+        _ => Err(wrong()),
     }
 }
 
@@ -391,6 +417,10 @@ impl Api {
                     return Err(denied("showing a dialog", "dialog"));
                 }
                 Ok(Box::new(move || dialog::call(&api, &action, &args)))
+            }
+            "os" => {
+                os::check(self, &action, &args)?;
+                Ok(Box::new(move || os::call(&action, &args)))
             }
             "open" => {
                 // Checked now; starting the other app can wait for the thread.

@@ -33,8 +33,8 @@ use crate::events::{Events, Hub, Sink};
 
 /// Keys the host will read itself once its next APIs land (HANDOVER,
 /// "The prebuilt additions"). No plugin may take one, so that adding them
-/// breaks no app.
-const RESERVED: [&str; 5] = ["process", "settings", "os", "secrets", "notifications"];
+/// breaks no app. Each moves to `BUILT_IN` as its API lands.
+const RESERVED: [&str; 4] = ["process", "settings", "secrets", "notifications"];
 
 /// What a command gets besides its argument.
 pub struct Call {

@@ -397,6 +397,7 @@ impl SvelteDocument {
         };
 
         let js = JsEngine::new()?;
+        js.eval(&crate::api::os::navigator_script())?;
         if let Some(resources) = &resources {
             let folder = resources.folder().clone();
             let bytecode = crate::bytecode::finder(folder.clone(), app.dev);

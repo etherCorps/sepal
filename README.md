@@ -752,7 +752,8 @@ permissions: {
 	dialog: true,
 	clipboard: true,
 	open: true,
-	window: true
+	window: true,
+	os: { env: ['EDITOR'] }               // the system's details, and these variables by name
 }
 ```
 
@@ -764,6 +765,9 @@ permissions: {
 | `readText`, `writeText` | `sepal/clipboard` | `clipboard` |
 | `open(linkOrPath)` | `sepal/shell` | `open` |
 | `setTitle`, `minimize`, `maximize`, `unmaximize`, `isMaximized`, `setDecorations`, `startDragging`, `close` | `sepal/window` | `window` |
+| `info()`: platform, arch, system name and version, locales, host name, dark mode | `sepal/os` | `os` |
+| `env(name)`: an environment variable | `sepal/os` | its name in `os.env` |
+| `navigator.language`, `navigator.languages`: the user's locales; `navigator.platform` (`MacIntel`, `Linux x86_64`, `Win32`) | a global, nothing to import | none |
 | `quit()` | `sepal/app` | none |
 | `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
 | `on(name, listener)`: events a command or plugin sends from Rust; returns `off()` | `sepal/native` | none for the app's own; a plugin's, its key |
@@ -794,6 +798,18 @@ How the permissions work:
   relative to a named directory given as `{ dir }`.
 - **`open`** opens `http:`, `https:` and `mailto:` links, and files the app may
   read. Every other kind of link is refused.
+- **`os`** is `true` for `info()`, or `{ env: [names] }` for `info()` and
+  those environment variables. `true` opens none of them: they often hold
+  tokens. The locale needs no key; it is `navigator.language`, as on the
+  web, in the page and the server code alike (`en-US` when the system
+  names none, as Linux's `LANG=C.UTF-8` does). `arch` is `arm64` or `x64`,
+  the names the npm packages and the update feed use.
+- **`env()` answers from the app's own environment, which differs between
+  dev and a bundle.** Run from a terminal, the app inherits the shell's
+  variables; a bundle opened from Finder (or the Dock, or at login) gets
+  launchd's, without anything exported in `~/.zshrc` or another shell
+  profile. A variable set there is found in dev and `null` in the shipped
+  app.
 - **Any other key stops the app at launch,** naming it, unless a plugin the
   host was built with claims it. A plugin's key is the plugin's name, and
   its value is the plugin's to read.
@@ -809,7 +825,11 @@ What to know:
   it, in every app, the rest of the web platform that is not ECMAScript:
   `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `AbortController`,
   the streams (web-streams-polyfill) and `Blob`, `File`, `FormData`
-  (formdata-node). `location`, `history` and the DOM need `dom: true`.
+  (formdata-node), and `navigator` with the user's locales. `location`,
+  `history` and the DOM need `dom: true`.
+- **Dark mode** is CSS's `prefers-color-scheme`, from the window's theme.
+  `matchMedia` does not answer it yet; `info().dark` does (on macOS; on
+  Linux it waits for the D-Bus stack, and is `null`).
 - **Calls made while the app starts** wait until the window exists.
 - **A message or confirm dialog blocks the app** until it is answered.
 - **Not run here:** writing to the real clipboard and opening a link in the
@@ -817,7 +837,9 @@ What to know:
   the clipboard in a real window. `setTitle`, `setDecorations`,
   `startDragging` and `close` are wired to the window but were not observed.
 - **Missing:** notifications, menus, tray, global shortcuts, multiple windows,
-  window size and position, running other programs, a settings store.
+  window size and position, running other programs, a settings store, the
+  keychain. All but menus, tray, shortcuts and windows are coming to calyx
+  (HANDOVER, step 6).
 
 `examples/desktop` has a button for each.
 
@@ -1016,7 +1038,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
   src/native.js           sepal/native: invoke(), commands written in Rust, and on(), their events
-  src/fs.js, dialog.js, clipboard.js, shell.js, window.js   desktop APIs
+  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
   vite/vite.js            sepal/vite: sepal(), the Vite preset (a web build from index.html), and withSepal(), SvelteKit's options

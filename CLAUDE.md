@@ -96,10 +96,11 @@ at the size when a change adds crates or features.
   `host-call.js` (async calls to the host), `updater.js` (the update API),
   `web.js` (the web platform's globals for every app: `fetch.js` with
   `form-data.js`, `url.js`, `text.js`, `abort.js`, web-streams-polyfill and
-  formdata-node), `async-context.js` (`AsyncLocalStorage`), `native.js`
+  formdata-node, and `navigator`, from the locales the host hands each
+  runtime before its first script, `__sb_host.locales`), `async-context.js` (`AsyncLocalStorage`), `native.js`
   (`invoke()`: commands written in Rust; `on()`: their events, whose
   listeners are in `host-call.js`), `fs.js`, `dialog.js`, `clipboard.js`,
-  `shell.js`, `window.js`, `app.js` (desktop APIs; public names are camelCase),
+  `shell.js`, `window.js`, `app.js`, `os.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
   `dom.js` (the opt-in DOM layer for web component libraries), `lru.js`

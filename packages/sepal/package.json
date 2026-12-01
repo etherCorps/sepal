@@ -57,6 +57,10 @@
       "types": "./types/clipboard.d.ts",
       "default": "./src/clipboard.js"
     },
+    "./os": {
+      "types": "./types/os.d.ts",
+      "default": "./src/os.js"
+    },
     "./shell": {
       "types": "./types/shell.d.ts",
       "default": "./src/shell.js"

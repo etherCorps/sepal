@@ -110,6 +110,9 @@ const PAGE = `<!doctype html>
  * - `open`: opening web and mail links, and allowed files, in their default app.
  * - `window`: changing the window: minimise, maximise, decorations, close,
  *   drag. The title needs no permission.
+ * - `os`: the system's details (`sepal/os`'s `info()`). Environment
+ *   variables only by name: `os: { env: ['EDITOR'] }`, which gives `info()`
+ *   too. The locale needs none: it is `navigator.language`.
  *
  * An interface (vite/permissions.d.ts, `sepal/permissions`), so that a
  * plugin's package can add its key:
