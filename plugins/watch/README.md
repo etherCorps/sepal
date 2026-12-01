@@ -9,6 +9,10 @@ JavaScript imports, released together at one version.
 pnpm sepal add watch   # the package, the crate in native/, its line, its key
 ```
 
+`sepal add watch` needs a sepal newer than 0.3.0-alpha.0: up to it, an
+app's `native/` takes `sepal` from the repository's tag and this crate
+takes it from crates.io, which are two crates to Cargo.
+
 ```ts
 import { watch } from 'sepal-watch';
 
