@@ -44,8 +44,8 @@ Also:
 - **`invoke(name, args)` from `sepal/native`** calls a command written in
   Rust, from the page or the stem: the app's own, or a plugin's, gated by
   the plugin's permission key. They come from an app's own host,
-  `sepal::App::new().plugin(…).command(…).run()`; the prebuilt calyx has
-  none, and the CLI builds an app's own host in a later release.
+  `sepal::App::new().plugin(…).command(…).run()`, which an app with
+  `native/` builds (below); the prebuilt calyx has none.
 - **`on(name, listener)` from `sepal/native`** hears events a command or
   plugin sends from Rust (`call.events().emit(…)`), in the page or the stem,
   and returns a function that stops listening. A plugin's events need its
@@ -68,11 +68,21 @@ Also:
   that is not a plugin goes to `sv add`. `sepal check` says whether the
   plugins, `native/` and `permissions` agree. `pnpm create sepal --plugin
   <name>` starts a plugin of your own. `sepal-watch` watches files and
-  folders (`watch(path, { dir, recursive }, callback)`) under
+  folders (`watch(path, { dir, recursive, ignore }, callback)`) under
   `permissions.watch`, scoped like `fs`, with no polling: each path once a
-  batch, as what it became, and a save is a `modify`. The config's
-  `Permissions` type is now an interface a plugin's package adds its key to
+  batch, as what it became, and a save is a `modify`. `ignore:
+  ['node_modules', 'target', '.git']` leaves folders and files of those
+  names out, unlisted and unreported: this repository's checkout is
+  330,000 entries with them and 5,500 without. The config's `Permissions`
+  type is now an interface a plugin's package adds its key to
   (`sepal/permissions`).
+- **Plugins from crates.io work from the next release, `sepal add watch`
+  included.** This release's `native/` takes `sepal` from the repository's
+  tag and a plugin from crates.io takes it from crates.io, and to Cargo
+  those are two crates whose types do not fit each other. Until then
+  `sepal add watch` stops at installing `sepal-watch`, which is not on npm
+  yet, and changes nothing. A plugin by path works now: one in your
+  repository, or one started with `pnpm create sepal --plugin`.
 - **An app can build its own host: `native/`.** `sepal native init` writes
   a Rust crate that builds calyx with the app's own commands and plugins
   (`sepal::App`). With it, `vite build --watch` builds that host first and
@@ -95,8 +105,8 @@ Also:
   Built against the stock `blitz-dom`, `anyrender_vello_hybrid`,
   `vello_gpu`, `wgpu-hal` or `rquickjs-sys` from crates.io, it would lose
   their fixes without a word; it now stops, printing the
-  `[patch.crates-io]` lines to add. For apps that build their own host
-  later; the prebuilt hosts do not change.
+  `[patch.crates-io]` lines to add, the ones `sepal native init` writes.
+  The prebuilt hosts do not change.
 - **The `sepal` crate is ready for crates.io**, and `sepal-watch` with it;
   neither is published yet. The crate carries what it compiles in
   (`AsyncLocalStorage` for the stem moved into it from the npm package,
@@ -114,11 +124,14 @@ Also:
 - **Building a host needs Rust 1.95**, not 1.91: the keychain's crate on
   Linux (oo7) asks for it, and the `sepal` command now checks for the same
   release on every OS.
-- **The prebuilt hosts are a quarter smaller**, built with fat LTO in one
-  codegen unit (the new `dist` profile) and as fast in the headless bench:
-  darwin-arm64 18.5 MB, darwin-x64 20.4 MB, linux-arm64-gnu 22.2 MB,
-  linux-x64-gnu 25.4 MB. Each must stay under 30,000,000 bytes; the release
-  stops above that.
+- **The prebuilt hosts are smaller, with more in them.** They are built
+  with fat LTO in one codegen unit (the new `dist` profile), a quarter
+  smaller than the same code built as before and as fast in the headless
+  bench. With everything this release adds: darwin-arm64 19.2 MB (it was
+  26.2 in 0.2.0-alpha.0), darwin-x64 21.2 MB (27.2), linux-arm64-gnu
+  25.0 MB (30.5), linux-x64-gnu 28.5 MB (33.4). Each must stay under
+  30,000,000 bytes, and the release stops above that: linux-x64-gnu, the
+  largest, is 1.5 MB under it.
 - **`calyx app.js app.css` is gone.** `calyx dist` runs an app from its
   folder, and `calyx --bundle` packs one that has an `index.html`. It
   replaces a bundle Sepal made, from this release or an earlier one (dev
@@ -169,6 +182,79 @@ Also:
   the starter asks for `~3.4.0`. CI builds the starter against the newest
   SvelteKit once a day, when there is one newer than the lockfile's
   (`kit-latest`, allowed to fail); the range goes up once that passes.
+
+### Five more desktop APIs: the system, settings, programs, the keychain, notifications
+
+Each is off until its key is in `permissions`, as the others are, and the
+page and the server code both have it. `examples/desktop` has a button for
+each.
+
+- **`sepal/os`: `info()` and `env(name)`.** `info()` gives the platform,
+  the architecture (`arm64` or `x64`), the system's name and version, the
+  user's locales, the host name and whether the system is in dark mode
+  (on macOS; `null` on Linux for now), under `permissions.os`. `env(name)`
+  reads an environment variable the app lists by name (`os: { env:
+  ['EDITOR'] }`); `os: true` opens none of them, since they often hold
+  tokens. A bundle opened from Finder has launchd's environment, not the
+  shell's: a variable exported in a shell profile is there in dev and
+  `null` in the shipped app.
+- **`navigator` in every app**, with no permission: `navigator.language`
+  and `navigator.languages`, the user's locales (`en-US` when the system
+  names none), and `navigator.platform` (`MacIntel`, `Linux x86_64`).
+- **`sepal/settings`: `get`, `set`, `remove`, `all`, `onChange`.** The
+  app's own store, any JSON value by key, under `permissions.settings`:
+  `settings.json` in the app's data directory, at most 1 MB, written whole
+  before `set` resolves. The page, the server code and the app's Rust
+  (`call.settings()`, `setup.settings()`) share it, and `onChange` hears
+  what the others change. Two running instances of one app overwrite each
+  other's settings.
+- **`sepal/process`: `spawn`, `run`, `which`.** Runs the programs
+  `permissions.process` lists, by name or absolute path, with no shell:
+  the arguments reach the program as they are. `run` waits for the end and
+  gives the output (up to 1 MB); `spawn` gives it as it comes (`onOutput`),
+  with `write`, `close`, `kill` and `exit`. Output is text. macOS and
+  Linux.
+  - A name is looked for in the app's `PATH` and then in the usual install
+    folders (Homebrew's, `/usr/local/bin`, `~/.cargo/bin`, the shim
+    folders of Volta, mise, asdf and others), because a bundle opened from
+    Finder has only the system's `PATH`. Dev warns about a listed name the
+    bundle would not find, or would find as another file. nvm is not
+    covered.
+  - A child is killed, with everything it started, when the page or the
+    server code that started it goes.
+  - A list that names a shell or a script runner (`sh`, `node`, `npx`, …)
+    allows everything, as `true` does: the build, `sepal check` and dev
+    warn.
+- **`sepal/secrets`: `getSecret`, `setSecret`, `deleteSecret`.** Tokens
+  and passwords in the OS's keychain, under `permissions.secrets`: strings
+  up to 64 KB, kept under the app's id, with no way to name another
+  app's. The login keychain on macOS; on Linux the Secret Service (GNOME
+  Keyring, KWallet), or the Secret portal inside Flatpak, and with neither
+  the call rejects: a secret is never written to a file in the clear. On
+  macOS an item belongs to the code signature that stored it, so sign
+  what you ship with a real identity (`--sign`, or `SEPAL_SIGN`): signed
+  ad hoc, every update is another program, and its users are asked for
+  their password.
+- **`sepal/notifications`: `notify`, `onClick`, `permission`,
+  `requestPermission`.** The system's notifications, a title and a body,
+  under `permissions.notifications`. A click comes back with the `data`
+  given to `notify()` (any JSON up to 4 KB); a click nobody hears yet is
+  kept for the first `onClick`, and on macOS a click in Notification
+  Centre starts the app when it is not running. macOS asks the user the
+  first time, or when `requestPermission()` says, and `notify()` does not
+  settle while that prompt is unanswered; the app has to run from a
+  bundle, which dev, `sepal run` and `sepal bundle` make. On Linux the
+  desktop's notification server shows them (the portal inside Flatpak),
+  nothing asks, and a click after the app quit is lost. No buttons, sounds
+  or images yet.
+- **Dev is its own app to the system.** What the `sepal` command runs from
+  the project (dev, `sepal run`, `sepal screenshot`) keeps its secrets
+  under `<id>.dev`, on every OS, and on macOS dev's bundle has that id: it
+  is allowed or refused notifications apart from the installed app, and
+  neither reads the other's secrets. Log in again in dev. Dev's bundle is
+  signed (ad hoc, or with the identity in `SEPAL_SIGN`) and holds the
+  host, the app's name and its icon, not the page, so a new build of the
+  app is the same program to macOS.
 
 ### Modules load as QuickJS bytecode
 

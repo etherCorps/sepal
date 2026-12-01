@@ -3150,11 +3150,12 @@ stop when it was not.
 ##### The first publish, by hand
 
 After the preparation PR is merged and a release has been made from it
-(so that the tag `v<version>` exists and holds this manifest), on a
-clean checkout of that tag:
+(so that the tag `v<version>` exists and holds this manifest; the
+release is 0.3.0-alpha.0, "Before the release" below), on a clean
+checkout of that tag:
 
 ```sh
-git fetch origin && git checkout v<version> && git status --short   # nothing
+git fetch origin --tags && git switch --detach v<version> && git status --short   # nothing
 cargo login                       # a token from crates.io/settings/tokens, scope publish-new + publish-update
 
 # The five patches, for the verify builds.
@@ -3175,8 +3176,49 @@ cargo publish --manifest-path plugins/watch/Cargo.toml \
 cargo logout
 ```
 
-Then on crates.io: add the trusted publisher to `sepal` (above), and
-turn on "require trusted publishing" once a release has gone through it.
+**sepal-watch's crate is published here, with sepal. Its npm package is
+not: it waits for PR B's release.** `sepal add watch` installs the npm
+package first, and a 0.3.0-alpha.0 app cannot build the crate (two
+sepals, below). So:
+
+- **With the package not on npm,** `sepal add watch` in 0.3.0-alpha.0
+  fails at once, "pnpm could not install sepal-watch" after the package
+  manager's "not found", and changes nothing in the project.
+- **With the package up,** it would install it, write `native/`, add the
+  crate, the `.plugin()` line and the key, and say it added the plugin;
+  the next build would then fail in cargo with a type error
+  (`sepal::Plugin` is not `sepal::Plugin`), in a project that has been
+  edited.
+
+When PR B's release is out, from a clean checkout of the tag the crate
+was published from, not of main: the package is then the crate's commit,
+and `workspace:^` becomes the crate's own range.
+
+```sh
+git switch --detach v0.3.0-alpha.0 && git status --short   # nothing
+pnpm install --frozen-lockfile
+cd plugins/watch && pnpm pack          # pnpm, not npm: it writes `workspace:^` as the range
+tar -xzOf sepal-watch-0.1.0.tgz package/package.json | grep -A1 peerDependencies   # "sepal": "^0.3.0-alpha.0"
+npm publish sepal-watch-0.1.0.tgz --access public
+rm sepal-watch-0.1.0.tgz
+```
+
+(`sepal add watch` runs `cargo add sepal-watch@=<the npm version>`, so
+the package is 0.1.0 as the crate is. Both fit PR B's release as long as
+it is still in the 0.3 line. If sepal-watch changes before then, crate
+and package go out again together, at 0.1.1.)
+
+Then on crates.io: add the trusted publisher to `sepal` (the crate's
+Settings, Trusted Publishing, Add, GitHub: owner `etherCorps`, repository
+`sepal`, workflow `release.yml`, environment `crates`), and turn on
+"require trusted publishing" once a release has gone through it.
+sepal-watch needs none while it is released by hand. And the
+environment the `crates` job will name, like `npm`, which has no rules:
+
+```sh
+gh api -X PUT repos/etherCorps/sepal/environments/crates
+```
+
 **A version on crates.io is for ever:** it can be yanked, not replaced
 or deleted, and the name `sepal` is taken by the first publish
 (it was free on 24 Nov; `sepal` and `sepal-watch` both still answered 404 on crates.io on 1 Dec).
@@ -3188,6 +3230,22 @@ without the `crates` job (the job lands in the PR after the first hand
 publish), and `native init` switches from the git line to the version
 line in that same later PR. Between the two, `native/` works as today,
 by tag.
+
+**Between the two, a plugin from crates.io does not work** (found on
+1 Dec, before the release; reasoned from Cargo's rules, not run, since
+it needs the crates published). 0.3.0-alpha.0's `native init` names
+`sepal` by git and tag, and its `[patch.crates-io]` holds the five
+patched crates only. A plugin from crates.io names `sepal` from
+crates.io. A package's source is part of what it is to Cargo, so the
+build has two `sepal`s, the app's and the plugin's, and
+`.plugin(sepal_watch::init())` hands one's `Plugin` to the other's
+`App`: mismatched types. PR B's version line makes both crates.io's. A
+plugin by path, or one made from the template (which names the same tag
+as the app), is one source and works. Not taken: a `sepal = { git, tag
+}` line in `native init`'s `[patch.crates-io]`, which would make the
+plugin's sepal the app's; it would fix one pre-release and PR B would
+remove it again. The CHANGELOG, the README and sepal-watch's README say
+that plugins from crates.io work from the next release.
 
 ##### Order of work once the questions are answered
 
@@ -3201,13 +3259,35 @@ by tag.
    `workspace:^` peer, `sepal check`'s line about a plugin's range,
    `pnpm release` keeping sepal-watch's requirement. Nothing visible to
    apps but that `sepal check` line.
-2. A release from it, an ordinary one (Shivam's call, as any release).
-3. Shivam publishes `sepal` and `sepal-watch` at that release's tag, by
-   hand ("The first publish, by hand"), and adds the trusted publisher.
-4. **PR B, after that publish:** `native init`, `tag_problem`, `native
-   update` and the plugin template on the version line, with the
-   template README's sentence about one 0.x line; the `crates` job with
-   `cargo publish --no-verify`, and `publish` waiting for it.
+2. A release from it, an ordinary one (Shivam's call, as any release):
+   0.3.0-alpha.0, after the CHANGELOG PR ("Before the release").
+3. Shivam publishes the crates `sepal` and `sepal-watch` at that
+   release's tag, by hand ("The first publish, by hand"), adds the
+   trusted publisher and makes the `crates` environment. Not
+   sepal-watch's npm package.
+4. **PR B, after that publish (not started):** `native init`,
+   `tag_problem`, `native update` and the plugin template on the version
+   line, with the template README's sentence about one 0.x line; the
+   `crates` job with `cargo publish --no-verify`, and `publish` waiting
+   for it. With it, added on 1 Dec:
+   - **`pnpm release` also moves `examples/native/native/Cargo.lock`,**
+     the one tracked lock besides the host's that names `sepal`'s
+     version, so that a release leaves no stray diff the next time that
+     example is built.
+   - **The outside-app check for real, against the tag:** an app outside
+     this repository, `native init` as released, a full build (not
+     `cargo check`), the window opened, and the same in the Linux
+     container. What was run before the release is `cargo check` on
+     macOS with `rev` in place of the tag ("Before the release").
+   - **A question to answer there, with a recommendation: should `native
+     init` seed `native/Cargo.lock` from the host's?** An app's `native/`
+     has no lock of its own, so cargo resolves it on the day it is first
+     built: the check before the release got 26 crates newer than the
+     ones calyx was built and tested with. To say: what seeding costs,
+     and what `sepal native update` does with the lock.
+5. With PR B's release: sepal-watch's npm package, by hand (the commands
+   under "The first publish, by hand"). From then `sepal add watch`
+   works.
 
 ##### PR A, as built (1 Dec 2026, #32)
 
@@ -3267,8 +3347,64 @@ by tag.
   and the four in `tests/package.rs`), and 242 on V8.
 - **Not run:** release.yml's new step and the moved tag step (no release
   and no dry run was started; the two `cargo package` lines are the ones
-  above, with `$RUNNER_TEMP` for `/tmp`); `cargo package` on Linux; the
-  docs.rs attempt, which only a publish can try.
+  above, with `$RUNNER_TEMP` for `/tmp`); the docs.rs attempt, which only
+  a publish can try. `cargo package` on Linux was run after the merge
+  (below).
+
+##### Before the release (1 Dec 2026, after #32 merged)
+
+- **The version is 0.3.0-alpha.0:** `pnpm release 0.3.0-alpha.0`, the
+  exact form. The changes since 0.2.0-alpha.0 (#5 to #32: the tag is the
+  commit after #4) break apps: a web build from `index.html`,
+  `sepalKit()` gone, an unknown permission key stopping the app. A
+  breaking release takes the next 0.x, as 0.1.0-alpha.2 to 0.2.0-alpha.0
+  did for the router, and as the carets of step 7 need: `^0.2.0-alpha.0`
+  accepts 0.2.0-alpha.1. `pnpm release prerelease` would give
+  0.2.0-alpha.1 and `minor` 0.2.0, a stable release.
+- **What `pnpm release 0.3.0-alpha.0` changes,** run in a throwaway
+  clone: one commit, 11 files. The seven `package.json`s; the crate's
+  version and the five docs.rs tags in `crates/host/Cargo.toml`; sepal's
+  entry in `Cargo.lock`; the CHANGELOG's heading; and
+  `plugins/watch/Cargo.toml`, whose requirement moves from 0.2.0-alpha.0
+  to 0.3.0-alpha.0, with the line that sepal-watch needs a release (its
+  first). `check-versions.js` passes and `cargo metadata --locked`
+  accepts the lock. Not moved: `examples/native/native/Cargo.lock` (PR
+  B).
+- **`cargo package` on Linux passes for both crates:** the two lines of
+  release.yml's step, in the `sepal-linux` container (Ubuntu 22.04,
+  aarch64, Rust 1.95.0), on a fresh clone of main at 42a6c28. sepal:
+  "Packaged 43 files, 683.2KiB (192.4KiB compressed)", verified in
+  1 min 59 s (21 minutes of CPU: some 10 to 15 minutes on a 4-core
+  runner, in a job with 45). sepal-watch: "Packaged 7 files, 113.0KiB
+  (32.0KiB compressed)", 32 s. The tree was clean after both. Not run:
+  x86-64, which is what GitHub's runner is.
+- **An app outside the repository builds its `native/` from git lines:**
+  what `native init` writes, with `rev = "<main's commit>"` where a
+  release has `tag`, in a folder under `/tmp`. Cargo finds `sepal` and
+  the five patched crates in the repository, the guard is satisfied, one
+  `sepal` in 597 packages, and `cargo check` passes in 1 min 4 s
+  (macOS). It has no lock of its own: 26 crates resolved newer than the
+  host's lock has them, all within their requirements (`sha2` 0.11.1 to
+  0.11.3, `cc` 1.11.3 to 1.12.0, `zerocopy`, `toml`, …). Not run: a
+  full build, the window, Linux (PR B, against the tag).
+- **The CHANGELOG lacked step 6** (#27 to #31 never touched it): the
+  five desktop APIs, `navigator`, dev as its own app, `watch()`'s
+  `ignore`. Added, with the lines that had gone stale (an app's own host
+  "in a later release", the host sizes).
+- **The hosts at main (42a6c28), `--profile dist --features screenshot`,
+  Rust 1.95.0, all four built on 1 Dec:** darwin-arm64 19,150,480 bytes;
+  darwin-x64 21,181,460 (cross-built on this Mac); linux-arm64-gnu
+  25,007,136 and linux-x64-gnu 28,539,760 (the two containers, Ubuntu
+  22.04, the x86-64 one emulated). **linux-x64 is 1,460,240 under the
+  30,000,000 budget.** 0.2.0-alpha.0's packages on npm unpack to
+  26,244,532, 27,249,942, 30,517,588 and 33,358,908 bytes (the binary
+  and two small files), which is where the CHANGELOG's "it was" comes
+  from. The release's host job measures what ships, with the runner's
+  Rust, which is newer.
+- **npm on this Mac answers from its cache** (`prefer-offline = true` in
+  its config): `npm view sepal versions` listed nothing after
+  0.1.0-alpha.1. `--prefer-offline=false`, or the registry by `curl`,
+  says what is published.
 
 ##### Decided (Shivam, 1 Dec 2026)
 

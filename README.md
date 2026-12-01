@@ -1033,15 +1033,16 @@ What to know:
 - **Dark mode** is CSS's `prefers-color-scheme`, from the window's theme.
   `matchMedia` does not answer it yet; `info().dark` does (on macOS; on
   Linux it waits for the D-Bus stack, and is `null`).
-- **Calls made while the app starts** wait until the window exists.
+- **Calls made while the app starts** start at once, and their answers
+  come on the app's first turn in the window. Only what needs the window
+  waits for it: window controls, dialogs and the clipboard.
 - **A message or confirm dialog blocks the app** until it is answered.
 - **Not run here:** writing to the real clipboard and opening a link in the
   browser (both would have acted on this machine while I worked), and reading
   the clipboard in a real window. `setTitle`, `setDecorations`,
   `startDragging` and `close` are wired to the window but were not observed.
-- **Missing:** notifications, menus, tray, global shortcuts, multiple windows,
-  window size and position, running other programs, the keychain. All but menus, tray, shortcuts and windows are coming to calyx
-  (HANDOVER, step 6).
+- **Missing:** menus, tray, global shortcuts, multiple windows, window size
+  and position. Menus, tray and shortcuts are to be plugins.
 
 `examples/desktop` has a button for each.
 
@@ -1099,6 +1100,13 @@ pnpm sepal check           # do the plugins, native/ and permissions agree? then
 pnpm create sepal --plugin my-plugin   # start one of your own
 ```
 
+- **Plugins from crates.io work from the release after 0.3.0-alpha.0,
+  `sepal add watch` included.** In 0.3.0-alpha.0 `native/` takes `sepal`
+  from the repository's tag and a plugin from crates.io takes it from
+  crates.io, and to Cargo those are two crates whose types do not fit each
+  other. There `sepal add watch` stops at installing `sepal-watch`, which
+  is not on npm yet, and changes nothing. A plugin by path works: one in
+  your repository, or one started with `pnpm create sepal --plugin`.
 - **`sepal add <name>`:** `watch` is Sepal's own (`sepal-watch`); short names
   come from that fixed list only. Any other plugin is added by its package
   name; anything that is not a plugin goes to `sv add`, so sv's add-ons
