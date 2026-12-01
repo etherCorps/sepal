@@ -100,7 +100,7 @@ at the size when a change adds crates or features.
   runtime before its first script, `__sb_host.locales`), `async-context.js` (`AsyncLocalStorage`), `native.js`
   (`invoke()`: commands written in Rust; `on()`: their events, whose
   listeners are in `host-call.js`), `fs.js`, `dialog.js`, `clipboard.js`,
-  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js` (desktop APIs; public names are camelCase),
+  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js`, `process.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
   `dom.js` (the opt-in DOM layer for web component libraries), `lru.js`
@@ -664,6 +664,20 @@ at the size when a change adds crates or features.
   (`sync_all` is a full flush on macOS, ~5 ms), and behind one lock it
   waited for every pending `set`. Two instances of one app overwrite each
   other's settings until single-instance exists.
+- **A child process is its `Api`'s** (`api/process.rs`, unix only): a
+  dev reload makes a new `Api`, and dropping the old one kills its
+  children's process groups (`Children::abandon`); `with_plugins` kills
+  what is left after the teardowns (`close`). So nothing a `process.*`
+  call runs on a thread may hold the `Arc<Api>` (`Caller` holds what it
+  needs instead): a write the child never reads would keep the `Api`, and
+  with it the child, for ever. A child is reaped only after both its
+  pipes ended, by the thread that read stdout, with its state locked: the
+  zombie keeps the pid until then, so `kill(-pid)` cannot reach a
+  stranger's group. Output is signalled once and taken (`process.output`,
+  `process.read`), as `sepal-watch` does; a full buffer (`BUFFER`) stops
+  the pipe's thread on a condvar, which is not polling. A name is found
+  in the app's `PATH` and then the usual install folders (`folders`),
+  never by running a shell.
 - **An unknown permission key stops the app** (`Permissions::parse_claiming`),
   so every load in `cli.rs` goes through `AppDir::load` with the app's
   commands, claiming the plugins' keys: in a window, from inside a bundle,

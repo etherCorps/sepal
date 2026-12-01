@@ -115,6 +115,10 @@ const PAGE = `<!doctype html>
  *   too. The locale needs none: it is `navigator.language`.
  * - `settings`: the app's settings (`sepal/settings`), a store the page,
  *   the server code and the app's Rust share.
+ * - `process`: which programs `sepal/process` may run: names
+ *   (`'git'`) and absolute paths. It limits which programs start, not what
+ *   they do: `git` runs hooks and aliases, a shell runs anything. `true`
+ *   allows any program.
  *
  * An interface (vite/permissions.d.ts, `sepal/permissions`), so that a
  * plugin's package can add its key:
@@ -318,6 +322,7 @@ export function sepal(inline = {}) {
 				this.error(/** @type {Error} */ (error).message);
 			}
 			if (!written) return;
+			for (const warning of written.warnings) this.warn(`sepal: ${warning}`);
 			this.emitFile({ type: 'asset', fileName: 'app.json', source: written.json });
 			if (written.icon) this.emitFile({ type: 'asset', fileName: 'icon.png', source: readFileSync(written.icon) });
 		}

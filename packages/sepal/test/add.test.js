@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { add, add_permission, check, FIRST_PARTY, plugins_rs } from '../vite/add.js';
+import { manifest, process_warnings } from '../vite/app.js';
 
 const scratch = mkdtempSync(join(tmpdir(), 'sepal-add-'));
 const watch_package = fileURLToPath(new URL('../../../plugins/watch', import.meta.url));
@@ -95,6 +96,17 @@ export default defineConfig({
 	ran.length = 0;
 	assert.throws(() => add(fresh, ['watch'], { run, crate_name: 'fresh', log: () => {} }), /sepal-watch is not a Sepal plugin/);
 	assert.deepEqual(ran, [['pnpm', 'add', 'sepal-watch']], 'installed by its own name, with the project\'s package manager');
+
+	// `permissions.process` that can run anything is warned about, by the
+	// build (the manifest's warnings) and by `sepal check`.
+	assert.deepEqual(process_warnings({ process: ['git', '/usr/local/bin/ffmpeg'] }), []);
+	assert.deepEqual(process_warnings({}), []);
+	assert.match(process_warnings({ process: true })[0], /can run any program/);
+	const shells = process_warnings({ process: ['git', 'bash', '/usr/bin/python3.12', 'nodemon'] });
+	assert.equal(shells.length, 2);
+	assert.match(shells[0], /lists `bash`: bash runs whatever it is given/);
+	assert.match(shells[1], /lists `\/usr\/bin\/python3\.12`: python runs/);
+	assert.equal(manifest({ app: { name: 'Notes', icon: undefined }, permissions: { process: ['sh'] } }, scratch, '')?.warnings.length, 1);
 
 	console.log('add: ok');
 } finally {

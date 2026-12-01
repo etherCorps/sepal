@@ -13,6 +13,8 @@ pub(crate) mod fs;
 mod http;
 mod open;
 pub(crate) mod os;
+#[cfg(unix)]
+pub mod process;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -100,6 +102,8 @@ pub struct Permissions {
     pub os_env: Vec<String>,
     /// The app's settings (`sepal/settings`).
     pub settings: bool,
+    /// Programs `sepal/process` may run: names and absolute paths.
+    pub process: Scope,
     /// The entries of the keys this host's plugins claim, as written: what
     /// they mean is each plugin's (`Call::permission`). Absent or `false` is
     /// not granted.
@@ -107,7 +111,7 @@ pub struct Permissions {
 }
 
 /// The keys the host itself reads.
-pub const BUILT_IN: [&str; 8] = [
+pub const BUILT_IN: [&str; 9] = [
     "http",
     "fs",
     "dialog",
@@ -116,6 +120,7 @@ pub const BUILT_IN: [&str; 8] = [
     "window",
     "os",
     "settings",
+    "process",
 ];
 
 impl Permissions {
@@ -158,6 +163,16 @@ impl Permissions {
             }
         }
         let (os, os_env) = read_os(&block["os"])?;
+        let process = scope("process")?;
+        if let Scope::Some(entries) = &process
+            && let Some(entry) = entries
+                .iter()
+                .find(|entry| entry.is_empty() || (entry.contains('/') && !entry.starts_with('/')))
+        {
+            return Err(format!(
+                "app.json: permissions.process: {entry:?} must be a program's name or an absolute path"
+            ));
+        }
         Ok(Self {
             http: scope("http")?,
             fs: scope("fs")?,
@@ -168,6 +183,7 @@ impl Permissions {
             os,
             os_env,
             settings: flag("settings")?,
+            process,
             plugins,
         })
     }
@@ -229,6 +245,19 @@ pub struct Api {
     /// aimed at. Weak: each is its runtime's.
     page_events: OnceLock<Weak<Sink>>,
     stem_events: OnceLock<Weak<Sink>>,
+    /// Which `Api` this is, for the programs its runtimes start
+    /// (`process::Children`): they end with it.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    owner: u64,
+}
+
+/// The programs this app's runtimes started go with them: a dev reload
+/// makes a new `Api`, and the window closing drops the last one.
+impl Drop for Api {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        self.commands.children().abandon(self.owner);
+    }
 }
 
 impl Api {
@@ -248,6 +277,10 @@ impl Api {
             commands: Arc::default(),
             page_events: OnceLock::new(),
             stem_events: OnceLock::new(),
+            owner: {
+                static NEXT: AtomicU64 = AtomicU64::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
         }
     }
 
@@ -336,6 +369,9 @@ impl Api {
         }
         if listening && name.starts_with("settings.") && !self.permissions.settings {
             return Err(denied(&format!("the event {name}"), "settings"));
+        }
+        if listening && name.starts_with("process.") && self.permissions.process == Scope::None {
+            return Err(denied(&format!("the event {name}"), "process"));
         }
         if let Some(sink) = self.events_of(from_stem).upgrade() {
             sink.listen(name, listening);
@@ -441,6 +477,19 @@ impl Api {
                 Ok(Box::new(move || {
                     crate::settings::call(&settings, &action, &args)
                 }))
+            }
+            #[cfg(unix)]
+            "process" => {
+                process::check(self, &action, &args)?;
+                // A child's output is signalled to the runtime that
+                // spawned it.
+                let events = crate::events::Events::new(
+                    self.commands.hub().clone(),
+                    Some(self.events_of(from_stem)),
+                    None,
+                );
+                let caller = process::Caller::new(self, events);
+                Ok(Box::new(move || process::call(&caller, &action, &args)))
             }
             "os" => {
                 os::check(self, &action, &args)?;

@@ -207,6 +207,18 @@ fn permissions_are_read_strictly() {
         (true, vec!["EDITOR".to_owned()])
     );
 
+    // `process`: names and absolute paths.
+    assert_eq!(
+        Manifest::parse(
+            r#"{ "permissions": { "process": ["git", "/usr/local/bin/ffmpeg"] } }"#,
+            dir
+        )
+        .unwrap()
+        .permissions
+        .process,
+        Scope::Some(vec!["git".into(), "/usr/local/bin/ffmpeg".into()])
+    );
+
     // No block: nothing is allowed.
     assert_eq!(
         Manifest::parse("{}", dir).unwrap().permissions,
@@ -221,6 +233,10 @@ fn permissions_are_read_strictly() {
         r#"{ "permissions": { "os": ["HOME"] } }"#,
         r#"{ "permissions": { "os": { "env": true } } }"#,
         r#"{ "permissions": { "os": { "vars": ["HOME"] } } }"#,
+        r#"{ "permissions": { "process": "git" } }"#,
+        r#"{ "permissions": { "process": ["./tool"] } }"#,
+        r#"{ "permissions": { "process": ["bin/tool"] } }"#,
+        r#"{ "permissions": { "process": [""] } }"#,
         r#"{ "permissions": true }"#,
     ] {
         assert!(Manifest::parse(bad, dir).is_err(), "{bad}");
@@ -761,6 +777,10 @@ fn everything_is_refused_without_permission() {
         ("__api.os.env('HOME')", "os.env"),
         ("__api.settings.get('theme')", "settings"),
         ("__api.settings.set('theme', 'dark')", "settings"),
+        #[cfg(unix)]
+        ("__api.process.run('sh', ['-c', 'true'])", "process"),
+        #[cfg(unix)]
+        ("__api.process.which('sh')", "process"),
         (read.as_str(), "fs"),
         ("fetch('https://example.com')", "http"),
     ] {

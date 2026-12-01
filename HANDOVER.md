@@ -2338,6 +2338,75 @@ Built as designed, with one difference: `Settings::all()` returns a
   overwrite each other's settings (each keeps the values in memory),
   until single-instance exists. Docs say both, and that `set` is a flush.
 
+##### 6.3 `process` (1 Dec, branch `process`)
+
+Built as designed, with name resolution as decided on 1 Dec (above).
+macOS and Linux (`cfg(unix)`); elsewhere the calls do not exist yet.
+- **The key:** `permissions.process` is a `Scope`; an entry that is
+  neither a name nor an absolute path stops the app. A call has to name a
+  program as it is listed (`'git'` listed does not allow `/usr/bin/git`),
+  checked before a thread starts; finding it is the thread's.
+- **Finding a name** (`process::folders`, `find`): the app's `PATH`
+  (absolute entries, each once), `/etc/paths` and `/etc/paths.d/*` read
+  as files on macOS, the install folders, then the user's and the shim
+  folders, in the order above. The child's `PATH` is that list unless
+  `env` gives one. Not found, the call rejects with every folder it
+  looked in (`~` for the home), the app's own `PATH` marked.
+- **Dev's warnings** (`process::warnings`, from `cli.rs` under
+  `--watch`): `true`, each shell or runner (by name, without folder and
+  version: `/usr/bin/python3.12` is `python`), and each name the same
+  lookup with the launcher's `PATH` finds nowhere or as another real
+  file. The build and `sepal check` warn about `true` and the shells
+  (`process_warnings` in `vite/app.js`, through `manifest()`'s
+  `warnings`); the lookup is dev's alone, since it is about this machine.
+- **Children** (`process::Children`, in `Commands` like the hub): each
+  child leads a process group (`process_group(0)`). stdout and stderr
+  each have a thread blocked in `read`, filling a buffer of at most
+  256 KB (plus the 64 KB chunk that filled it) and then waiting on a
+  condvar until `process.read` takes it. Bytes into an empty buffer send
+  one `process.output` to the runtime that spawned it, counted only when
+  queued. The stdout thread joins stderr's, waits for the child without
+  reaping it (`waitid` with `WNOWAIT`), then reaps it with the state
+  locked and signals once more: `read` answers `exit` (`code`, `signal`)
+  with the last output, and forgets the child. Text is UTF-8, a character
+  cut by a read kept for the next.
+- **Lifetime:** a child is its `Api`'s. Dropping the `Api` (a dev
+  reload, the window closing) sends `SIGKILL` to its children's groups;
+  `with_plugins` does the same for every child left, after the
+  teardowns. `kill()` signals the group (`SIGTERM`, or `SIGKILL`,
+  `SIGINT`, `SIGHUP`, `SIGQUIT`). The pid stays the child's until both
+  pipes ended and it is reaped, so a signal never reaches a group that
+  took the number later. What a child left running in its group after it
+  exited and closed its pipes is not tracked.
+- **Found while building:** a `write` the child never reads waits on its
+  worker thread; with the `Arc<Api>` in that closure the `Api` was never
+  dropped and the child never killed. `process.*` work holds a `Caller`
+  (the children, the owner, the events) instead
+  (`a_child_that_never_reads_its_input_goes_too`).
+- **JavaScript** (`sepal/process`): `spawn` (a `Child`: `pid`,
+  `onOutput`, `write`, `close`, `kill`, `exit`), `run` (to the end, 1 MB,
+  the child killed past it) and `which`. One read at a time per child; a
+  signal during a read means another. Output taken while there is no
+  `onOutput` listener is dropped, so it is added right after `spawn()`
+  resolves.
+- **Not done:** a host that is killed outright (`SIGKILL`, a crash)
+  leaves its children running; nothing on macOS ends them without a
+  watcher process. Windows.
+- **Size:** the release host on darwin-arm64 went from 19,033,008
+  (`settings`' head) to 19,082,736 bytes (+49,728, three 16 KB pages of
+  `__TEXT`): `__text` +48,932, `__cstring` +1,564, `__const` +880. Over
+  the 40 KB estimated.
+- **Tests:** `tests/process.rs` (arguments as given, exit codes, `cwd`
+  and `env`, the list as written, `which`, the not-found message, the
+  child's `PATH`, input, `kill`; 10.9 MB in order through the buffer, no
+  read over 320 KB; `run`'s 1 MB; a child's own child killed with the
+  runtime and by `kill()`; a blocked write; idle turns with a child
+  alive), `the_stems_programs_end_with_it`, the refusal lines (page,
+  stem, listening), the strict key, and in `process.rs` the cut
+  character, the shells, the folders' order and dev's warnings against
+  two folder trees. `add.test.js` has the build's warnings. The dev
+  warning was also seen in a real `--watch` launch.
+
 #### 7. Publish the `sepal` crate
 
 Publish to crates.io (claim the name early; it was free on 24 Nov), then add it

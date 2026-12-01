@@ -368,6 +368,7 @@ fn listening_for_a_plugins_events_needs_its_key() {
     page_listens(&mut doc, "probe.tick");
     page_listens(&mut doc, "mine.tick");
     page_listens(&mut doc, "settings.change");
+    page_listens(&mut doc, "process.output");
     doc.wait(0.02);
     let errors = doc.js().eval_string("JSON.stringify(errors)").unwrap();
     let errors: Vec<String> = serde_json::from_str(&errors).unwrap();
@@ -375,7 +376,8 @@ fn listening_for_a_plugins_events_needs_its_key() {
         errors,
         [
             "the event probe.tick is not allowed: add it to `permissions.probe` in sepal.config",
-            "the event settings.change is not allowed: add it to `permissions.settings` in sepal.config"
+            "the event settings.change is not allowed: add it to `permissions.settings` in sepal.config",
+            "the event process.output is not allowed: add it to `permissions.process` in sepal.config"
         ]
     );
 

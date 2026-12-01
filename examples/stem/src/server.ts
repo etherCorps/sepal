@@ -8,6 +8,7 @@ import { minimize } from 'sepal/window';
 import { readText } from 'sepal/clipboard';
 import { info } from 'sepal/os';
 import * as settings from 'sepal/settings';
+import { run, spawn, which } from 'sepal/process';
 import { invoke, on } from 'sepal/native';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -50,6 +51,7 @@ async function refusals() {
 	await attempt('clipboard', () => readText());
 	await attempt('os', () => info());
 	await attempt('settings', () => settings.get('theme'));
+	await attempt('process', () => which('sh'));
 	await attempt('network', () => fetch('https://example.com/'));
 	await attempt('node:fs', () => import(/* @vite-ignore */ 'node:' + 'fs'));
 	await attempt('page module', () => import(/* @vite-ignore */ 'http://app.localhost/' + 'hello.txt'));
@@ -113,6 +115,13 @@ serve(async (request) => {
 			});
 		case '/api/storage':
 			return Response.json((globalThis as any).__sb.stores.get(url.searchParams.get('key')) ?? null);
+		case '/api/process': {
+			// `{ program, args, keep }`: run it to its end, or with `keep`
+			// start it and answer with its pid, leaving it to the stem.
+			const { program, args, keep } = await request.json();
+			if (!keep) return Response.json(await run(program, args));
+			return Response.json({ pid: (await spawn(program, args)).pid });
+		}
 		case '/api/settings': {
 			// `{ action, key, value }`: the stem's side of the settings.
 			const { action, key, value } = await request.json();

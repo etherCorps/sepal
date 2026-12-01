@@ -61,6 +61,10 @@
       "types": "./types/os.d.ts",
       "default": "./src/os.js"
     },
+    "./process": {
+      "types": "./types/process.d.ts",
+      "default": "./src/process.js"
+    },
     "./settings": {
       "types": "./types/settings.d.ts",
       "default": "./src/settings.js"

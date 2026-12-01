@@ -184,6 +184,8 @@ switch (command) {
 		const { config } = await app_crate_name();
 		const problems = check(process.cwd(), /** @type {any} */ (config.permissions));
 		for (const problem of problems) console.error(`sepal: ${problem}`);
+		const { process_warnings } = await import('./vite/app.js');
+		for (const warning of process_warnings(/** @type {any} */ (config.permissions))) console.warn(`sepal: warning: ${warning}`);
 		if (problems.length === 0) console.log('sepal: the plugins, native/ and permissions agree');
 		const svelte_check = resolve('node_modules/.bin/svelte-check');
 		const checked = existsSync(svelte_check) ? spawnSync(svelte_check, [], { stdio: 'inherit' }).status : 0;
