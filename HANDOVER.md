@@ -2741,6 +2741,461 @@ to the CI release with crates.io trusted publishing. Check that `cargo publish`
 passes with the vendored Blitz crates replaced by their crates.io versions plus
 the patch lines.
 
+**Design (1 Dec 2026, branch `crate`). Nothing built, nothing published:
+the first publish of each crate is Shivam's, by hand.** What was tried is
+marked as tried; the rest is the plan. The questions are at the end.
+
+##### What the crate holds
+
+- **One file is read from outside `crates/host` by the build:**
+  `packages/sepal/src/async-context.js`, which `stem.rs` compiles in with
+  `include_str!`. Checked: every `include_str!`, `include_bytes!` and
+  `env!` in `src/`, `build.rs` and `examples/`. The other `include_str!`
+  is `src/page.js`, inside already. Nothing else reaches out: `build.rs`
+  reads only environment variables, and the tests (which read
+  `examples/*/dist`, `packages/`, `plugins/`) are not part of the package
+  (below).
+- **Nothing in JavaScript imports `async-context.js`.** `sepal/stem`'s
+  bundle imports `node:async_hooks`, which the host answers with this
+  file; the npm package ships it and never loads it. So it does not need
+  two homes: **recommended, move it to `crates/host/src/async-context.js`**
+  next to `page.js`, with `tests/continuation.rs` reading it there. No
+  copy, and no test that two copies match (question 1). If it stays in
+  the package, the copy is `crates/host/src/async-context.js` and a line
+  in `test/icon.test.js`'s manner compares the two.
+- **Two files the crate should carry and has not got:** `LICENSE` (MIT
+  asks for the text to travel; the repository's is at the root) and a
+  `README.md` of its own for crates.io's page: what the crate is, that
+  it is built through `sepal native init` and not `cargo install`, the
+  patch lines, a link to the repository's README. The repository's README
+  is 60 KB about the whole project and is not it. `LICENSE` is a copy,
+  as each calyx package has one, with a test that it matches the root's.
+- **The file list is an `include`,** not what git tracks:
+
+  ```toml
+  include = ["/src", "/build.rs", "/examples/drive.rs", "/README.md", "/LICENSE"]
+  ```
+
+  Without it the package takes `tests/` (41 files, 512 KB), which cannot
+  run from the package: they read the examples' builds and the plugins.
+  `examples/drive.rs` stays: it needs nothing outside, and is the tool
+  CLAUDE.md sends people to. Cargo adds `Cargo.toml`, `Cargo.toml.orig`,
+  `Cargo.lock` (the crate has a binary) and `.cargo_vcs_info.json`.
+- **Tried, in a scratch copy** (`/tmp`, the six crates and the plugin,
+  the file moved, the `include` above): **42 files, 676.8 KiB,
+  190.6 KiB compressed** (`sepal-0.2.0-alpha.0.crate`, 195,220 bytes with
+  a placeholder README): 35 files under `src/`, `build.rs`,
+  `examples/drive.rs`, `README.md`, `LICENSE`, and Cargo's three
+  (`.cargo_vcs_info.json` makes 43 from a clean checkout). The
+  largest is `Cargo.lock` (159 KB), then `src/document.rs` (55 KB).
+  Cargo warns once per test file that it is "not included in the
+  published package" (27 lines); harmless, and the price of keeping the
+  tests where they are.
+- **What Cargo changes in the manifest it packages:** `[patch.crates-io]`
+  is removed (so the published crate names the stock `blitz-dom
+  =0.3.0-beta.4` and the rest, and the builder's patch lines replace
+  them), and the two dev-dependencies, which are by path with no version
+  (`sepal-delay`, `sepal-watch`), are dropped. That is what lets
+  `sepal-watch` depend on `sepal` without a cycle on crates.io. The
+  profiles stay in the file and mean nothing to a dependent.
+- **`cargo install sepal` does not work, and says why:** it builds the
+  `calyx` binary against the stock crates, and the guard stops it with
+  the patch lines, which `cargo install` has nowhere to put. calyx ships
+  through npm. The crate's README says so. (`cargo install sepal --config
+  …` with five git patches does work; not something to document.)
+
+##### `cargo package`, verify build and guard included
+
+As #20 found: the packaged manifest has no `[patch.crates-io]`, so the
+verify build needs the five patches from cargo config, and a target
+directory of its own (in the workspace's, the workspace's build went on
+running the packaged copy's build script).
+
+- **A config file, not five `--config` flags:**
+
+  ```toml
+  # patches.toml, written per checkout: the paths are absolute
+  [patch.crates-io.blitz-dom]
+  path = "/…/crates/blitz-dom"
+  # … anyrender_vello_hybrid, vello_gpu, wgpu-hal, rquickjs-sys
+  ```
+
+  ```sh
+  cargo package --manifest-path crates/host/Cargo.toml \
+    --config /tmp/patches.toml --target-dir /tmp/sepal-package
+  ```
+
+  Not a `.cargo/config.toml` in the repository: it would apply to every
+  build here, on top of the manifest's own patch lines, and Cargo's
+  config paths are relative to the directory above `.cargo`, which the
+  verify build (in `target/package/…`) does not share.
+- **Tried in the scratch copy, on this Mac: it passes.** "Packaged 42
+  files", "Verifying sepal v0.2.0-alpha.0", `Finished dev profile` in
+  1 min 36 s (cold target directory, crates already downloaded), guard
+  included: `build.rs` ran against the five patched copies and was
+  satisfied.
+- **Without the config file it stops at the guard**, as it should:
+  "sepal needs Sepal's patched copies of the crates it patches: this
+  build has the stock blitz-dom, rquickjs-sys, anyrender_vello_hybrid,
+  vello_gpu, wgpu-hal from crates.io", the five lines to add, then
+  `error: failed to verify package tarball`.
+- **`cargo publish` takes the same two flags** and runs the same verify.
+- **Found by the trial: sepal built without `window` on macOS had two
+  dead-code warnings** (`Clicks::clicked` and `Shown`'s fields in
+  `api/notifications.rs`: nothing shows a notification there, so nothing
+  is clicked). That is how every plugin builds it. Fixed on this branch.
+- **For CI:** the step belongs on pull requests too (the Linux job), or
+  a file that moves out of `include`, or a new `include_str!` across
+  the crate's edge, is found at release time. It costs a second debug
+  build of the host there (question 5 has the publish side).
+
+##### The public API
+
+What is documented today (`cargo doc`): `App`, `Plugin`, `Call`, `Setup`,
+`Events`, `Emitted`, `Settings`. Everything else is `pub` for the host's
+tests and `#[doc(hidden)]`.
+
+**Promised** (a change after the first publish is a breaking one):
+
+| Item | Methods |
+|---|---|
+| `App` | `new`, `plugin`, `command`, `main_thread_command`, `run`, `invoke` |
+| `Plugin` | `new`, `command`, `main_thread_command`, `setup`, `teardown` |
+| `Call` | `from_stem`, `permission`, `events`, `settings`, `allowed_path` |
+| `Setup` | `permission`, `events`, `settings` |
+| `Events` | `emit`, `is_closed` |
+| `Emitted` | `Sent`, `Unheard`, `Full`, `Gone`; `#[non_exhaustive]` already |
+| `Settings` | `get`, `set`, `remove`, `all` |
+| features | `window` (default), `screenshot`, `engine-v8` |
+| the command line | what `App::run` takes: the `sepal` command depends on it, release by release, and the versions are pinned to each other; not promised to anyone else |
+
+`serde`, `serde_json` (`Value` in `invoke`, `permission`, `Settings::all`)
+are public dependencies at 1.x. Errors are `String`, at every edge, and
+stay so: they cross to JavaScript as a message, and an error type would
+be a second thing to keep stable for no caller.
+
+**Hidden, not promised** (crate docs to say it in one sentence: "anything
+not on this page can change in any release"):
+
+- `App::run_args`, `App::keep_settings_in`, `App::plugin_events`,
+  `Commands` and `Commands::keep_settings_in`: hidden already.
+- `SvelteDocument`, `TurnStats`, and the modules `api`, `app`, `bundle`,
+  `bytecode`, `document`, `js`, `net`, `ops`, `scroll`, `stem`, `testing`,
+  `updater`, `screenshot`, `window`: hidden already. The host's own
+  tests, `drive`, `tests/watch.rs` and `tests/native.rs` use them.
+
+**What I would change before it is public:**
+
+1. **Hide `App::load`.** It is documented and returns `AppDir`, a type
+   from a hidden module: the docs show a method whose result has no page.
+   Its users are the host's tests of plugins (`tests/watch.rs`,
+   `tests/native.rs`), which need `SvelteDocument` too, hidden as well.
+   `App::invoke`'s doc stops pointing at it. A plugin author's promised
+   test surface is then `App::invoke` alone, which is what the plugin
+   template's `cargo test` uses. Testing a plugin's events needs a
+   document, and stays unpromised until someone outside needs it: making
+   `SvelteDocument` public API means promising `testing.rs`.
+2. **`Events::is_closed` → keep.** Named as std's channels name it.
+3. **`Call::from_stem` → keep**, though "stem" is a plant word in an API:
+   it matches `sepal/stem`, which people do type.
+4. **`rust-version = "1.91"`** in the manifest, the minimum the CLI's
+   toolchain check already asks for (`RUST` in `vite/native.js`), so that
+   an older cargo says so and not a syntax error. One number in two
+   places; a test compares them.
+5. **`description`** now reads "Runs a Svelte app compiled for the Sepal
+   renderer in a native window": fine. Add `keywords`, `categories`
+   (`gui`), `homepage`, `documentation` (below).
+6. **Nothing to rename.** `App`, `Plugin`, `Call`, `Setup` are what the
+   README, the template and two plugins already use.
+7. **Not recommended: a `testing`/`internals` feature** to put the hidden
+   modules behind. It would enforce what `doc(hidden)` only says, but
+   every `cargo test` line here, in CI and in the plugin template would
+   carry the feature, and features are additive: any crate in a build
+   turning it on opens them for all. The sentence in the docs is the
+   usual contract (question 2).
+
+##### Versions
+
+- **The crate's version is npm's**, as now: `check-versions.js` holds
+  `Cargo.toml` and `Cargo.lock` to the packages' version and
+  `scripts/release.js` bumps them together. Unchanged.
+- **`sepal native init` writes, once the crate is on crates.io:**
+
+  ```toml
+  [dependencies]
+  sepal = { version = "=0.2.0-alpha.1", features = ["screenshot"] }
+
+  [patch.crates-io]
+  blitz-dom = { git = "https://github.com/etherCorps/sepal", tag = "v0.2.0-alpha.1" }
+  # … the other four, the same tag
+  ```
+
+  - **`=` and the full pre-release.** Cargo matches a pre-release only
+    when the requirement names one, and `"0.2.0-alpha.1"` (a caret) would
+    then take `alpha.2` and `0.2.0` as they appear, while the patch lines
+    still name `alpha.1`'s tag: the guard would stop the build (a patched
+    crate's revision differs), or worse, pass with copies one release
+    old when no revision changed. The exact pin keeps crate and patches
+    one release, which is the pair the guard checks and the pair the CLI
+    is pinned to through npm.
+  - **The patch lines keep the tag.** The patched copies are never on
+    crates.io under those names (they are other people's crates), so
+    they come from the repository at `v<version>`. The tag is pushed by
+    release.yml in the same run that publishes.
+  - **`tag_problem` and `sepal native update` learn the version line**:
+    today they look for `git = "…sepal", tag = "v…"`; `sepal = { version
+    = "=…" }` is checked and rewritten with them. A `native/` written
+    before step 7 has `sepal` by git and tag; it keeps working (the tag
+    exists, the guard is satisfied) and `sepal native update` moves it
+    to the version line.
+  - **`SEPAL_CRATES`** (this repository's examples) writes paths, as now.
+- **The plugin template** (`create-sepal --plugin`) writes `sepal = {
+  version = "0.2.0-alpha.1", default-features = false }`: a caret, see
+  sepal-watch below, and its own patch lines by tag for its `cargo test`.
+
+##### docs.rs
+
+docs.rs builds the packaged crate alone: no patch lines, so `build.rs`
+stops it, and without the guard `rustdoc` would stop on the calls only
+the patched copies have (`blitz-dom` and `rquickjs-sys` are used with no
+feature to turn them off).
+
+- **Recommended: build the docs in our CI and link them from the crate.**
+  `cargo doc --no-deps --features screenshot` in release.yml, published
+  to GitHub Pages at `https://ethercorps.github.io/sepal/rustdoc/<version>/`
+  (and `latest/`), and `documentation = "…/latest/sepal/"` in
+  `Cargo.toml`: crates.io's "Documentation" link goes where the manifest
+  says. docs.rs's own page for the crate will say the build failed, with
+  a log that ends in the guard's message; the crate's README says where
+  the docs are. Tried here: `cargo doc
+  --no-deps --features screenshot` takes 5 s after a build, 380 KB,
+  seven items and three rustdoc warnings to fix (two unclosed `<name>`
+  and `<dist>` in doc text, one link to a private constant).
+- **Worth one try, costs nothing if it fails:** docs.rs reads
+  `[package.metadata.docs.rs]`, and its `cargo-args` are passed to cargo.
+  `cargo-args = ["--config", "patch.crates-io.blitz-dom.git=…", …]` with
+  the five git patches at the tag would give a real docs.rs page.
+  **Not verified and I doubt it:** docs.rs fetches dependencies before
+  the build and builds without the network; whether the fetch sees
+  `cargo-args` I could not find out without publishing. If it does not,
+  the result is the same failed page as without it.
+- **Not recommended: `#[cfg(docsrs)]` around the patched calls** so that
+  the stock crates type-check. It puts a second, never-run variant of
+  the host's core into the source to please one builder.
+
+##### sepal-watch
+
+- **Its dependency on sepal gets a version next to the path:**
+
+  ```toml
+  sepal = { path = "../../crates/host", version = "0.2.0-alpha.1", default-features = false }
+  ```
+
+  Cargo uses the path here and writes only the version into the package.
+  **A caret, not `=`:** an app's `native/` pins sepal exactly, and Cargo
+  allows one `sepal` 0.2 in a build; a plugin pinned to another exact
+  version would make the app unbuildable, while a caret lets the app's
+  pin choose. The price: `^0.2.0-alpha.1` claims every later 0.2, alphas
+  included, and an alpha may break the plugin API (question 3).
+- **Order: sepal, then sepal-watch.** crates.io checks that a dependency
+  exists at publish, and `cargo publish` waits until the index has the
+  new crate (it has since 1.66), so the second command can follow the
+  first directly. `sepal`'s dev-dependency on `sepal-watch` is by path
+  only and is dropped from the package: no cycle.
+- **Its `cargo package` needs:** `publish = false` removed; an `include`
+  (`/src`, `/README.md`, `/LICENSE`: the folder also holds the npm
+  package's `index.js`, `package.json`, tests); a README and LICENSE
+  copy as for sepal; and for the verify build the same config file, plus
+  `patch.crates-io.sepal.path` when it is packaged before sepal is on
+  crates.io (a local trial; the real publish needs none, sepal is there
+  by then). It builds sepal without `window`, so only two patched crates
+  are in its tree and the guard checks those two. **Tried in the scratch
+  copy: it passes** ("Packaged 6 files, 110.7 KiB (31.1 KiB
+  compressed)", verified in 33 s on top of sepal's target directory);
+  the packaged manifest names `sepal` by version alone. Cargo warns
+  that three of the five patches "were not used in the crate graph"
+  (the window's), which is true and harmless.
+- **Its version** is its own (0.1.0, crate and npm package together,
+  outside the seven packages' one version): a plugin is released when it
+  changes. Nothing releases it today: `publish.js` and release.yml know
+  only `packages/`. Its npm package's first publish is also by hand, and
+  `sepal add watch` runs `cargo add sepal-watch@=<npm version>`, so the
+  two go out together (question 4).
+
+##### release.yml: the publishing step (written here, not in the file, not run)
+
+crates.io trusted publishing: the workflow asks crates.io for a token
+that lasts the job (`rust-lang/crates-io-auth-action`), in exchange for
+GitHub's OIDC token; no secret is stored. It cannot create a crate: the
+first publish of each is by hand, and the trusted publisher is added to
+the crate afterwards (crates.io, the crate's Settings, Trusted
+Publishing: owner `etherCorps`, repository `sepal`, workflow
+`release.yml`, environment `crates`).
+
+**Verified once, published without building again.** The verify build is
+a full build of the host (minutes, and Linux needs the host job's system
+libraries). So the job that already builds the Linux host runs `cargo
+package` (verify and guard, the config file, its own target directory),
+and the publish job, which has no toolchain set up beyond cargo, runs
+`cargo publish --no-verify` on the same commit. The earlier note here
+said "no `--no-verify`": that holds for the check, which still runs in
+every release before anything is published; it is not run twice
+(question 5).
+
+In the `test` job (or the linux-x64 host job), after the tests:
+
+```yaml
+      - name: The crates package and build as crates.io will have them
+        run: |
+          node scripts/crate-config.js > "$RUNNER_TEMP/patches.toml"
+          cargo package --manifest-path crates/host/Cargo.toml \
+            --config "$RUNNER_TEMP/patches.toml" --target-dir "$RUNNER_TEMP/package"
+          cargo package --manifest-path plugins/watch/Cargo.toml \
+            --config "$RUNNER_TEMP/patches.toml" --config "patch.crates-io.sepal.path=\"$PWD/crates/host\"" \
+            --target-dir "$RUNNER_TEMP/package"
+```
+
+(`scripts/crate-config.js` prints the five `[patch.crates-io]` path
+lines for this checkout, absolute; ten lines.)
+
+A job of its own, before npm's, so that the crate exists when the npm
+package that names it does:
+
+```yaml
+  crates:
+    name: publish to crates.io
+    needs: [version, pack]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: crates
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish sepal
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # A run again after a failure further on: what is up is skipped.
+          if curl -fsS -o /dev/null -A "sepal-release" "https://crates.io/api/v1/crates/sepal/$VERSION"; then
+            echo "sepal $VERSION is on crates.io already."
+          else
+            cargo publish --manifest-path crates/host/Cargo.toml --no-verify
+          fi
+```
+
+and `publish` (npm, the tag, the GitHub Release) gains `needs: [version,
+pack, crates]`. A dry run (`workflow_dispatch`) skips the job, as it
+skips `publish`. sepal-watch is not in it: it has its own version and
+is published when it changes, by hand until that is worth a workflow
+(question 4).
+
+**Order in a release: crates.io, npm, tag, GitHub Release.** Nobody is
+sent to a crate version before its npm package exists (the CLI writes
+the version it is), so a release that stops after crates.io and is run
+again harms nobody; the other order would leave an npm `sepal` whose
+`native init` names a crate that is not there. The tag still comes
+after npm, as today: for the seconds between, a `native/` build of the
+new version cannot fetch its patches (question 6).
+
+##### The first publish, by hand
+
+After the preparation PR is merged and a release has been made from it
+(so that the tag `v<version>` exists and holds this manifest), on a
+clean checkout of that tag:
+
+```sh
+git fetch origin && git checkout v<version> && git status --short   # nothing
+cargo login                       # a token from crates.io/settings/tokens, scope publish-new + publish-update
+
+# The five patches, for the verify builds.
+node scripts/crate-config.js > /tmp/sepal-patches.toml
+
+# sepal: look first, then publish. Verify and guard run in both.
+cargo publish --dry-run --manifest-path crates/host/Cargo.toml \
+  --config /tmp/sepal-patches.toml --target-dir /tmp/sepal-package
+cargo publish --manifest-path crates/host/Cargo.toml \
+  --config /tmp/sepal-patches.toml --target-dir /tmp/sepal-package
+
+# sepal-watch, once sepal is up (cargo waits for the index itself).
+cargo publish --dry-run --manifest-path plugins/watch/Cargo.toml \
+  --config /tmp/sepal-patches.toml --target-dir /tmp/sepal-package
+cargo publish --manifest-path plugins/watch/Cargo.toml \
+  --config /tmp/sepal-patches.toml --target-dir /tmp/sepal-package
+
+cargo logout
+```
+
+Then on crates.io: add the trusted publisher to `sepal` (above), and
+turn on "require trusted publishing" once a release has gone through it.
+**A version on crates.io is for ever:** it can be yanked, not replaced
+or deleted, and the name `sepal` is taken by the first publish
+(it was free on 24 Nov; `sepal` and `sepal-watch` both still answered 404 on crates.io on 1 Dec).
+
+**The chicken and the egg of the first release:** release.yml publishes
+npm for a version; the hand publish needs that version's tag. So the
+first crate version is one release.yml has already released to npm
+without the `crates` job (the job lands in the PR after the first hand
+publish), and `native init` switches from the git line to the version
+line in that same later PR. Between the two, `native/` works as today,
+by tag.
+
+##### Order of work once the questions are answered
+
+1. PR A, preparation: the file moved (or copied), `LICENSE`, the crate's
+   README, `include`, `rust-version`, metadata, `App::load` hidden,
+   `publish = false` removed from both crates, `scripts/crate-config.js`,
+   the `cargo package` step in CI's Linux job (it is the only thing that
+   keeps the package building), sepal-watch's version line. Nothing
+   visible to apps.
+2. A release from it (Shivam's call, as any release).
+3. Shivam publishes `sepal` and `sepal-watch` by hand, adds the trusted
+   publisher.
+4. PR B: `native init`, `tag_problem`, `native update` and the plugin
+   template on the version line; the `crates` job; the docs job and the
+   `documentation` link.
+
+##### Questions
+
+1. **Move `async-context.js` into the crate, or copy it?** Recommended:
+   move. Nothing in the npm package loads it, and `page.js` already
+   lives in `crates/host/src`. A copy needs a test and can still be
+   edited on the wrong side.
+2. **The hidden modules: `doc(hidden)` and a sentence, or a feature?**
+   Recommended: `doc(hidden)` and the sentence, and hide `App::load`.
+3. **How a plugin names sepal while sepal is 0.x pre-release.**
+   Recommended: a caret from the release it was written against
+   (`"0.2.0-alpha.1"`), and the app's exact pin decides. The other way,
+   plugins pinned exactly and re-released with every sepal, makes every
+   sepal release break every plugin until its author publishes.
+4. **sepal-watch's releases.** Recommended: by hand for now, crate and
+   npm package together at its own version, each time it changes; into
+   a workflow when there is a second plugin. Or: bring it into the one
+   version and release.yml now, which re-publishes an unchanged plugin
+   with every sepal.
+5. **`cargo publish --no-verify` in the publish job, after `cargo
+   package` verified the same commit in the test job?** Recommended:
+   yes. The other way is a second full host build in the publish job,
+   with the Linux libraries installed there too.
+6. **Order in a release.** Recommended: crates.io, npm, tag, GitHub
+   Release. Moving the tag before npm as well would close today's few
+   seconds where a new version's patches cannot be fetched; a failed
+   run would then leave a tag without a release, which a re-run
+   completes. I would move it; it is a change to a workflow that works,
+   so it is yours to say.
+7. **Docs.** Recommended: our CI and GitHub Pages, linked from the
+   manifest; and the docs.rs `cargo-args` attempt left in, since a
+   failure there changes nothing. GitHub Pages is not set up for the
+   repository yet: that is a setting only you can turn on.
+8. **Which version is first on crates.io?** Recommended: the next
+   release after PR A (0.2.0-alpha.1 or whatever it is then), not a
+   special one. Pre-release versions are fine on crates.io and are not
+   offered to anyone who does not name them.
+
 ### Later, as separate work
 
 - **A GitHub Actions workflow** that apps can copy to build on each OS.
