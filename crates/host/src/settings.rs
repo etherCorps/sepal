@@ -8,12 +8,18 @@
 //! is written whole, to a temporary file renamed over the old one, before it
 //! is in memory, and only then heard as `settings.change` by every runtime
 //! that listens, except the one that made it, as the web's `storage` event.
+//! Reads answer from memory and never wait for a write: a change waits its
+//! turn behind the others on a lock of its own.
+//!
+//! The file is one process's. Until an app is single-instance, two running
+//! instances (the dev build beside the installed one) each keep their own
+//! copy in memory and overwrite each other's changes.
 //!
 //! [`Call::settings`]: crate::Call::settings
 //! [`Setup::settings`]: crate::Setup::settings
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use serde::Serialize;
@@ -29,8 +35,12 @@ pub const LIMIT: usize = 1 << 20;
 #[derive(Default)]
 pub(crate) struct Store {
     file: OnceLock<PathBuf>,
-    /// `None` until the file is read.
+    /// `None` until the file is read. Held for a look or a swap only,
+    /// never across the disk, but for that first read.
     values: Mutex<Option<Map<String, Value>>>,
+    /// Held by a change from its look at the values to its event, so the
+    /// file, the memory and the events have the changes in one order.
+    changing: Mutex<()>,
 }
 
 impl Store {
@@ -60,8 +70,9 @@ impl Store {
     }
 
     /// Set `key` to `value`, or remove it (`None`), in the file and then in
-    /// memory, and tell the runtimes but `writer`. Holds the lock throughout,
-    /// so the file, the memory and the events have the changes in one order.
+    /// memory, and tell the runtimes but `writer`. The write, a flush to the
+    /// disk, is outside the values' lock: a `get` meanwhile answers with the
+    /// value from before it.
     fn change(
         &self,
         hub: &Hub,
@@ -69,35 +80,38 @@ impl Store {
         key: &str,
         value: Option<Value>,
     ) -> Result<(), String> {
-        self.with(|file, values| {
+        let _turn = self.changing.lock().unwrap();
+        let next = self.with(|_, values| {
             if values.get(key) == value.as_ref() {
-                return Ok(());
+                return Ok(None);
             }
             let mut next = values.clone();
             match &value {
                 Some(value) => next.insert(key.to_owned(), value.clone()),
                 None => next.remove(key),
             };
-            let text = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
-            if text.len() > LIMIT {
-                return Err(format!(
-                    "the settings would take {} bytes, over the limit of {LIMIT} (1 MB): keep large data in a file",
-                    text.len()
-                ));
-            }
-            write(file, &text)?;
-            *values = next;
-            let event = match value {
-                Some(value) => json!({ "key": key, "value": value }),
-                None => json!({ "key": key }),
-            };
-            hub.broadcast("settings.change", &event.to_string(), writer);
-            Ok(())
-        })
+            Ok(Some(next))
+        })?;
+        let Some(next) = next else { return Ok(()) };
+        let text = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
+        if text.len() > LIMIT {
+            return Err(format!(
+                "the settings would take {} bytes, over the limit of {LIMIT} (1 MB): keep large data in a file",
+                text.len()
+            ));
+        }
+        write(self.file()?, &text)?;
+        *self.values.lock().unwrap() = Some(next);
+        let event = match value {
+            Some(value) => json!({ "key": key, "value": value }),
+            None => json!({ "key": key }),
+        };
+        hub.broadcast("settings.change", &event.to_string(), writer);
+        Ok(())
     }
 }
 
-fn read(file: &PathBuf) -> Result<Map<String, Value>, String> {
+fn read(file: &Path) -> Result<Map<String, Value>, String> {
     match std::fs::read(file) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(Value::Object(values)) => Ok(values),
@@ -114,17 +128,29 @@ fn read(file: &PathBuf) -> Result<Map<String, Value>, String> {
 }
 
 /// Write `text` next to `file` and rename it over: a reader, or a crash,
-/// finds the old file or the new one, never half of one.
-fn write(file: &PathBuf, text: &str) -> Result<(), String> {
+/// finds the old file or the new one, never half of one. The temporary
+/// file is this process's by name: a second instance of the app writes its
+/// own, not into this one.
+fn write(file: &Path, text: &str) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("cannot write {}: {error}", file.display());
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder).map_err(failed)?;
     }
-    let temporary = file.with_extension("json.tmp");
-    let mut out = std::fs::File::create(&temporary).map_err(failed)?;
-    out.write_all(text.as_bytes()).map_err(failed)?;
-    out.sync_all().map_err(failed)?;
-    std::fs::rename(&temporary, file).map_err(failed)
+    let temporary = temporary(file);
+    let written = std::fs::File::create(&temporary).and_then(|mut out| {
+        out.write_all(text.as_bytes())?;
+        out.sync_all()?;
+        std::fs::rename(&temporary, file)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map_err(failed)
+}
+
+/// `settings.json.<pid>.tmp`, next to the file.
+fn temporary(file: &Path) -> PathBuf {
+    file.with_extension(format!("json.{}.tmp", std::process::id()))
 }
 
 /// The app's settings, from Rust: the same values the page and the stem
@@ -159,7 +185,8 @@ impl Settings {
     }
 
     /// Set `key` to `value`, in the file before this returns. Every runtime
-    /// that listens hears it (`settings.change`).
+    /// that listens hears it (`settings.change`). Each change is a flush to
+    /// the disk, milliseconds: on a choice made, not on every key press.
     pub fn set(&self, key: &str, value: &impl Serialize) -> Result<(), String> {
         let value = serde_json::to_value(value).map_err(|e| format!("the setting {key}: {e}"))?;
         self.store
@@ -208,4 +235,46 @@ pub(crate) fn call(settings: &Settings, action: &str, args: &Value) -> Result<St
         _ => return Err(format!("this host has no call named settings.{action}")),
     };
     Ok(answer.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// A write stuck on the disk: the temporary file is a FIFO, and the
+    /// text more than a pipe holds, so the write waits for a reader.
+    #[test]
+    fn a_get_does_not_wait_for_a_write() {
+        let dir = std::env::temp_dir().join(format!("sepal-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, r#"{"theme":"dark"}"#).unwrap();
+        let store = Arc::new(Store::default());
+        store.keep_in(file.clone());
+        let settings = Settings::new(store, Arc::new(Hub::default()), None);
+
+        let fifo = std::ffi::CString::new(temporary(&file).to_str().unwrap()).unwrap();
+        // SAFETY: a path that ends in a nul.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let writer = settings.clone();
+        let set = std::thread::spawn(move || writer.set("theme", &"light".repeat(100_000)));
+        // Opens once the write has opened its end: it is under way from here.
+        let mut pipe = std::fs::File::open(temporary(&file)).unwrap();
+
+        let (answer, answered) = mpsc::channel();
+        let reader = settings.clone();
+        std::thread::spawn(move || answer.send(reader.get::<String>("theme")));
+        let theme = answered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the get waited for the write");
+        assert_eq!(theme.unwrap().as_deref(), Some("dark"));
+
+        // Let the write go, whatever it then makes of a FIFO.
+        let _ = std::io::Read::read_to_end(&mut pipe, &mut Vec::new());
+        let _ = set.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

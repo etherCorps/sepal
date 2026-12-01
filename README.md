@@ -814,6 +814,10 @@ How the permissions work:
   change, not its own runtime's, like the web's `storage` event. Read it
   through the API: the host keeps it in memory, so an edit to the file
   while the app runs is not seen, and is overwritten by the next change.
+  For the same reason two running instances of one app (the dev build
+  beside the installed one) overwrite each other's settings, until an app
+  can be single-instance. `get` answers from memory; `set` is a flush to
+  the disk, about 5 ms on a Mac: on a choice made, not on every key press.
 - **`env()` answers from the app's own environment, which differs between
   dev and a bundle.** Run from a terminal, the app inherits the shell's
   variables; a bundle opened from Finder (or the Dock, or at login) gets

@@ -656,9 +656,14 @@ at the size when a change adds crates or features.
   the data directory, set by `cli.rs` from the app's id; the first place
   given wins, so tests call `keep_settings_in` first, and must: a test
   never writes to the real data directory. A change is written (temporary
-  file, `sync_all`, rename) and broadcast with the store's lock held, so
-  file, memory and `settings.change` agree on the order; the runtime that
-  made it does not hear it (`Hub::broadcast`'s `except`).
+  file named by the pid, `sync_all`, rename) and broadcast with the
+  store's `changing` lock held, so file, memory and `settings.change`
+  agree on the order; the runtime that made it does not hear it
+  (`Hub::broadcast`'s `except`). The values have a lock of their own,
+  never held across the write: a `get` must not wait for the disk
+  (`sync_all` is a full flush on macOS, ~5 ms), and behind one lock it
+  waited for every pending `set`. Two instances of one app overwrite each
+  other's settings until single-instance exists.
 - **An unknown permission key stops the app** (`Permissions::parse_claiming`),
   so every load in `cli.rs` goes through `AppDir::load` with the app's
   commands, claiming the plugins' keys: in a window, from inside a bundle,

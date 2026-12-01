@@ -2269,6 +2269,18 @@ Built as designed, with one difference: `Settings::all()` returns a
   `settings_changes_reach_the_other_runtimes` (page to stem, stem to page,
   Rust to both, a removal, neither hearing its own);
   `setups_run_before_the_app_and_teardowns_after` (a setup's write).
+- **After review (1 Dec):** a `get` no longer waits for the disk. One
+  lock was held across the write and its `sync_all` (`F_FULLFSYNC` on
+  macOS, 5.4 ms a `set` on this Mac), and std's mutex is not fair: a
+  `get` issued during 100 sets in a row waited for all that were left,
+  211 to 534 ms over five rounds. Now changes take turns on `changing`
+  and the values' lock is held for a look or a swap only: the same `get`
+  takes 2-3 µs, and the 100 sets take what they did (518-544 ms against
+  522-552). `a_get_does_not_wait_for_a_write` holds a write on a FIFO to
+  check it. The temporary file is `settings.json.<pid>.tmp`, so two
+  instances of one app do not write into each other's; they still
+  overwrite each other's settings (each keeps the values in memory),
+  until single-instance exists. Docs say both, and that `set` is a flush.
 
 #### 7. Publish the `sepal` crate
 
