@@ -15,6 +15,7 @@ mod open;
 pub(crate) mod os;
 #[cfg(unix)]
 pub mod process;
+mod secrets;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -104,6 +105,8 @@ pub struct Permissions {
     pub settings: bool,
     /// Programs `sepal/process` may run: names and absolute paths.
     pub process: Scope,
+    /// The OS's keychain (`sepal/secrets`).
+    pub secrets: bool,
     /// The entries of the keys this host's plugins claim, as written: what
     /// they mean is each plugin's (`Call::permission`). Absent or `false` is
     /// not granted.
@@ -111,7 +114,7 @@ pub struct Permissions {
 }
 
 /// The keys the host itself reads.
-pub const BUILT_IN: [&str; 9] = [
+pub const BUILT_IN: [&str; 10] = [
     "http",
     "fs",
     "dialog",
@@ -121,6 +124,7 @@ pub const BUILT_IN: [&str; 9] = [
     "os",
     "settings",
     "process",
+    "secrets",
 ];
 
 impl Permissions {
@@ -184,6 +188,7 @@ impl Permissions {
             os_env,
             settings: flag("settings")?,
             process,
+            secrets: flag("secrets")?,
             plugins,
         })
     }
@@ -211,6 +216,22 @@ fn read_os(value: &Value) -> Result<(bool, Vec<String>), String> {
         }
         _ => Err(wrong()),
     }
+}
+
+/// The session bus, opened by the first call that needs it and shared by
+/// everything that talks D-Bus: an app that uses none of it has no
+/// connection, and no thread of zbus's. zbus's thread waits on the socket,
+/// which is not polling.
+#[cfg(target_os = "linux")]
+pub(crate) async fn session_bus() -> Result<zbus::Connection, String> {
+    static BUS: Mutex<Option<zbus::Connection>> = Mutex::new(None);
+    if let Some(bus) = &*BUS.lock().unwrap() {
+        return Ok(bus.clone());
+    }
+    let bus = zbus::Connection::session()
+        .await
+        .map_err(|error| format!("there is no D-Bus session bus to reach: {error}"))?;
+    Ok(BUS.lock().unwrap().get_or_insert(bus).clone())
 }
 
 /// The message for a call the manifest does not allow.
@@ -473,6 +494,11 @@ impl Api {
                 );
                 let caller = process::Caller::new(self, self.events_of(from_stem), events);
                 Ok(Box::new(move || process::call(&caller, &action, &args)))
+            }
+            "secrets" => {
+                secrets::check(self, &action, &args)?;
+                let id = self.app_id.clone().unwrap_or_default();
+                Ok(Box::new(move || secrets::call(&id, &action, &args)))
             }
             "os" => {
                 os::check(self, &action, &args)?;

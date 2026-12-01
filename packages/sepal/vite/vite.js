@@ -119,6 +119,8 @@ const PAGE = `<!doctype html>
  *   (`'git'`) and absolute paths. It limits which programs start, not what
  *   they do: `git` runs hooks and aliases, a shell runs anything. `true`
  *   allows any program.
+ * - `secrets`: the OS's keychain (`sepal/secrets`), for the app's own
+ *   tokens and passwords.
  *
  * An interface (vite/permissions.d.ts, `sepal/permissions`), so that a
  * plugin's package can add its key:

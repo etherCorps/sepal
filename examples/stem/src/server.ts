@@ -9,6 +9,7 @@ import { readText } from 'sepal/clipboard';
 import { info } from 'sepal/os';
 import * as settings from 'sepal/settings';
 import { run, spawn, which } from 'sepal/process';
+import { getSecret } from 'sepal/secrets';
 import { invoke, on } from 'sepal/native';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -52,6 +53,7 @@ async function refusals() {
 	await attempt('os', () => info());
 	await attempt('settings', () => settings.get('theme'));
 	await attempt('process', () => which('sh'));
+	await attempt('secrets', () => getSecret('token'));
 	await attempt('network', () => fetch('https://example.com/'));
 	await attempt('node:fs', () => import(/* @vite-ignore */ 'node:' + 'fs'));
 	await attempt('page module', () => import(/* @vite-ignore */ 'http://app.localhost/' + 'hello.txt'));

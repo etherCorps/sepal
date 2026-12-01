@@ -5,6 +5,7 @@ import * as fs from 'sepal/fs';
 import * as native from 'sepal/native';
 import * as os from 'sepal/os';
 import * as process from 'sepal/process';
+import * as secrets from 'sepal/secrets';
 import * as settings from 'sepal/settings';
 import * as shell from 'sepal/shell';
 import * as appWindow from 'sepal/window';
@@ -18,4 +19,4 @@ mount(App);
 declare global {
 	var __api: Record<string, unknown>;
 }
-globalThis.__api = { clipboard, dialog, fs, native, os, process, settings, shell, window: appWindow };
+globalThis.__api = { clipboard, dialog, fs, native, os, process, secrets, settings, shell, window: appWindow };

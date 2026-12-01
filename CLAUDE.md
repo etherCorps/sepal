@@ -100,7 +100,7 @@ at the size when a change adds crates or features.
   runtime before its first script, `__sb_host.locales`), `async-context.js` (`AsyncLocalStorage`), `native.js`
   (`invoke()`: commands written in Rust; `on()`: their events, whose
   listeners are in `host-call.js`), `fs.js`, `dialog.js`, `clipboard.js`,
-  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js`, `process.js` (desktop APIs; public names are camelCase),
+  `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js`, `process.js`, `secrets.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
   `dom.js` (the opt-in DOM layer for web component libraries), `lru.js`
@@ -682,6 +682,19 @@ at the size when a change adds crates or features.
   in the app's `PATH` and then the usual install folders (`folders`),
   never by running a shell; Apple's stand-ins in `/usr/bin` are passed
   over when no developer tools are installed (`asks_to_install`).
+- **Secrets are the OS's keychain** (`api/secrets.rs`): security-framework
+  on macOS, oo7 on Linux (the Secret portal inside Flatpak, the Secret
+  Service outside it) over zbus. The session bus is opened by the first
+  call that needs it (`api::session_bus`), never at launch, and
+  notifications are to share it; calls run with `async_io::block_on` on
+  their worker thread, and there is no tokio. On macOS an item belongs to
+  the code signature that made it: another build is prompted before it
+  reads one (a blocking system dialog), and `SecItemDelete` refuses
+  another build's item (-25244) even when both are signed with one
+  identity, so `delete` falls back to the older `SecKeychainItemDelete`.
+  **Tests never touch the keychain**: `secrets_round_trip_in_a_real_keychain`
+  runs only with `SEPAL_TEST_KEYCHAIN=1` (the Linux container with a
+  keyring daemon, or by hand).
 - **An unknown permission key stops the app** (`Permissions::parse_claiming`),
   so every load in `cli.rs` goes through `AppDir::load` with the app's
   commands, claiming the plugins' keys: in a window, from inside a bundle,

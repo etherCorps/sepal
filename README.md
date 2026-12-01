@@ -755,7 +755,8 @@ permissions: {
 	window: true,
 	os: { env: ['EDITOR'] },              // the system's details, and these variables by name
 	settings: true,                       // the app's settings store
-	process: ['git']                      // the programs the app may run
+	process: ['git'],                     // the programs the app may run
+	secrets: true                         // the OS's keychain, for the app's own secrets
 }
 ```
 
@@ -772,6 +773,7 @@ permissions: {
 | `navigator.language`, `navigator.languages`: the user's locales; `navigator.platform` (`MacIntel`, `Linux x86_64`, `Win32`) | a global, nothing to import | none |
 | `get`, `set`, `remove`, `all`, `onChange`: the app's settings, any JSON value by key | `sepal/settings` | `settings` |
 | `spawn`, `run`, `which`: run a program, take its output as it comes | `sepal/process` | the program in `process` |
+| `getSecret`, `setSecret`, `deleteSecret`: tokens and passwords in the OS's keychain | `sepal/secrets` | `secrets` |
 | `quit()` | `sepal/app` | none |
 | `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
 | `on(name, listener)`: events a command or plugin sends from Rust; returns `off()` | `sepal/native` | none for the app's own; a plugin's, its key |
@@ -902,6 +904,40 @@ How the permissions work:
     child leads a process group, and the group gets the signal, from
     `kill()` too. A program that leaves its group (a daemon) is not
     reached. A program that should outlive the app is not this API's.
+- **`secrets`** is the OS's keychain, for tokens and passwords: strings of
+  up to 64 KB, by key. They are kept under the app's id, which no call can
+  name, so an app reaches only its own.
+
+  ```ts
+  import { getSecret, setSecret, deleteSecret } from 'sepal/secrets';
+
+  await setSecret('github-token', token);
+  const token = await getSecret('github-token'); // string | null
+  await deleteSecret('github-token');
+  ```
+
+  - **macOS:** the login keychain, as generic passwords whose service is
+    the app's id (Keychain Access shows them).
+  - **Linux:** the Secret Service on the session bus (GNOME Keyring,
+    KWallet), or inside Flatpak the Secret portal. With neither, the call
+    rejects and says so; a secret is never written to a file in the clear.
+    The connection to the bus is opened by the first call: an app that
+    uses no secrets has none.
+  - **The OS may ask the user**, and the call waits for the answer: to
+    unlock the keychain, and on macOS when a program reads what another
+    program stored.
+  - **On macOS a "program" is a code signature.** A bundle signed with
+    your identity (`--sign`) stays the same program across versions: an
+    update reads and replaces what the version before stored, unasked. A
+    bundle without a signing identity is a new program at every build,
+    and macOS asks the user for each secret after every update: sign what
+    you ship.
+  - **In dev** the host is the prebuilt calyx, the same program until you
+    upgrade Sepal, so nothing asks. An app with `native/` has its host
+    rebuilt by cargo, and every rebuild is a new program: macOS asks again
+    for each secret an earlier build stored, and "Always Allow" lasts
+    until the next rebuild. Dev and the signed bundle are different
+    programs too: each is asked before it reads the other's.
 - **Any other key stops the app at launch,** naming it, unless a plugin the
   host was built with claims it. A plugin's key is the plugin's name, and
   its value is the plugin's to read.
@@ -1129,7 +1165,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
   src/native.js           sepal/native: invoke(), commands written in Rust, and on(), their events
-  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js, process.js   desktop APIs
+  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js, process.js, secrets.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
   vite/vite.js            sepal/vite: sepal(), the Vite preset (a web build from index.html), and withSepal(), SvelteKit's options

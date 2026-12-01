@@ -35,7 +35,7 @@ use crate::settings::{Settings, Store};
 /// Keys the host will read itself once its next APIs land (HANDOVER,
 /// "The prebuilt additions"). No plugin may take one, so that adding them
 /// breaks no app. Each moves to `BUILT_IN` as its API lands.
-const RESERVED: [&str; 2] = ["secrets", "notifications"];
+const RESERVED: [&str; 1] = ["notifications"];
 
 /// What a command gets besides its argument.
 pub struct Call {
