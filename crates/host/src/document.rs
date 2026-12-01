@@ -319,7 +319,8 @@ impl SvelteDocument {
         });
         let api = Api::new(app.manifest.permissions.clone(), app.manifest.app_id())
             .with_folder(resources.folder().clone())
-            .with_commands(app.commands.clone());
+            .with_commands(app.commands.clone())
+            .in_dev(app.dev);
         Self::create(app, config, Some(resources), updater, api, hold_host_calls)
     }
 

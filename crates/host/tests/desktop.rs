@@ -781,6 +781,9 @@ fn everything_is_refused_without_permission() {
         ("__api.process.run('sh', ['-c', 'true'])", "process"),
         #[cfg(unix)]
         ("__api.process.which('sh')", "process"),
+        ("__api.secrets.getSecret('token')", "secrets"),
+        ("__api.secrets.setSecret('token', 'x')", "secrets"),
+        ("__api.secrets.deleteSecret('token')", "secrets"),
         (read.as_str(), "fs"),
         ("fetch('https://example.com')", "http"),
     ] {
@@ -1004,6 +1007,139 @@ fn the_settings_are_a_file_the_apps_rust_shares() {
 /// With permission, the window and clipboard calls reach the shell. There is
 /// no window in a test, so the shell does nothing; what is checked is that the
 /// calls are wired through and answer.
+/// What is wrong with a call is said before the keychain is asked: these
+/// never reach it (a test must not touch the user's keychain).
+#[test]
+fn secrets_are_checked_before_the_keychain() {
+    let mut doc = app_with(Permissions {
+        secrets: true,
+        ..Default::default()
+    });
+    for (call, says) in [
+        (
+            "__api.secrets.getSecret('')",
+            "secrets.get: the key is empty",
+        ),
+        ("__api.secrets.getSecret(7)", "secrets.get: bad arguments"),
+        (
+            "__api.secrets.setSecret('token', 7)",
+            "secrets.set: bad arguments: expected { key, value }, a string",
+        ),
+        (
+            "__api.secrets.setSecret('token', 'x'.repeat(64 * 1024 + 1))",
+            "the secret token is 65537 bytes, over the limit of 65536 (64 KB)",
+        ),
+    ] {
+        let result = run(&mut doc, call);
+        assert!(
+            result.starts_with("ERROR:") && result.contains(says),
+            "{call}: {result}"
+        );
+    }
+}
+
+/// The real keychain, only where one is set up for it: the Linux container
+/// (`SEPAL_TEST_KEYCHAIN=1` under `dbus-run-session` with a keyring
+/// daemon), or by hand on a Mac. Under an id of its own, removed after.
+#[test]
+fn secrets_round_trip_in_a_real_keychain() {
+    if std::env::var_os("SEPAL_TEST_KEYCHAIN").is_none() {
+        return;
+    }
+    let dist = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/desktop/dist"
+    ));
+    let open_as = |id: &str, dev: bool| {
+        let mut app = AppDir::from_dir(dist).unwrap();
+        app.dev = dev;
+        app.manifest.id = Some(id.to_owned());
+        app.manifest.permissions = Permissions {
+            secrets: true,
+            ..Default::default()
+        };
+        let mut doc = SvelteDocument::for_app(&app).unwrap();
+        doc.layout(640, 520);
+        doc
+    };
+    let open = |id: &str| open_as(id, false);
+    let id = format!("dev.sepal.test-secrets-{}", std::process::id());
+    let mut doc = open(&id);
+    assert_eq!(run(&mut doc, "__api.secrets.getSecret('token')"), "null");
+    assert_eq!(
+        run(&mut doc, "__api.secrets.setSecret('token', 'first')"),
+        "null"
+    );
+    assert_eq!(
+        run(&mut doc, "__api.secrets.setSecret('token', 'sécond €')"),
+        "null"
+    );
+    assert_eq!(
+        run(&mut doc, "__api.secrets.getSecret('token')"),
+        r#""sécond €""#
+    );
+    assert_eq!(
+        run(
+            &mut doc,
+            "__api.secrets.setSecret('other', 'x'.repeat(64 * 1024))"
+        ),
+        "null"
+    );
+    assert_eq!(
+        run(
+            &mut doc,
+            "__api.secrets.getSecret('other').then((value) => value.length)"
+        ),
+        "65536"
+    );
+    // Another app's secrets are not this one's, under the same key.
+    let mut other = open(&format!("{id}-other"));
+    assert_eq!(run(&mut other, "__api.secrets.getSecret('token')"), "null");
+
+    // Nor are dev's the shipped app's: dev keeps its own, under `<id>.dev`.
+    let mut dev = open_as(&id, true);
+    assert_eq!(run(&mut dev, "__api.secrets.getSecret('token')"), "null");
+    assert_eq!(
+        run(&mut dev, "__api.secrets.setSecret('token', 'from dev')"),
+        "null"
+    );
+    assert_eq!(
+        run(&mut doc, "__api.secrets.getSecret('token')"),
+        r#""sécond €""#
+    );
+    assert_eq!(run(&mut dev, "__api.secrets.deleteSecret('token')"), "null");
+
+    // A Secret Service that was restarted is found again, with what it
+    // kept: only where a test may restart one (the Linux container).
+    if std::env::var_os("SEPAL_TEST_KEYCHAIN").is_some_and(|how| how == "restart") {
+        use std::process::{Command, Stdio};
+        let mut daemon = Command::new("gnome-keyring-daemon")
+            .args(["--replace", "--unlock", "--components=secrets"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        daemon
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"container")
+            .unwrap();
+        daemon.wait().unwrap();
+        assert_eq!(
+            run(&mut doc, "__api.secrets.getSecret('token')"),
+            r#""sécond €""#,
+            "after the Secret Service restarted"
+        );
+    }
+
+    for key in ["token", "other", "never-set"] {
+        let call = format!("__api.secrets.deleteSecret('{key}')");
+        assert_eq!(run(&mut doc, &call), "null", "{key}");
+    }
+    assert_eq!(run(&mut doc, "__api.secrets.getSecret('token')"), "null");
+}
+
 #[test]
 fn window_and_clipboard_calls_reach_the_shell() {
     let mut doc = app_with(Permissions {

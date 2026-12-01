@@ -130,7 +130,7 @@ export function dev_window(project) {
 		// from, so in dev the host runs out of a throwaway one. It still
 		// loads the app from the build directory, not from the copy inside the bundle.
 		if (process.platform === 'darwin' && name) {
-			const made = spawnSync(bin, ['--bundle', out_dir, resolve(root, 'node_modules/.sepal')], {
+			const made = spawnSync(bin, ['--bundle', out_dir, resolve(root, 'node_modules/.sepal'), '--unsigned'], {
 				encoding: 'utf8'
 			});
 			if (made.status === 0) {

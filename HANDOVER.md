@@ -1468,7 +1468,15 @@ above, with these notes:
   and removes the other compilers' that no build has used for 30 days. A
   `CARGO_BUILD_BUILD_DIR` the user set is left alone. `sepal native clean`
   removes the whole cache.
-- **Not run:** Linux; an app outside this repository, whose lines name a
+- **Run on Linux on 1 Dec** (an ubuntu:22.04 container, arm64, Rust
+  1.95; a copy of the counter example, by path with `SEPAL_CRATES`):
+  `sepal native init` wrote the three files; without cargo on `PATH` the
+  toolchain message named Rust and rustup, and with no system libraries
+  for pkg-config to find it listed the `apt` and `dnf` lines; `sepal
+  screenshot` built the host with cargo in 123 s and drew the page (looked
+  at); a second run rebuilt nothing (0.5 s); `sepal check` passed. Not
+  run there: dev's window, `bundle` (macOS only).
+- **Not run:** an app outside this repository, whose lines name a
   git tag, which needs a release with steps 2 to 4 in it; `pnpm create
   sepal` followed by `native init` (the starter is unchanged).
 - **Tests:** `packages/sepal/test/native.test.js` (what init writes, by tag
@@ -2431,6 +2439,161 @@ macOS and Linux (`cfg(unix)`); elsewhere the calls do not exist yet.
   character, the shells, the folders' order and dev's warnings against
   two folder trees. `add.test.js` has the build's warnings. The dev
   warning was also seen in a real `--watch` launch.
+
+##### 6.4 `secrets` (1 Dec, branch `secrets`)
+
+Built as designed: `getSecret`, `setSecret`, `deleteSecret` under
+`permissions.secrets`, strings up to 64 KB, kept under the app's id.
+- **macOS:** `security-framework` 3 without its default features, the
+  generic-password calls (service: the app's id, account: the key).
+  `keyring` was not measured: its Apple backend is a wrapper around the
+  same crate, and what the crate itself adds is 1.5 KB.
+- **Linux:** `oo7` 0.7 with `async-std` (which is async-io, not
+  async-std; no tokio) and `native_crypto`. Inside Flatpak
+  (`/.flatpak-info`) `Keyring::sandboxed()`, the Secret portal's file;
+  otherwise `Keyring::host_with_connection` on the host's own session
+  bus. Items carry the attributes `app` (the id) and `key`. The
+  collection is unlocked before each call, which is where a locked
+  keyring asks the user. No bus, or no Secret Service on it, is an error
+  that says so.
+- **The session bus** (`api::session_bus`): one `zbus::Connection`,
+  opened by the first call that needs it and kept; notifications are to
+  use the same. Calls run under `async_io::block_on` on their worker
+  thread.
+- **Idle wake-ups on Linux, counted** (the container; `drive` idling for
+  20 s after a `setSecret` and a `getSecret`; context switches per thread
+  from `/proc/<pid>/task/*/status`): the two threads the connection
+  adds, zbus's `zruntime` and `async-io`, woke 0 times. (`drive`'s own
+  thread wakes 43 times a second with or without, its 20 ms loop.)
+- **macOS, checked by hand** (two builds of a probe that calls the same
+  crate, on macOS 27; a prompt shows as a call that does not return):
+  - The keychain knows a program by its code signature. A cargo build is
+    signed ad hoc by the linker, which is a hash of the binary: **a
+    rebuilt host is another program, and is prompted** before it reads
+    what the build before stored. A fixed ad-hoc identifier
+    (`codesign -s - -i`) changes nothing.
+  - **The same binary is the same program** wherever it is: from another
+    path, and inside a bundle that is not signed as a whole, whatever its
+    `Info.plist` and resources.
+  - **Corrected on 1 Dec:** the first report said dev's bundle is not
+    signed again. It was: `--bundle` signs every bundle as a whole, ad
+    hoc without an identity, and that signature covers the page's files.
+    So each dev start after a change to the app was another program,
+    prompted again, on the prebuilt calyx too (checked: one binary, the
+    bundle signed ad hoc, one resource changed: prompted; nothing
+    changed: not). Dev's bundle is now left unsigned (below).
+  - **Two builds signed with one identity** (an Apple Development
+    certificate, the same identifier) read and replace each other's
+    items unasked: a signed bundle's updates are not prompted.
+  - **Dev and the signed bundle are prompted** for each other's items,
+    both ways.
+  - **Found: `SecItemDelete` refuses an item another build made**
+    (-25244, "invalid attempt to change the owner"), even between two
+    builds signed with one identity, and even for the same binary run
+    from another path, though both read and replace it. An updated app
+    could not have deleted its own secret. `delete` falls back to
+    `SecKeychainItemDelete`, which deletes what the app may read; checked
+    with the probe, both cases.
+- **After review (1 Dec), built:**
+  - **Dev keeps its items under `<id>.dev`** (`secrets::service`, from
+    `AppDir::dev`, which `--watch` sets): dev and the shipped app do not
+    share secrets, and a write from dev never puts the shipped app's own
+    secret behind a prompt. The keychain test checks the two are apart.
+  - **Dev's throwaway bundle is not signed** (`calyx --bundle … --unsigned`,
+    from `dev_window` and `sepal run`). The program the keychain sees is
+    then the host binary: the prebuilt calyx is the same from one build
+    of the app to the next, and nothing asks until a Sepal upgrade.
+    Checked with the probe (an unsigned bundle, the page changed: not
+    prompted) and by starting the host from such a bundle.
+    `devs_bundle_is_not_signed`.
+  - **An app's own host is signed in dev when `SEPAL_SIGN` names an
+    identity** (`sign_dev_host` in `vite/native.js`, after each cargo
+    build that linked a new binary: only a binary with the linker's
+    signature is signed, so an unchanged host is not touched and not
+    restarted). The identifier is the binary's name, so the builds have
+    one designated requirement. Checked with the probe: two builds
+    signed that way, in an unsigned bundle whose page changed, read and
+    delete each other's items unasked. `sepal bundle` signs with
+    `SEPAL_SIGN` too unless `--sign` is given: there was no other place
+    an app's identity was configured. Without an identity the prompts
+    stay; the docs say why.
+  - **Two bundles of one id built without an identity** (signed ad hoc
+    as `--bundle` does, the second standing in for an update): the
+    second is prompted for the first's secret, at another path and in
+    the first's place alike. (Five trials prompted; one, run right
+    after a prompt was killed, did not, and did not reproduce.) The docs
+    say to sign what ships with a real identity, or users are asked
+    after every update.
+  - **Linux: a Secret Service that was restarted is found again.** A
+    call that fails because the bus, the service, its session or its
+    collection has gone drops the kept keyring and the kept bus, and is
+    made once more on new ones; a prompt the user turned down is not
+    retried. In the container, with `gnome-keyring-daemon --replace` in
+    the middle of the test: the next `getSecret` answers. Without the
+    change it failed with `NoSession`.
+  - **Docs:** on Linux, outside Flatpak, any program running as the user
+    reads the items of an unlocked keyring: the keyring protects secrets
+    on disk, not from other programs. "No app can name another's" now
+    says what it is: the host's own API gives no way to, and the rest is
+    the OS's keychain.
+  - Still true, and not changed: in dev every app runs on one calyx
+    binary, so the macOS keychain does not keep one dev app from
+    another's dev items; only the host's id does.
+- **Size:** darwin-arm64 19,099,280 to 19,100,768 bytes (+1,488;
+  `__text` +6,604, inside the padding). linux-arm64-gnu, built in an
+  ubuntu:22.04 container as the release does: 22,858,904 to 24,908,704
+  bytes (**+2,049,800**; `.text` +1,657,528), twice the 0.7 to 1 MB
+  estimated, and 5.1 MB under the 30 MB limit with notifications to
+  come on the same zbus. A build with the session bus and without oo7 is
+  23,560,480 (+0.70 MB), which looked like "zbus 0.70, oo7 1.35"; by
+  symbol it is not so (below): most of what oo7 adds is zbus code that
+  only a caller of its proxies brings in.
+- **By crate** (linux-arm64, `cargo bloat --crates` on the dist host,
+  main against this branch; `.text` grew by 1,658,768 of the file's
+  2,049,800, the rest is read-only data and unwind tables):
+
+  | Crate | `.text` | Needed by |
+  |---|---:|---|
+  | zbus | 705,176 | both paths |
+  | std (generic code instantiated for these crates; 125 KB of it names zbus, 30 KB oo7) | 353,244 | both |
+  | oo7: `dbus` 110,312, `keyring` 18,156, `secret`/`crypto`/rest 8,476 | 136,944 | the Secret Service |
+  | oo7: `file` | 41,388 | the portal's file only |
+  | zruntime, zgvariant, zbus_utils | 132,676 | both |
+  | async_io, async_task | 48,768 | both |
+  | serde_core | 42,544 | both |
+  | sepal (the host's own) | 33,232 | both |
+  | ashpd | 30,172 | the portal only |
+  | num_bigint_dig (the session's key exchange) | 29,632 | the Secret Service |
+  | blocking (the file's I/O) | 21,656 | the portal's file only |
+  | tracing (zbus's feature, which oo7 turns on) | 15,012 | neither |
+  | cipher, aes, sha2 | 28,532 | both (the session, and the file) |
+  | the rest, each under 4 KB | 26,880 | |
+
+  **What only the portal's file needs is about 95 KB** (`oo7::file`,
+  ashpd, blocking, and pbkdf2/md-5/hmac in the rest). The Secret Service
+  alone would still cost about 1.55 MB of `.text`: the weight is zbus and
+  the code generated around its calls, not the portal.
+- **The budget is linux-x64's**, the largest host, measured in an
+  ubuntu:22.04 amd64 container (emulated on this Mac; the release builds
+  on ubuntu-22.04): main 26,086,032, with secrets **28,432,800**
+  (+2,346,768), 1.57 MB under the 30,000,000 limit. Notifications on
+  Linux are calls and two signals on the zbus that is now there:
+  estimated +0.1 to 0.25 MB, so **about 28.6 MB after notifications**,
+  1.3 to 1.5 MB under. That is what is left for everything after step 6
+  on linux-x64.
+- **Tests:** refusal lines (page and stem), the checks that need no
+  keychain (`secrets_are_checked_before_the_keychain`), and
+  `secrets_round_trip_in_a_real_keychain`, which does nothing without
+  `SEPAL_TEST_KEYCHAIN=1`: run by hand on macOS (the login keychain,
+  under an id of its own, removed after) and in the container under
+  `dbus-run-session` with `gnome-keyring-daemon`; without a bus it gets
+  the error. The whole host suite passes in the container (240). CI does
+  not run the keychain test: its job has no keyring daemon. After the
+  review's changes: `pnpm test` 242 and V8 234 on macOS, the keychain
+  test by hand on macOS and with the restart in the container.
+- **Not run:** KWallet; the Secret portal (no Flatpak build of an app
+  exists); a locked keyring's prompt; the tests on linux-x64 (only its
+  build).
 
 #### 7. Publish the `sepal` crate
 

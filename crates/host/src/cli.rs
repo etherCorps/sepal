@@ -167,15 +167,17 @@ fn compile(dist: &Path) -> Result<(), String> {
 }
 
 /// `--bundle <dist> [out-dir] [--sign <identity>] [--notarize <profile>]
-/// [--update-key <file>] [--update-notes <text>] [--licenses <file>]`.
-/// `None` if `<dist>` is missing.
+/// [--update-key <file>] [--update-notes <text>] [--licenses <file>]`, or
+/// `--unsigned` for dev's throwaway bundle. `None` if `<dist>` is missing.
 fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, String> {
     let (mut positional, mut identity, mut profile) = (Vec::new(), None, None);
     let (mut update_key, mut update_notes, mut licenses) = (None, None, None);
+    let mut unsigned = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--sign" => identity = Some(args.next().ok_or("--sign needs a signing identity")?),
+            "--unsigned" => unsigned = true,
             "--update-key" => {
                 update_key = Some(args.next().ok_or("--update-key needs a private key file")?)
             }
@@ -196,6 +198,9 @@ fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, Strin
     let Some(dist) = positional.first().map(Path::new) else {
         return Ok(None);
     };
+    if unsigned && identity.is_some() {
+        return Err("--unsigned and --sign are one or the other".into());
+    }
     if profile.is_some() && identity.is_none() {
         return Err(
             "--notarize needs --sign: Apple only notarises Developer ID signed apps".into(),
@@ -224,7 +229,14 @@ fn bundle(args: &[String], commands: &Arc<Commands>) -> Result<Option<()>, Strin
             host.display()
         );
     }
-    sign(&bundle, identity.map(String::as_str))?;
+    // Dev's bundle, which only gives the host its name and Dock icon,
+    // stays as it is: signed as a whole, even ad hoc, its signature would
+    // cover the page's files, and every build of the app would be another
+    // program to the keychain, asked again for the secrets it stored.
+    // Unsigned, the program is the host binary, whatever it loads.
+    if !unsigned {
+        sign(&bundle, identity.map(String::as_str))?;
+    }
     if let Some(profile) = profile {
         notarize(&bundle, profile)?;
     }

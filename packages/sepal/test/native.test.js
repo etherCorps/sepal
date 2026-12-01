@@ -18,6 +18,7 @@ import {
 	init,
 	init_files,
 	prune,
+	sign_dev_host,
 	tag_problem,
 	toolchain_problem,
 	update_tag,
@@ -137,6 +138,29 @@ try {
 	// `sepal native clean`: all of it.
 	assert.match(clean({ ...process.env, SEPAL_CARGO_DIR: base }), /cache/);
 	assert.ok(!existsSync(base));
+
+	// Dev's host is signed with the app's identity only when cargo has just
+	// linked it (the linker's ad-hoc signature), so an unchanged host is not
+	// touched; without an identity, or off macOS, never.
+	if (process.platform === 'darwin') {
+		/** @type {string[][]} */
+		const ran = [];
+		const codesign = (/** @type {string} */ shown, status = 0) =>
+			/** @type {any} */ (
+				(/** @type {string} */ _tool, /** @type {string[]} */ args) => {
+					ran.push(args);
+					return args[0] === '--display' ? { status: 0, stderr: shown } : { status, stderr: 'no identity found' };
+				}
+			);
+		assert.equal(sign_dev_host('/x/notes', undefined, codesign('Signature=adhoc')), false);
+		assert.equal(ran.length, 0, 'no identity: codesign is not run');
+		assert.equal(sign_dev_host('/x/notes', 'Developer ID Application: Me', codesign('Signature=adhoc')), true);
+		assert.deepEqual(ran[1], ['--force', '--sign', 'Developer ID Application: Me', '--identifier', 'notes', '/x/notes']);
+		ran.length = 0;
+		assert.equal(sign_dev_host('/x/notes', 'Developer ID Application: Me', codesign('Signature size=9050')), false);
+		assert.equal(ran.length, 1, 'signed already: left alone');
+		assert.equal(sign_dev_host('/x/notes', 'Nobody', codesign('Signature=adhoc', 1)), false, 'an identity that is not there is said, and dev goes on');
+	}
 
 	console.log('native: ok');
 } finally {

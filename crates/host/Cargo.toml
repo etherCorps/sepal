@@ -70,6 +70,22 @@ png = { version = "0.18", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The keychain behind `sepal/secrets`: the Secret portal inside Flatpak, the
+# Secret Service outside it, over zbus (pure Rust, no libdbus). "async-std"
+# is async-io, not async-std: no runtime of tokio's.
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+# The session bus oo7 talks on is the host's own, opened at the first use
+# and shared with what else needs D-Bus; `block_on` runs a call on the
+# worker thread that made it. Both are oo7's own dependencies.
+zbus = { version = "6", default-features = false, features = ["default-rt"] }
+async-io = "2"
+
+# The keychain behind `sepal/secrets`, without the TLS half's features.
+[target.'cfg(target_os = "macos")'.dependencies.security-framework]
+version = "3"
+default-features = false
+
 # The Dock icon of an unbundled binary can only be set through AppKit.
 # Versions match the ones winit already pulls in.
 [target.'cfg(target_os = "macos")'.dependencies]

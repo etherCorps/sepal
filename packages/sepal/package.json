@@ -65,6 +65,10 @@
       "types": "./types/process.d.ts",
       "default": "./src/process.js"
     },
+    "./secrets": {
+      "types": "./types/secrets.d.ts",
+      "default": "./src/secrets.js"
+    },
     "./settings": {
       "types": "./types/settings.d.ts",
       "default": "./src/settings.js"

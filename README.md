@@ -755,7 +755,8 @@ permissions: {
 	window: true,
 	os: { env: ['EDITOR'] },              // the system's details, and these variables by name
 	settings: true,                       // the app's settings store
-	process: ['git']                      // the programs the app may run
+	process: ['git'],                     // the programs the app may run
+	secrets: true                         // the OS's keychain, for the app's own secrets
 }
 ```
 
@@ -772,6 +773,7 @@ permissions: {
 | `navigator.language`, `navigator.languages`: the user's locales; `navigator.platform` (`MacIntel`, `Linux x86_64`, `Win32`) | a global, nothing to import | none |
 | `get`, `set`, `remove`, `all`, `onChange`: the app's settings, any JSON value by key | `sepal/settings` | `settings` |
 | `spawn`, `run`, `which`: run a program, take its output as it comes | `sepal/process` | the program in `process` |
+| `getSecret`, `setSecret`, `deleteSecret`: tokens and passwords in the OS's keychain | `sepal/secrets` | `secrets` |
 | `quit()` | `sepal/app` | none |
 | `invoke(name, args)`: a command written in Rust | `sepal/native` | none for the app's own; a plugin's, its key |
 | `on(name, listener)`: events a command or plugin sends from Rust; returns `off()` | `sepal/native` | none for the app's own; a plugin's, its key |
@@ -902,6 +904,58 @@ How the permissions work:
     child leads a process group, and the group gets the signal, from
     `kill()` too. A program that leaves its group (a daemon) is not
     reached. A program that should outlive the app is not this API's.
+- **`secrets`** is the OS's keychain, for tokens and passwords: strings of
+  up to 64 KB, by key. The host keeps them under the app's id and gives a
+  call no way to name another: through this API an app reads its own
+  secrets and no other app's. What keeps other programs out is the OS's
+  keychain, which differs by system (below).
+
+  ```ts
+  import { getSecret, setSecret, deleteSecret } from 'sepal/secrets';
+
+  await setSecret('github-token', token);
+  const token = await getSecret('github-token'); // string | null
+  await deleteSecret('github-token');
+  ```
+
+  - **macOS:** the login keychain, as generic passwords whose service is
+    the app's id (Keychain Access shows them). macOS asks the user before
+    another program reads one.
+  - **Linux:** the Secret Service on the session bus (GNOME Keyring,
+    KWallet), or inside Flatpak the Secret portal. With neither, the call
+    rejects and says so; a secret is never written to a file in the clear.
+    The connection to the bus is opened by the first call: an app that
+    uses no secrets has none. A Secret Service that was restarted is found
+    again by the next call.
+  - **On Linux the keyring protects secrets on disk, not from other
+    programs.** Outside Flatpak, while the keyring is unlocked (as it is
+    for the whole session after login), any program running as the user
+    can ask the Secret Service for any item, this app's included. That is
+    how the Secret Service works, for every app that uses it.
+  - **The OS may ask the user**, and the call waits for the answer: to
+    unlock the keychain, and on macOS when a program reads what another
+    program stored.
+  - **Sign what you ship with a real identity.** On macOS a "program" is
+    a code signature. A bundle signed with your identity (`--sign`, or
+    `SEPAL_SIGN`) is the same program across versions: an update reads
+    and replaces what the version before stored, unasked. A bundle made
+    without one is signed ad hoc, a signature that is a hash of that one
+    build: every update is another program, and its users are asked for
+    their password, once per secret, after every update.
+  - **Dev and the shipped app do not share secrets.** Dev keeps its own
+    under `<id>.dev`. The two are different programs to macOS, and with
+    one name a write from dev would put the shipped app's own secret
+    behind a prompt. Log in again in dev.
+  - **In dev nothing asks** while the host stays the same binary: the
+    prebuilt calyx, until you upgrade Sepal. An app with `native/` has its
+    host rebuilt by cargo, and each rebuild is another program: macOS asks
+    again for each secret the last build stored, and "Always Allow" lasts
+    until the next rebuild. Set `SEPAL_SIGN` to a signing identity
+    (`security find-identity -v -p codesigning` lists yours) and dev signs
+    the host after each build, which makes the builds one program;
+    `sepal bundle` signs with the same identity unless `--sign` names
+    another. Without an identity the prompts stay: an ad-hoc signature
+    cannot say that two builds are the same app.
 - **Any other key stops the app at launch,** naming it, unless a plugin the
   host was built with claims it. A plugin's key is the plugin's name, and
   its value is the plugin's to read.
@@ -1129,7 +1183,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/stem.js             sepal/stem: serve(), what server code runs on
   src/app.js              sepal/app: quit()
   src/native.js           sepal/native: invoke(), commands written in Rust, and on(), their events
-  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js, process.js   desktop APIs
+  src/fs.js, dialog.js, clipboard.js, shell.js, window.js, os.js, settings.js, process.js, secrets.js   desktop APIs
   src/dom.js              window, document and element methods, for `dom: true`
   src/url.js, text.js     URL, URLSearchParams, TextEncoder, TextDecoder
   vite/vite.js            sepal/vite: sepal(), the Vite preset (a web build from index.html), and withSepal(), SvelteKit's options

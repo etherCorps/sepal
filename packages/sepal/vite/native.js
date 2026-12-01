@@ -326,10 +326,38 @@ export function build(manifest, profile) {
 		});
 		cargo.on('error', (error) => done({ error: `cannot start cargo: ${error.message}` }));
 		cargo.on('close', (code) => {
-			if (code === 0 && binary) done({ binary });
-			else done({ error: code === 0 ? 'cargo built no binary' : `cargo stopped (exit ${code})` });
+			if (code === 0 && binary) {
+				if (profile === 'dev') sign_dev_host(binary, process.env.SEPAL_SIGN);
+				done({ binary });
+			} else done({ error: code === 0 ? 'cargo built no binary' : `cargo stopped (exit ${code})` });
 		});
 	});
+}
+
+/**
+ * Sign dev's host with the app's signing identity (`SEPAL_SIGN`), on macOS.
+ *
+ * The keychain knows a program by its code signature, and the linker signs
+ * each build ad hoc, as a hash of the binary: to the keychain every rebuild
+ * is another program, asked before it reads a secret the last one stored.
+ * Signed with one identity under one identifier, the builds are one
+ * program. Only a binary cargo just linked is signed (its signature is the
+ * linker's again), so an unchanged host is not touched and dev does not
+ * restart it.
+ * @param {string} binary @param {string | undefined} identity
+ * @param {typeof spawnSync} [run]
+ * @returns {boolean} whether it signed it
+ */
+export function sign_dev_host(binary, identity, run = spawnSync) {
+	if (process.platform !== 'darwin' || !identity) return false;
+	const signature = run('codesign', ['--display', '--verbose', binary], { encoding: 'utf8' });
+	if (!String(signature.stderr).includes('Signature=adhoc')) return false;
+	const signed = run('codesign', ['--force', '--sign', identity, '--identifier', basename(binary), binary], { encoding: 'utf8' });
+	if (signed.status !== 0) {
+		console.error(`sepal: could not sign dev's host with SEPAL_SIGN (${identity}); macOS will ask before it reads secrets an earlier build stored.\n${String(signed.stderr).trim()}`);
+		return false;
+	}
+	return true;
 }
 
 /**

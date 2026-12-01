@@ -42,4 +42,10 @@ export interface Permissions {
 	 * `git` runs hooks and aliases, and a shell or `node` runs anything.
 	 */
 	process?: boolean | string[];
+	/**
+	 * The OS's keychain (`sepal/secrets`): the login keychain on macOS, the
+	 * Secret Service or the Secret portal on Linux. Kept under the app's id;
+	 * on Linux other programs of the user's can read an unlocked keyring.
+	 */
+	secrets?: boolean;
 }

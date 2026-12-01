@@ -18,6 +18,8 @@ const USAGE = `usage:
   sepal bundle [dist] [out-dir] [--sign <identity>] [--notarize <keychain-profile>]
                [--update-key <private-key-file>] [--update-notes <text>]
                                             build a macOS .app; with a key, also the signed update
+                                            (SEPAL_SIGN names the identity when --sign does not;
+                                            dev signs an app's own host with it too)
   sepal signer generate <private-key-file>  make the key pair updates are signed with
   sepal screenshot <out.png> [dist] [WIDTHxHEIGHT]
   sepal native init                         write native/: the app's own host, in Rust
@@ -89,7 +91,9 @@ function bundled(bin, dir) {
 		return bin;
 	}
 	if (!name) return bin;
-	const made = spawnSync(bin, ['--bundle', dir, resolve('node_modules/.sepal')], { encoding: 'utf8' });
+	// Unsigned: the keychain then knows the app by its host, not by a
+	// signature over files that change with every build.
+	const made = spawnSync(bin, ['--bundle', dir, resolve('node_modules/.sepal'), '--unsigned'], { encoding: 'utf8' });
 	if (made.status !== 0) {
 		console.warn(`sepal: running unbundled: ${made.stderr.trim()}`);
 		return bin;
@@ -162,7 +166,10 @@ async function own_host(profile) {
 	return manifest;
 }
 
-const [command, ...args] = process.argv.slice(2);
+const [command, ...given] = process.argv.slice(2);
+// The identity the app is signed with, said once: `bundle` signs with it
+// unless told otherwise, and dev signs an app's own host with it.
+const args = command === 'bundle' && process.env.SEPAL_SIGN && !given.includes('--sign') ? [...given, '--sign', process.env.SEPAL_SIGN] : given;
 // `bundle --sign x` with no directory still means `dist`.
 const dist = args[0] !== undefined && !args[0].startsWith('--') ? args : ['dist', ...args];
 
