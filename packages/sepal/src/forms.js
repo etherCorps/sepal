@@ -166,6 +166,35 @@ export function check_submitter(form, submitter) {
 	if (owner(submitter) !== form) throw abort_error('The specified element is not owned by this form element', 'NotFoundError');
 }
 
+/** A form, as a warning names it. @param {BlitzNode} form */
+const named = (form) => `<form${['id', 'name', 'action'].map((name) => (has(form, name) ? ` ${name}="${attr(form, name)}"` : '')).join('')}>`;
+
+/** @param {string} message */
+const warn = (message) => /** @type {any} */ (globalThis).console.warn(`sepal: ${message}`);
+
+/**
+ * The forms that have been warned about, each thing once per form: its
+ * constraints, which nothing enforces, and a submit that nothing took.
+ */
+const warned = { constraints: new WeakSet(), untaken: new WeakSet() };
+
+/** What a browser checks before it lets a form be submitted. */
+const CONSTRAINTS = ['required', 'pattern', 'min', 'max', 'step', 'minlength', 'maxlength'];
+
+/**
+ * A submit that no listener took. A browser would load the form's `action`
+ * now; an app has no page to load, so nothing happens, and the first time
+ * for each form that is said.
+ * @param {BlitzNode} form
+ * @param {BlitzNode | null} [submitter]
+ */
+export function untaken(form, submitter = null) {
+	if (warned.untaken.has(form)) return;
+	warned.untaken.add(form);
+	const method = ((submitter !== null ? attr(submitter, 'formmethod') : null) ?? attr(form, 'method') ?? 'get').toUpperCase();
+	warn(`${named(form)} was submitted (${method}) and no listener took it. A browser would load the form's action; an app has no page to load, so nothing happened. Take it in a submit listener that calls preventDefault().`);
+}
+
 /**
  * Submit `form` as a user does: tell the page, with a `submit` event that
  * names the button. A form that is not on the page submits nothing.
@@ -174,25 +203,39 @@ export function check_submitter(form, submitter) {
  */
 export function submit(form, submitter = null) {
 	if (top(form) !== html) return;
-	deliver(form, new BlitzEvent('submit', form, true, { submitter }));
+	// A browser validates the form here and stops one that is invalid.
+	// Nothing is validated yet, which a form that asks for it is told once.
+	if (!warned.constraints.has(form) && !has(form, 'novalidate') && !(submitter !== null && has(submitter, 'formnovalidate'))) {
+		const all = controls(form);
+		const asked = CONSTRAINTS.filter((name) => all.some((control) => has(control, name)));
+		if (asked.length > 0) {
+			warned.constraints.add(form);
+			warn(`${named(form)} was submitted without being validated: its controls have constraints (${asked.join(', ')}), and Sepal does not enforce them yet. Check the values in a submit listener; novalidate on the form says that is intended.`);
+		}
+	}
+	const event = new BlitzEvent('submit', form, true, { submitter });
+	deliver(form, event);
+	if (!event.defaultPrevented) untaken(form, submitter);
 }
 
 /**
- * Reset `form`: the `reset` event, and unless a listener cancelled it, every
- * control the user changed back to what it held before (`restore`).
+ * Reset `form`: the `reset` event, and unless a listener cancelled it, its
+ * controls put back (`restore` in renderer.js).
  * @param {BlitzNode} form
  */
 export function reset(form) {
 	const event = new BlitzEvent('reset', form, true, null);
 	deliver(form, event);
 	if (event.defaultPrevented) return;
-	for (const control of controls(form)) {
-		// The control is told with an `input` event of its own, which does
-		// not bubble: state that follows the control (`bind:value`, an
-		// `oninput`) follows it back. A browser sends none; there Svelte
-		// listens for the form's reset instead.
-		if (restore(control)) deliver(control, new BlitzEvent('input', control, false, null));
-	}
+	const all = controls(form);
+	for (const control of all) restore(control);
+	// A tick later each control's binding is told, as Svelte tells its own
+	// in a browser (its `bind:` is refused for a custom renderer; what
+	// stands in for `bind:value` leaves a handler on the control, see
+	// vite/bindings.js). No event is sent: an `oninput` hears nothing.
+	Promise.resolve().then(() => {
+		for (const control of all) /** @type {any} */ (control).__on_reset?.();
+	});
 }
 
 /** The fields that stop a form without a submit button from being submitted by Enter when there are two of them. */

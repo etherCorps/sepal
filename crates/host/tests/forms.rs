@@ -159,3 +159,94 @@ fn a_reset_button_puts_the_controls_back() {
         "title=x&kept=as written&token=t1&upload=file(,0)&notes=y&agree=on&size=s&colour=Green&tags=a&tags=c&intent=save"
     );
 }
+
+/// What a reset goes back to is taken again after each reset: the second
+/// one returns to what the controls held when the user started editing
+/// again, which here is what the app wrote in between.
+#[test]
+fn each_reset_starts_from_what_was_there_after_the_last() {
+    let mut doc = load();
+    fill(&mut doc, "#title", "one");
+    fill(&mut doc, "#kept", "!");
+    click(&mut doc, "#agree");
+    click(&mut doc, "#undo");
+    assert_eq!(text(&doc, "#resets"), "1");
+    click(&mut doc, "#save");
+    assert_eq!(text(&doc, "#sent"), format!("{AS_WRITTEN}&intent=save"));
+
+    // The app writes another value, and the user edits again.
+    click(&mut doc, "#rewrite");
+    fill(&mut doc, "#title", "two");
+    fill(&mut doc, "#kept", "?");
+    click(&mut doc, "#agree");
+    click(&mut doc, "#undo");
+    assert_eq!(text(&doc, "#resets"), "2");
+    let rewritten = AS_WRITTEN.replace("kept=as written", "kept=rewritten");
+    click(&mut doc, "#save");
+    assert_eq!(text(&doc, "#sent"), format!("{rewritten}&intent=save"));
+
+    // A reset with nothing edited since changes nothing, in the host either.
+    click(&mut doc, "#undo");
+    fill(&mut doc, "#title", "x");
+    click(&mut doc, "#save");
+    assert_eq!(
+        text(&doc, "#sent"),
+        format!("{}&intent=save", rewritten.replace("title=", "title=x"))
+    );
+}
+
+/// `bind:value` follows a reset, and no `input` event is sent for one: the
+/// field's own `oninput` counts key presses only.
+#[test]
+fn a_bound_field_follows_a_reset_without_an_input_event() {
+    let mut doc = load();
+    fill(&mut doc, "#draft", "ab");
+    assert_eq!(text(&doc, "#draft-state"), "ab");
+    assert_eq!(text(&doc, "#heard"), "2");
+    click(&mut doc, "#draft-undo");
+    assert_eq!(text(&doc, "#draft-state"), "");
+    assert_eq!(text(&doc, "#heard"), "2");
+
+    // And again: the field is empty in the host, and the state follows.
+    fill(&mut doc, "#draft", "c");
+    assert_eq!(text(&doc, "#draft-state"), "c");
+    click(&mut doc, "#draft-undo");
+    assert_eq!(text(&doc, "#draft-state"), "");
+    assert_eq!(text(&doc, "#heard"), "3");
+}
+
+/// What Sepal does not do for a form is said, once per form: constraints
+/// are not enforced, and a submit that no listener takes loads nothing.
+#[test]
+fn what_is_not_done_is_said_once_per_form() {
+    let mut doc = load();
+    doc.js()
+        .eval_string("globalThis.warned = []; console.warn = (...said) => void warned.push(said.join(' ')); ''")
+        .unwrap();
+    let warned = |doc: &SvelteDocument| -> Vec<String> {
+        serde_json::from_str(&doc.js().eval_string("JSON.stringify(warned)").unwrap()).unwrap()
+    };
+
+    click(&mut doc, "#lost");
+    click(&mut doc, "#lost");
+    let said = warned(&doc);
+    assert_eq!(said.len(), 2, "{said:?}");
+    let form = r#"sepal: <form id="strict" action="/nowhere">"#;
+    assert!(
+        said[0].starts_with(form)
+            && said[0].contains("(required, minlength)")
+            && said[0].contains("does not enforce them yet"),
+        "{said:?}"
+    );
+    assert!(
+        said[1].starts_with(form)
+            && said[1].contains("(POST)")
+            && said[1].contains("no listener took it"),
+        "{said:?}"
+    );
+
+    // A form without constraints whose listener takes the submit says nothing.
+    click(&mut doc, "#save");
+    assert_eq!(text(&doc, "#submits"), "1");
+    assert_eq!(warned(&doc).len(), 2);
+}

@@ -615,7 +615,7 @@ A `<form>` does what it does on the web, with or without `dom: true`:
   value. A control that is disabled or has no name sends nothing.
 - **`reset`** comes from a reset button and from `reset()`. Unless a
   listener cancels it, every control the user changed goes back to what it
-  held before.
+  held before, and `bind:value` follows.
 
 With `dom: true`, and so in every SvelteKit app, a form also has
 `requestSubmit(submitter)`, `submit()`, `reset()`, `elements`, `length`,
@@ -632,14 +632,20 @@ Not as in a browser:
 
 - **A submit that no listener takes does nothing.** A browser would load
   the form's `action`; an app is not at an address that can be loaded.
-- **Nothing is validated**: `required`, `pattern`, `min`, `max` and
-  `type="email"` do not stop a submit, and there is no `checkValidity()`.
-- **A reset undoes what the user did**, not what the app did: a control
-  nobody typed in or ticked is left as it is. Svelte writes a control's
-  current state as its attribute here (`value={x}`, `checked={x}`), so the
-  attribute cannot be the default it is in a browser. A control that is
-  put back hears an `input` event of its own (it does not bubble), so
-  that `bind:value` and `oninput` state follows.
+  The first time for each form, a warning says so and names the form.
+- **Nothing is validated**: `required`, `pattern`, `min`, `max`, `step`,
+  `minlength`, `maxlength` and `type="email"` do not stop a submit, and
+  there is no `checkValidity()`. A form whose controls have one of those
+  attributes is warned about once when it is submitted, unless it has
+  `novalidate` (or the button `formnovalidate`).
+- **A reset undoes what the user did**, not what the app did. A control
+  with `defaultValue` or `defaultChecked` goes back to that. Any other
+  goes back to what it held before the user's first edit since the last
+  reset, and one that nobody typed in or ticked is left as it is. Svelte
+  writes a control's current state as its attribute here (`value={x}`,
+  `checked={x}`), so `value` and `checked` cannot be the defaults they are
+  in a browser. No `input` event is sent for a reset: `bind:value` is
+  told directly, as Svelte tells its own bindings in a browser.
 - **The host draws no list for a `<select>`.** `FormData` sends the option
   the app chose: the select's `value` as Svelte writes it, or the options
   marked `selected`. Use a component (Bits UI's Select) for one the user
@@ -1469,7 +1475,7 @@ Checked on Linux x86-64, in a sandbox with no display:
 | Exit animations: an Accordion slides shut and is hidden after, a Dialog is still on the page while it fades | `tests/shadcn.rs` |
 | Keyboard: Tab, Enter and Space on buttons, typing and editing keys in a bound input, a Select driven by arrows, Enter and Escape, a Dialog that traps Tab and returns the focus, focus ring for keyboard only | `tests/shadcn.rs`, `tests/counter.rs`, `test/dom.test.js` |
 | The same keys in a real window on macOS, scripted (`key`, `type` on stdin) and traced | `SEPAL_TRACE=1` with `--watch` |
-| Forms: `submit` from a click, from a button outside the form and from Enter, with its submitter; buttons that submit nothing; `FormData` for each kind of control; a reset that reaches the host's own text and ticks | `tests/forms.rs` |
+| Forms: `submit` from a click, from a button outside the form and from Enter, with its submitter; buttons that submit nothing; `FormData` for each kind of control; a reset that reaches the host's own text and ticks, twice in a row, with a bound field following and no `input` event; the two warnings, once per form | `tests/forms.rs` |
 | Forms under SvelteKit: a GET form navigates through the router, a cancelled one stays, `use:enhance` takes a POST form, `requestSubmit()` and `reset()` from a script | `tests/router_dom.rs`, `test/dom.test.js` |
 | An attribute change restyles descendants and siblings, with and without sibling selectors in play | `tests/restyle.rs` |
 | Children that are added, removed or moved are styled, and so is what depends on their position (`:first-child`, `:nth-child()`, `a + b`, `:empty`) | `tests/restyle.rs` |
@@ -1613,8 +1619,9 @@ each refresh is also printed to stderr.
   element bindings compile and warn that they do nothing.
 - Desktop APIs cover fetch, files, dialogs, clipboard, opening links and basic
   window control. See "Desktop APIs" for what is missing.
-- Forms are not validated, a submit that no listener takes does nothing, a
-  `<select>` has no list to open and a file input sends nothing. See "Forms".
+- Forms are not validated, a submit that no listener takes does nothing
+  (each warned about once per form), a `<select>` has no list to open and
+  a file input sends nothing. See "Forms".
 - Images and other resources load from data: URLs and the app directory only; no network.
 - Measurements (`dom: true` only) leave out CSS transforms, and inside an
   event handler are as of the last layout. See "Measuring the page".

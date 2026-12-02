@@ -30,13 +30,28 @@
   or radio button without a `value` has `on`, `:checked` in a selector
   matches what is ticked now, and a control's `value` follows typing when
   the page has no `input` listener of its own.
-- **`BlitzNode`'s `type` and `name` are now `kind` and `tag`.** An
-  `<input>` has a `type` and a `name` of its own, which the DOM layer now
-  gives. Code that read `node.type === 'element'` or `node.name` off a node
-  from an attachment or an action has to change; `nodeName` and (with the
-  DOM layer) `tagName` are as before.
-- Not there, see the README's "Forms": validation, anything happening to
-  a submit that no listener takes, a list for a `<select>`, file inputs.
+- **A reset puts back what the user changed.** A control goes to its
+  `defaultValue` or `defaultChecked` when it has one, and otherwise to what
+  it held before the user's first edit since the last reset; one that
+  nobody edited is left as it is. `bind:value` follows, as in a browser,
+  and no `input` event is sent.
+- **Two warnings, each once per form.** A form whose controls have
+  `required`, `pattern`, `min`, `max`, `step`, `minlength` or `maxlength`
+  is submitted as it is: Sepal does not enforce them yet, and says so
+  unless the form has `novalidate`. And a submit that no listener takes
+  loads nothing, where a browser would load the form's `action`.
+- Not there, see the README's "Forms": validation, a list for a
+  `<select>`, file inputs.
+
+### Breaking: a node's `type` and `name` are `kind` and `tag`
+
+`BlitzNode`, what an attachment, an action or `bind:this` hands over, had
+`type` (`'element'`, `'text'`, …) and `name` (the element's name). An
+`<input>` has a `type` and a `name` of its own, which SvelteKit reads, so
+the node's are now `kind` and `tag`. Code that read `node.type ===
+'element'` or `node.name` has to change. `nodeName` is as before. With the
+DOM layer, `type` and `name` are now the DOM's (`'checkbox'`, the `name`
+attribute), and `nodeType`, `tagName` and `localName` are as before.
 
 ## 0.3.0-alpha.1 (2 Dec 2026)
 

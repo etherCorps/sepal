@@ -64,6 +64,10 @@ export class MockHost {
 				now: () => this.time
 			}
 		});
+		// V8 puts a `console` of its own in every context, which prints nowhere
+		// here. Without it shims.js installs its own, as it does in the host,
+		// and what the app logs reaches `logs`.
+		vm.runInContext('delete globalThis.console', this.context);
 	}
 
 	/** `<body>`, where apps mount. */

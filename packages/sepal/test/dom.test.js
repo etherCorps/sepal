@@ -346,7 +346,7 @@ host.dispatch(host.by_id('f-name'), 'keydown', { key: 'Enter' });
 assert.equal(run('heard.join(" ")'), 'click f-go,true,true,true,true');
 assert.equal(run(`const tried = (...args) => { try { form.requestSubmit(...args); return 'taken'; } catch (error) { return error.name; } }; [tried(byId('f-name')), tried(byId('f-stray')), (() => { try { document.body.requestSubmit(); } catch (error) { return error.name; } })()].join()`), 'TypeError,NotFoundError,TypeError');
 
-// What the form sends follows the host's \`input\` events, heard here
+// What the form sends follows the host's `input` events, heard here
 // whether or not the page listens: text as typed, a box by whether it is
 // ticked, and a radio button unticks the rest of its group.
 assert.equal(run('sent()'), 'name=Ada&box=on&pick=1');
@@ -356,8 +356,8 @@ host.dispatch(host.by_id('f-two'), 'input', { value: 'true' });
 assert.equal(run(`[sent(), sent(byId('f-go')), byId('f-box').checked, byId('f-box').matches(':checked'), byId('f-one').checked, form.querySelectorAll(':checked').length].join()`), 'name=Grace+%26+co&pick=2,name=Grace+%26+co&pick=2&go=yes,false,false,false,1');
 assert.equal(run(`[() => new FormData(document.body), () => new FormData(form, byId('f-name')), () => new FormData(form, byId('f-stray'))].map((make) => { try { make(); return 'made'; } catch (error) { return error.name; } }).join()`), 'TypeError,TypeError,NotFoundError');
 
-// \`reset()\`: the event, which can be cancelled, then every control back to
-// its attribute, in the host too (the same attribute written again).
+// `reset()`: the event, which can be cancelled, then every control the user
+// changed back to what it held, in the host too (the attribute written again).
 run(`globalThis.resets = 0; globalThis.keep = true; form.addEventListener('reset', (event) => { resets++; if (keep) event.preventDefault(); }); form.reset();`);
 assert.equal(run('[resets, sent()].join()'), '1,name=Grace+%26+co&pick=2');
 const before_reset = host.stats.batches;
@@ -366,6 +366,48 @@ host.settle();
 assert.equal(run('[resets, sent()].join()'), '2,name=Ada&box=on&pick=1');
 assert.equal(host.by_id('f-name').attrs.value, 'Ada');
 assert.ok(host.stats.batches > before_reset, 'the host was told');
+// A reset sends the controls no `input` event. What stands in for
+// `bind:value` leaves a handler on the control instead, called a tick
+// later, as Svelte calls its own bindings' in a browser.
+await host.flush_microtasks();
+run(`globalThis.inputs = 0; globalThis.told = 0; byId('f-name').addEventListener('input', () => inputs++); byId('f-name').__on_reset = () => told++;`);
+host.dispatch(host.by_id('f-name'), 'input', { value: 'typed' });
+run('form.reset()');
+assert.equal(run('[inputs, told, byId("f-name").value].join()'), '1,0,Ada');
+await host.flush_microtasks();
+assert.equal(run('[inputs, told].join()'), '1,1');
+// `defaultValue` and `defaultChecked`, which Svelte hands a custom renderer
+// as attributes, are where a reset goes when a control has them: also for
+// one nobody edited, and whatever it held before the edit.
+run(`byId('f-name').setAttribute('defaultValue', 'Default'); byId('f-box').setAttribute('defaultChecked', ''); form.reset();`);
+assert.equal(run('sent()'), 'name=Default&box=on&pick=1');
+host.dispatch(host.by_id('f-name'), 'input', { value: 'typed again' });
+host.dispatch(host.by_id('f-box'), 'input', { value: 'false' });
+run('form.reset()');
+host.settle();
+assert.equal(run('sent()'), 'name=Default&box=on&pick=1');
+assert.equal(host.by_id('f-name').attrs.value, 'Default');
+
+// What is not done is said once per form. `submit()` would load the form's
+// action in a browser, as would a submit that no listener takes; and
+// constraints are not enforced.
+const warnings = () => host.logs.filter(([level, message]) => level === 1 && message.startsWith('sepal: <form')).map(([, message]) => message);
+assert.equal(warnings().length, 1, 'the submit() above');
+assert.match(warnings()[0], /^sepal: <form id="f" action="\/save\?x=1"> was submitted \(GET\) and no listener took it/);
+run(`
+	globalThis.strict = el('form', { id: 'strict', method: 'post' }, el('input', { name: 'age', required: '', min: '18' }), el('button', { id: 'strict-go' }), el('button', { id: 'strict-skip', formnovalidate: '' }));
+	globalThis.lenient = el('form', { id: 'lenient', novalidate: '' }, el('input', { name: 'age', required: '' }), el('button', {}));
+	document.body.append(strict, lenient);
+	lenient.addEventListener('submit', (event) => event.preventDefault());
+	lenient.requestSubmit();
+	strict.requestSubmit(byId('strict-skip'));
+`);
+assert.deepEqual(warnings().slice(1), ['sepal: <form id="strict"> was submitted (POST) and no listener took it. A browser would load the form\'s action; an app has no page to load, so nothing happened. Take it in a submit listener that calls preventDefault().'], 'novalidate and formnovalidate say validation is not wanted');
+run(`strict.requestSubmit(); strict.requestSubmit(byId('strict-go')); strict.submit();`);
+assert.equal(warnings().length, 3);
+assert.match(warnings()[2], /^sepal: <form id="strict"> was submitted without being validated: its controls have constraints \(required, min\), and Sepal does not enforce them yet\./);
+run('strict.remove(); lenient.remove()');
+
 // Off the page a form submits nothing.
 run(`heard.length = 0; form.remove(); byId = null; form.requestSubmit(); document.body.lastChild.remove(); document.body.lastChild.remove()`);
 assert.equal(run('heard.length'), 0);

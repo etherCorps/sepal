@@ -453,15 +453,25 @@ at the size when a change adds crates or features.
   into `checked`, and unticks the rest of a radio group as Blitz did:
   every checkbox and radio button of that name in the page, whatever its
   form, with no event for any of them.
-- **A control's attribute is not its default.** Svelte writes a control's
-  current state as its attribute (`value={x}`, `checked={x}`), and the
-  host keeps what the user typed or ticked under the same attribute. So a
-  reset cannot go back to the attribute, as the DOM's does: it undoes the
-  user's edits (`restore` in `renderer.js`, from what each control held
-  before its first `input` event since the last reset), writing the
-  attribute again even when it is the value the mirror already has, and
-  sends each control it put back an `input` event that does not bubble,
-  for `bind:value`. A control nobody edited is not touched.
+- **A control's `value` and `checked` attributes are not its defaults.**
+  Svelte writes a control's current state as those attributes
+  (`value={x}`, `checked={x}`), and the host keeps what the user typed or
+  ticked under the same ones. So a reset cannot go back to them, as the
+  DOM's does (`restore` in `renderer.js`): it goes to `defaultValue` or
+  `defaultChecked`, which Svelte hands a custom renderer as attributes,
+  and without one it undoes the user's edits, from what the control held
+  before its first `input` event since the last reset. It writes the
+  attribute again even when it is the value the mirror already has. A
+  control with neither that nobody edited is not touched.
+- **A reset sends no `input` event.** Every `oninput` would run (dirty
+  flags, autosave). Svelte's own way in a browser is a reset handler per
+  binding, called a tick after the form's `reset`; its `bind:` is refused
+  for a custom renderer, so none of that code is in an app. What
+  `bindings.js` writes for `bind:value` leaves `__on_reset` on the node,
+  and `reset` in `forms.js` calls it a microtask later.
+- **`test/mock-host.js` deletes the context's `console`.** V8 puts one of
+  its own in every context, which prints nowhere; with it there, `shims.js`
+  installed none and no test saw what the app logged.
 - **A file input opens Blitz's file dialog in a window** (blitz-dom's
   `file-input`, a default feature) and shows the name, and the page is
   told nothing: no event, no path. `FormData` sends an empty file for it.

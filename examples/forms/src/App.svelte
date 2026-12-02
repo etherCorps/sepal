@@ -8,6 +8,10 @@
 	let resets = $state(0);
 	let sent = $state('');
 	let by = $state('');
+	// What the app itself writes into a field, and a field it is bound to.
+	let kept = $state('as written');
+	let draft = $state('');
+	let heard = $state(0);
 
 	function send(event: SubmitEvent) {
 		event.preventDefault();
@@ -21,7 +25,7 @@
 <form id="all" onsubmit={send} onreset={() => resets++}>
 	<p>
 		<input id="title" name="title" />
-		<input name="kept" value="as written" />
+		<input id="kept" name="kept" value={kept} />
 		<input type="hidden" name="token" value="t1" />
 		<input name="off" value="never" disabled />
 		<input value="nameless" />
@@ -50,15 +54,30 @@
 		<button id="disabled" disabled>Disabled</button>
 		<button id="cancelled" onclick={(event) => event.preventDefault()}>Its click is cancelled</button>
 		<button id="undo" type="reset">Reset</button>
+		<button id="rewrite" type="button" onclick={() => (kept = 'rewritten')}>The app writes a value</button>
 	</p>
 </form>
 <button id="outside" form="all" name="intent" value="outside">Outside the form</button>
 
 <!-- One field and no button: Enter submits. Two fields and no button: it does not. -->
-<form onsubmit={send}><input id="alone" name="q" /></form>
-<form onsubmit={send}><input id="first" name="first" /><input name="second" /></form>
+<form onsubmit={send}>one field, no button: <input id="alone" name="q" /></form>
+<form onsubmit={send}>two fields, no button: <input id="first" name="first" /><input name="second" /></form>
 
-<p id="submits">{submits}</p>
-<p id="resets">{resets}</p>
-<p id="by">{by}</p>
-<p id="sent">{sent}</p>
+<!-- A bound field follows a reset, and its `oninput` hears nothing of one. -->
+<form onsubmit={send}>
+	bound: <input id="draft" name="draft" bind:value={draft} oninput={() => heard++} />
+	<button id="draft-undo" type="reset">Reset</button>
+	state: "<span id="draft-state">{draft}</span>", input events: <span id="heard">{heard}</span>
+</form>
+
+<!-- Nothing enforces a constraint yet, and no listener takes this submit: each is warned about, once. -->
+<form id="strict" method="post" action="/nowhere">
+	required, and nobody listens: <input name="email" required minlength="3" />
+	<button id="lost">No listener</button>
+</form>
+
+<p>
+	submits: <span id="submits">{submits}</span>, resets: <span id="resets">{resets}</span>, last submitted by:
+	<span id="by">{by}</span>
+</p>
+<p>sent: <span id="sent">{sent}</span></p>

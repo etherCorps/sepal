@@ -17,7 +17,7 @@ import { AbortController, AbortSignal } from './abort.js';
 import { TextDecoder, TextEncoder } from './text.js';
 import { lru } from './lru.js';
 import { URL, URLSearchParams } from './url.js';
-import { check_submitter, control_type, controls, owner, reset, submit } from './forms.js';
+import { check_submitter, control_type, controls, owner, reset, submit, untaken } from './forms.js';
 import renderer, { BlitzEvent, BlitzNode, add_listener, deliver, elements_named, head, host_hooks, html, lookup, outer_targets, remove_listener, request_focus, request_measure, root, scroll_state, text_of } from './renderer.js';
 
 const g = /** @type {any} */ (globalThis);
@@ -1023,9 +1023,9 @@ Object.assign(proto, /** @type {Record<string, any> & ThisType<any>} */ ({
 		submit(a_form(this), submitter ?? null);
 	},
 	// As in a browser, without the `submit` event: there it loads the
-	// form's `action`, and nothing can be loaded here.
+	// form's `action`. Nothing can be loaded here, which is said once.
 	submit() {
-		a_form(this);
+		untaken(a_form(this));
 	},
 	reset() {
 		reset(a_form(this));

@@ -646,37 +646,46 @@ function tick(node, checked) {
 }
 
 /**
- * Undo what the user did to a control: its text, or its tick, back to what
- * it was before their first change. Returns whether there was anything to
- * undo.
+ * Put a control back, for its form's reset: its text, or its tick.
  *
- * The host keeps a control's text and tick under its `value` and `checked`
- * attributes, so the attribute is written again. That is often the value it
- * already has, which `setAttribute` would not send.
+ * To what its `defaultValue` or `defaultChecked` attribute says when it has
+ * one: Svelte hands those to a custom renderer as attributes for this.
+ * Otherwise to what it held before the user's first change, which the next
+ * change after this takes anew; a control without the attribute that nobody
+ * changed is left as it is.
  *
- * Not the DOM's rule, which goes back to the attribute: Svelte writes a
- * control's current state (`value={x}`, `checked={x}`) as that attribute
- * here, so the attribute is no default.
+ * Not the DOM's rule, which goes back to `value` and `checked`: Svelte
+ * writes a control's current state as those attributes here (`value={x}`,
+ * `checked={x}`), so they are no default.
+ *
+ * The host keeps a control's text and tick under the same two attributes,
+ * so the attribute is written again. That is often the value it already
+ * has, which `setAttribute` would not send.
  * @param {BlitzNode} node
  */
 export function restore(node) {
 	const before = before_edits.get(node);
-	if (before === undefined) return false;
 	before_edits.delete(node);
+	const box = is_box(node);
+	const given = node.attrs?.get(box ? 'defaultChecked' : 'defaultValue');
+	if (before === undefined && given === undefined) return;
 	const attrs = (node.attrs ??= new Map());
-	const name = is_box(node) ? 'checked' : 'value';
-	[node.value, node.checked] = before;
-	const text = name === 'checked' ? (attrs.get(name) ?? '') : String(before[0] ?? '');
+	const name = box ? 'checked' : 'value';
+	const ticked = given !== undefined || before?.[1] === true;
+	const text = box ? (attrs.get(name) ?? '') : (given ?? String(before?.[0] ?? ''));
+	// Nothing to undo, and it holds its default already.
+	if (before === undefined && (box ? node.checked === true : node.value === text)) return;
+	if (box) node.checked = ticked;
+	else node.value = text;
 	// Whether the attribute is there afterwards: for a ticked box, and for
 	// text unless there was no attribute and there is no text.
-	const stays = name === 'checked' ? before[1] === true : attrs.has(name) || text !== '';
+	const stays = box ? ticked : attrs.has(name) || text !== '';
 	if (stays) attrs.set(name, text);
 	else attrs.delete(name);
 	if (node.node_id !== 0) {
 		ops.push(OP.SET_ATTR, node.node_id, str(name), str(text));
 		if (!stays) ops.push(OP.REMOVE_ATTR, node.node_id, str(name));
 	}
-	return true;
 }
 
 /** A node's text: its own, or its descendants' in order. @param {BlitzNode} node @returns {string} */
