@@ -3039,6 +3039,9 @@ feature to turn them off).
   passes; `documentation` stays on the README until a docs.rs page
   really builds.** Built in PR B ("The seeded lock and the docs.rs door,
   as built").
+  **2 Dec: 0.3.0-alpha.1's page built** (Shivam). `documentation` is
+  `https://docs.rs/sepal` from the next release on, and the crate's README
+  links it.
 
 ##### sepal-watch
 

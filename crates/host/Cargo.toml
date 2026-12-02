@@ -9,12 +9,11 @@ rust-version = "1.95"
 description = "Runs a Svelte app compiled for the Sepal renderer in a native window"
 license = "MIT"
 repository = "https://github.com/etherCorps/sepal"
-# The README's section on an app's own host, until docs.rs has really built
-# a page. docs.rs builds a package alone, where nothing names Sepal's
-# patched copies, and without the network, so no argument can hand it the
-# copies from the repository (tried in 0.3.0-alpha.0); build.rs lets it
-# through instead (`DOCS_RS`), which only a release can try there.
-documentation = "https://github.com/etherCorps/sepal#your-own-host-native"
+# docs.rs builds a package alone, where nothing names Sepal's patched
+# copies, and without the network, so no argument can hand it the copies
+# from the repository (tried in 0.3.0-alpha.0); build.rs lets it through
+# instead (`DOCS_RS`). 0.3.0-alpha.1's page was the first to build.
+documentation = "https://docs.rs/sepal"
 readme = "README.md"
 keywords = ["svelte", "gui", "desktop", "blitz", "native"]
 categories = ["gui"]
