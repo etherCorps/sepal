@@ -1061,11 +1061,20 @@ pnpm sepal native update   # after upgrading sepal: points native/ at the new re
 pnpm sepal native clean    # removes the build cache every app on this machine shares
 ```
 
-- **`native/Cargo.toml`** takes `sepal` and Sepal's five patched crates from
-  this release's tag of the repository (`[patch.crates-io]`), and calyx's
-  profiles, which Cargo only reads from this file. **`native/src/main.rs`**
-  is yours: `sepal::App::new().command(…).plugin(…).run()`.
-  **`native/src/plugins.rs`** is the CLI's, for `sepal add` to come.
+- **`native/Cargo.toml`** takes `sepal` from crates.io, pinned to this
+  release (`version = "=…"`), and Sepal's five patched crates, which
+  cannot be on crates.io under their names, from this release's tag of the
+  repository (`[patch.crates-io]`). It also has calyx's profiles, which
+  Cargo only reads from this file. **`native/src/main.rs`** is yours:
+  `sepal::App::new().command(…).plugin(…).run()`.
+  **`native/src/plugins.rs`** is the CLI's: `sepal add` writes it.
+- **`native/Cargo.lock`** starts as calyx's own: the versions this
+  release's host was built and tested with, not whatever is newest on the
+  day of your first build. Cargo completes it then (your crate, `sepal`,
+  the patched crates' commit) and keeps it; commit it. `sepal native
+  update` puts the new release's in its place and says so: crates only
+  your app has (a plugin's, your own) are resolved again by the next
+  build, and the lock as it was is in git.
 - **Dev** builds with the `dev` profile before the window opens; the first
   build on a machine takes a few minutes (2 min 20 s on the Mac it was measured on), later
   ones seconds. A change in `native/`, or in a crate it has by path, builds
@@ -1082,8 +1091,11 @@ pnpm sepal native clean    # removes the build cache every app on this machine s
   removes any other that no build has used for 30 days. `sepal native
   clean` removes it all.
 - **The host and the JavaScript are released together:** a `native/` that
-  names another release's tag stops dev and `bundle` until `sepal native
-  update`. `SEPAL_HOST`, when set, is the host to run, and nothing is built.
+  names another release, in `sepal`'s version or in the tag of the patched
+  crates, stops dev and `bundle` until `sepal native update`. A `native/`
+  written by 0.3.0-alpha.0 or before names `sepal` by tag as well; the
+  update makes it crates.io's. `SEPAL_HOST`, when set, is the host to run,
+  and nothing is built.
 - It needs Rust 1.95 or later, and Xcode's command line tools on macOS or a C
   compiler and the window's system libraries on Linux; without them, dev says
   what to install. `examples/native` is an app with a command and a plugin of
@@ -1100,13 +1112,14 @@ pnpm sepal check           # do the plugins, native/ and permissions agree? then
 pnpm create sepal --plugin my-plugin   # start one of your own
 ```
 
-- **Plugins from crates.io work from the release after 0.3.0-alpha.0,
-  `sepal add watch` included.** In 0.3.0-alpha.0 `native/` takes `sepal`
-  from the repository's tag and a plugin from crates.io takes it from
-  crates.io, and to Cargo those are two crates whose types do not fit each
-  other. There `sepal add watch` stops at installing `sepal-watch`, which
-  is not on npm yet, and changes nothing. A plugin by path works: one in
-  your repository, or one started with `pnpm create sepal --plugin`.
+- **A plugin's crate comes from crates.io, and so does the app's `sepal`:**
+  one `sepal` in the build, the app's exact pin, which the plugin's range
+  has to accept. Not in 0.3.0-alpha.0: its `native/` took `sepal` from the
+  repository's tag, which to Cargo is another crate than crates.io's, with
+  types that do not fit (`expected Plugin, found sepal::command::Plugin`).
+  `sepal native update` moves a `native/` written by it. A plugin by path
+  works in any release: one in your repository, or one started with `pnpm
+  create sepal --plugin`.
 - **`sepal add <name>`:** `watch` is Sepal's own (`sepal-watch`); short names
   come from that fixed list only. Any other plugin is added by its package
   name; anything that is not a plugin goes to `sv add`, so sv's add-ons
@@ -1122,10 +1135,12 @@ pnpm create sepal --plugin my-plugin   # start one of your own
   `sepal.config.ts` accepts it.
 - **A plugin says which sepal it is written for** in its package's peer
   range, which is its crate's requirement too: a caret, one 0.x line of
-  sepal (`^0.2.0`). `sepal check` names a plugin whose range does not
-  accept the installed sepal, before cargo fails to find one that fits
-  both.
-- **The template** has `init()` with one command, a `cargo test` that calls
+  sepal (`^0.3.0`). Each new minor of sepal needs a release of the plugin.
+  `sepal check` names a plugin whose range does not accept the installed
+  sepal, before cargo fails to find one that fits both.
+- **The template** names `sepal` that way, from crates.io, with the patched
+  crates from the release's tag for its own `cargo test`. It has `init()`
+  with one command, a `cargo test` that calls
   it with `App::invoke` (no page needed), and the package side with the
   `"sepal": { "plugin": … }` entry `sepal add` reads.
 - **`App::invoke(name, args, permissions)`** runs one command as the page

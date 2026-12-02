@@ -1,12 +1,20 @@
 name: Release
 
 # A commit on main whose version (packages/sepal/package.json) is not on npm
-# yet is released: tested, built on every platform, tagged v<version>,
-# published to npm, and given a GitHub Release. Nothing else publishes; every
-# other push to main stops at the first job.
+# yet is released: tested, built on every platform, the `sepal` crate
+# published to crates.io, tagged v<version>, published to npm, and given a
+# GitHub Release. Nothing else publishes; every other push to main stops at
+# the first job.
 #
-# The tag comes before npm: an app's native/ takes Sepal's patched crates
-# from it, so it is there by the time anyone can install the release.
+# The order is crates.io, the tag, npm, the GitHub Release. An app's native/
+# names the crate at the version of the `sepal` package it has, and takes
+# Sepal's patched crates from the tag: both are there by the time anyone can
+# install the release.
+#
+# A version is spent once crates.io has it: it can be yanked, never
+# replaced. A release that fails after the `crates` job is finished by
+# running it again (below), never by a new commit at the same version; a fix
+# is the next version.
 #
 # To release:
 #
@@ -40,10 +48,19 @@ name: Release
 # sepal-secrets) is published once by hand, then trusted, before this can
 # publish it.
 #
-# A failed release is finished by re-running it: what is already tagged, on
-# npm or released is skipped. Re-run the failed run, not a new push: the tag
-# is that run's commit and the tag step refuses another, and once sepal is
-# on npm a new push no longer retries at all.
+# crates.io is trusted publishing too, for the `sepal` crate: a GitHub
+# environment named `crates`, and on crates.io the crate's Settings, Trusted
+# Publishing: owner etherCorps, repository sepal, workflow release.yml,
+# environment crates. Done by Shivam on 1 Dec 2026, after the first version
+# (0.3.0-alpha.0) was published by hand: crates.io trusts a crate that
+# exists. sepal-watch is not published here: it has a version of its own and
+# is released by hand.
+#
+# A failed release is finished by re-running it: what is already on
+# crates.io, tagged, on npm or released is skipped. Re-run the failed run,
+# not a new push: the crate and the tag are that run's commit, and both
+# steps refuse another; once sepal is on npm a new push no longer retries at
+# all.
 #
 # Dist-tags (scripts/publish.js): a stable release is `latest`. A prerelease
 # goes out under its own tag (`0.1.0-alpha.2` as `alpha`) and, until sepal has
@@ -253,10 +270,65 @@ jobs:
       - name: Publish (dry run)
         run: node scripts/publish.js packs --dry-run
 
+  # Before the tag and npm, so that the crate is there when the npm package
+  # that names it is. Its own job: crates.io's trusted publisher names this
+  # file and the `crates` environment, as npm's names `npm`.
+  crates:
+    name: publish to crates.io
+    needs: [version, pack]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: crates
+    permissions:
+      contents: read
+      # crates.io trusted publishing: crates.io trades this token for one that lasts the job.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      # A run again after a failure further on finds the version up, and
+      # skips it. Up from another commit, it stops: the crate would be one
+      # commit and the npm packages another.
+      - name: Is this version on crates.io yet?
+        id: check
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          agent="sepal-release (https://github.com/etherCorps/sepal)"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -A "$agent" "https://crates.io/api/v1/crates/sepal/$VERSION")
+          case "$status" in
+            404)
+              echo "sepal $VERSION is not on crates.io: publishing it."
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              ;;
+            200)
+              curl -fsSL -A "$agent" -o "$RUNNER_TEMP/sepal.crate" "https://crates.io/api/v1/crates/sepal/$VERSION/download"
+              from=$(tar -xzOf "$RUNNER_TEMP/sepal.crate" "sepal-$VERSION/.cargo_vcs_info.json" | jq -r .git.sha1)
+              [ "$from" = "$GITHUB_SHA" ] || { echo "::error::sepal $VERSION is on crates.io from $from, not $GITHUB_SHA: the version is spent, release the next one"; exit 1; }
+              echo "sepal $VERSION is on crates.io already, from this commit."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::cannot ask crates.io about sepal $VERSION: HTTP $status"
+              exit 1
+              ;;
+          esac
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+        if: steps.check.outputs.publish == 'true'
+      # --no-verify: the verify build is a build of the host, and the test
+      # job ran it on this commit (`cargo package`, with the patched crates).
+      # cargo waits until the index has the version.
+      - name: Publish sepal
+        if: steps.check.outputs.publish == 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --manifest-path crates/host/Cargo.toml --no-verify
+
   # Only here, in release.yml itself: npm's trusted publisher names this file.
   publish:
     name: publish
-    needs: [version, pack]
+    needs: [version, pack, crates]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -288,6 +360,7 @@ jobs:
           name: packages
           path: packs
       # Before npm: the release's patched crates are fetched from this tag.
+      # After crates.io (the `crates` job): the crate is this commit's too.
       - name: Tag v${{ needs.version.outputs.version }}
         env:
           TAG: v${{ needs.version.outputs.version }}

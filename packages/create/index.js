@@ -48,11 +48,17 @@ if (plugin) {
 	// Real paths at both ends: Cargo resolves a path from the real one
 	// (/tmp is /private/tmp on macOS).
 	const real = realpathSync(target);
+	// sepal from crates.io by a caret, which is one 0.x line of it: an app
+	// pins its sepal exactly, a build holds one, and the app's pin has to be
+	// in the plugin's range. The patched crates are not on crates.io under
+	// their names, and come from the release's tag.
 	/** @param {string} dir */
 	const from = (dir) =>
 		crates
 			? `path = "${relative(real, join(realpathSync(crates), dir)).split(sep).join('/')}"`
-			: `git = "https://github.com/etherCorps/sepal", tag = "v${own.version}"`;
+			: dir === 'host'
+				? `version = "${own.version}"`
+				: `git = "https://github.com/etherCorps/sepal", tag = "v${own.version}"`;
 	const patched = ['blitz-dom', 'anyrender_vello_hybrid', 'vello_gpu', 'wgpu-hal', 'rquickjs-sys'];
 	const fill = (/** @type {string} */ text) =>
 		text
@@ -62,6 +68,11 @@ if (plugin) {
 			.replaceAll('__VERSION__', own.version)
 			.replaceAll('__NAME__', slug);
 	renameSync(join(target, 'gitignore'), join(target, '.gitignore'));
+	// Not `Cargo.toml` in this repository: an app's native/ takes Sepal's
+	// patched crates from the repository, cargo reads every Cargo.toml it
+	// finds there, and this one, with its placeholders, is not TOML. Every
+	// build of every app printed its "error:" (0.3.0-alpha.0).
+	renameSync(join(target, 'Cargo.template.toml'), join(target, 'Cargo.toml'));
 	for (const file of ['Cargo.toml', 'README.md', 'package.json', 'index.js', 'index.d.ts', 'src/lib.rs', 'tests/plugin.rs']) {
 		writeFileSync(join(target, file), fill(readFileSync(join(target, file), 'utf8')));
 	}

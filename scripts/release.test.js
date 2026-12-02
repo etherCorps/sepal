@@ -47,8 +47,9 @@ assert.throws(() => file_unreleased('# Changelog\n\n## 0.1.0\n\n- x\n', '0.1.1',
 assert.throws(() => file_unreleased('# Changelog\n\n## Unreleased\n\n## 0.1.0\n', '0.1.1', 'today'), /empty/);
 assert.equal(day(new Date(2026, 10, 5)), '5 Nov 2026');
 
-// End to end: a repository with two packages, the crate, its lock, a plugin
-// that names the crate, and a changelog.
+// End to end: a repository with two packages, the crate, its lock and the
+// example's that builds it by path, a plugin that names the crate, and a
+// changelog.
 const script = fileURLToPath(new URL('./release.js', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'sepal-release-'));
 try {
@@ -59,11 +60,12 @@ try {
 	for (const name of ['sepal', 'host']) write(`packages/${name}/package.json`, `{\n\t"name": "${name}",\n\t"version": "0.1.0-alpha.1",\n\t"dependencies": { "x": "1.0.0" }\n}\n`);
 	write(
 		'crates/host/Cargo.toml',
-		'[package]\nname = "sepal"\nversion = "0.1.0-alpha.1"\nedition = "2024"\n\n[package.metadata.docs.rs]\ncargo-args = [\n    "--config", \'patch.crates-io.blitz-dom.git="https://example.com/sepal"\',\n    "--config", \'patch.crates-io.blitz-dom.tag="v0.1.0-alpha.1"\',\n]\n\n[dependencies]\nserde = { version = "1" }\n'
+		'[package]\nname = "sepal"\nversion = "0.1.0-alpha.1"\nedition = "2024"\n\n[dependencies]\nserde = { version = "1" }\n'
 	);
 	const watch = '[package]\nname = "sepal-watch"\nversion = "0.1.0"\n\n[dependencies]\nsepal = { path = "../../crates/host", version = "0.1.0-alpha.1", default-features = false }\n';
 	write('plugins/watch/Cargo.toml', watch);
 	write('crates/host/Cargo.lock', '[[package]]\nname = "serde"\nversion = "1.0.0"\n\n[[package]]\nname = "sepal"\nversion = "0.1.0-alpha.1"\n');
+	write('examples/native/native/Cargo.lock', '[[package]]\nname = "app"\nversion = "0.1.0"\n\n[[package]]\nname = "sepal"\nversion = "0.1.0-alpha.1"\n\n[[package]]\nname = "sepal-watch"\nversion = "0.1.0"\n');
 	write('CHANGELOG.md', changelog);
 	const git = (/** @type {string[]} */ ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 	git('init', '--quiet');
@@ -85,12 +87,16 @@ try {
 	}
 	assert.match(readFileSync(join(root, 'crates/host/Cargo.toml'), 'utf8'), /^version = "0\.1\.0-alpha\.2"$/m);
 	assert.match(readFileSync(join(root, 'crates/host/Cargo.toml'), 'utf8'), /serde = \{ version = "1" \}/);
-	assert.ok(readFileSync(join(root, 'crates/host/Cargo.toml'), 'utf8').includes('blitz-dom.tag="v0.1.0-alpha.2"'), 'docs.rs is sent to the new tag');
 	// The plugin's caret takes the new version: it is left alone, and nothing is said.
 	assert.equal(readFileSync(join(root, 'plugins/watch/Cargo.toml'), 'utf8'), watch);
 	assert.ok(!released.stdout.includes('need a release'), released.stdout);
 	const lock = readFileSync(join(root, 'crates/host/Cargo.lock'), 'utf8');
 	assert.ok(lock.includes('name = "sepal"\nversion = "0.1.0-alpha.2"') && lock.includes('name = "serde"\nversion = "1.0.0"'));
+	// The example's lock names the crate by path: it moves too, or the next build of the example rewrites it.
+	assert.equal(
+		readFileSync(join(root, 'examples/native/native/Cargo.lock'), 'utf8'),
+		'[[package]]\nname = "app"\nversion = "0.1.0"\n\n[[package]]\nname = "sepal"\nversion = "0.1.0-alpha.2"\n\n[[package]]\nname = "sepal-watch"\nversion = "0.1.0"\n'
+	);
 	assert.ok(readFileSync(join(root, 'CHANGELOG.md'), 'utf8').includes(`## 0.1.0-alpha.2 (${day(new Date())})`));
 
 	// The release's notes, as the workflow reads them.

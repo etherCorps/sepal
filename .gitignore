@@ -22,3 +22,5 @@ packages/sepal/test/.scratch-*
 examples/native/delay/Cargo.lock
 # cargo writes this when the plugin is packaged or built on its own; a library has none
 plugins/watch/Cargo.lock
+# the host's lock, copied in while the package is packed (`prepack`): what `native init` starts an app on
+packages/sepal/vite/Cargo.lock

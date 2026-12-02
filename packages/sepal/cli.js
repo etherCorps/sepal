@@ -5,7 +5,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { find_host, platform_package } from '@ethercorps/calyx';
 
 // What native/ needs is loaded only for an app that has it.
@@ -115,7 +115,7 @@ async function app_crate_name() {
 
 /** `sepal native …`. @param {string[]} args @returns {Promise<never>} */
 async function native(args) {
-	const { build_or_exit, clean, init, native_manifest, update_tag, VERSION } = await native_tools();
+	const { build_or_exit, clean, init, native_manifest, seed_lock, update_tag, VERSION } = await native_tools();
 	const manifest = native_manifest(process.cwd());
 	switch (args[0]) {
 		case 'init': {
@@ -139,8 +139,19 @@ async function native(args) {
 			if (!manifest) fail('sepal: there is no native/Cargo.toml here');
 			const changed = update_tag(manifest, VERSION);
 			console.log(
-				changed > 0 ? `sepal: native/Cargo.toml now builds from sepal v${VERSION} (${changed} lines)` : `sepal: native/Cargo.toml already builds from sepal v${VERSION}`
+				changed > 0 ? `sepal: native/Cargo.toml now builds from sepal v${VERSION} (${changed} ${changed === 1 ? 'line' : 'lines'})` : `sepal: native/Cargo.toml already builds from sepal v${VERSION}`
 			);
+			// With the release, the versions it was built with. Only when the
+			// release moved: run again, this would undo what cargo resolved since.
+			const lock = changed > 0 ? seed_lock(dirname(manifest)) : null;
+			if (lock === 'replaced') {
+				console.log(
+					`sepal: native/Cargo.lock is this release's now, in place of the one that was there: the versions calyx ${VERSION} was built and tested with.\n` +
+						'Crates only this app has (a plugin’s, your own) are resolved again by the next build. The lock as it was is in git.'
+				);
+			} else if (lock === 'written') {
+				console.log(`sepal: wrote native/Cargo.lock: the versions calyx ${VERSION} was built and tested with.`);
+			}
 			process.exit(0);
 		}
 		case 'clean':

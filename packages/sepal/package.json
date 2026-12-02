@@ -125,6 +125,8 @@
   ],
   "scripts": {
     "check": "tsc && tsc -p tsconfig.node.json && tsc -p tsconfig.host.json && node -e \"require('fs').copyFileSync('vite/permissions.d.ts', 'types/vite/permissions.d.ts')\"",
+    "prepack": "node -e \"require('fs').copyFileSync('../../crates/host/Cargo.lock', 'vite/Cargo.lock')\"",
+    "postpack": "node -e \"require('fs').rmSync('vite/Cargo.lock')\"",
     "prepare": "tsc && tsc -p tsconfig.node.json && node -e \"require('fs').copyFileSync('vite/permissions.d.ts', 'types/vite/permissions.d.ts')\""
   },
   "dependencies": {
