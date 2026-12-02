@@ -103,6 +103,9 @@ at the size when a change adds crates or features.
   `shell.js`, `window.js`, `app.js`, `os.js`, `settings.js`, `process.js`, `secrets.js`, `notifications.js` (desktop APIs; public names are camelCase),
   `stem.js` (`sepal/stem`: `serve()`, the runtime the server code runs on, and
   the stem's `__sb`),
+  `forms.js` (what a form does, in every app: the `submit` and `reset`
+  events and `new FormData(form, submitter)`; `dom.js` puts the DOM's
+  names on it),
   `dom.js` (the opt-in DOM layer for web component libraries), `lru.js`
   (the caches keyed by text, selectors, links and URLs, each with a limit:
   an app runs for days). Runs in QuickJS: no Node code belongs here.
@@ -188,7 +191,10 @@ at the size when a change adds crates or features.
   `examples/sveltekit/` — a SvelteKit app (`sveltekit(withSepal(…))`, `sepal()`).
   `examples/bind-rest/` — `bind:` through `{...rest}` with Svelte imported
   before Sepal (`tests/bind_rest.rs`).
-  `examples/router-dom-probe/` — SvelteKit's router and Bits UI together.
+  `examples/router-dom-probe/` — SvelteKit's router and Bits UI together,
+  and its forms (`/forms`: a GET form, `use:enhance`).
+  `examples/forms/` — a form with a control of each kind and no DOM layer
+  (`tests/forms.rs`).
   `examples/native/` — an app with its own host: `native/` (written by
   `sepal native init` with `SEPAL_CRATES`, so by path), its command, and
   `delay/`, a plugin in a crate of its own (`tests/native.rs`, through a
@@ -428,7 +434,37 @@ at the size when a change adds crates or features.
   not in a browser, it does in Blitz). `JsEventHandler` drops it.
 - **`BlitzNode`'s own fields must not take DOM names.** The node id is
   `node_id` because `id` is the HTML attribute; a collision corrupts the op
-  stream without an error.
+  stream without an error. What a node is and an element's name are `kind`
+  and `tag`, because an `<input>` has a `type` and a `name`, which
+  SvelteKit's forms read. `value` and `checked` are the exception: they
+  are the DOM's, kept by the host's `input` events.
+- **The host knows nothing of submitting.** Blitz's own form submission
+  ends in its navigation provider, which is the dummy one. `forms.js`
+  does it in JavaScript, after an event's listeners have run and none
+  cancelled it (`host_hooks.acted`, called from `deliver`): a click on a
+  submit or reset button, the host's or a script's, and Enter from the
+  keyboard (a `BlitzEvent`; a script's `KeyboardEvent` submits nothing, as
+  in a browser). For that, and to keep `value` and `checked` true, three
+  event types are always listened for: `input`, `click` and `keydown`
+  enter JavaScript in every app, whether or not it listens. They are the
+  user's events, not a timer (invariant 7).
+- **A checkbox's `input` event says `"true"` or `"false"` as its value**
+  (Blitz's), and a radio button's always `"true"`. `dispatch` turns that
+  into `checked`, and unticks the rest of a radio group as Blitz did:
+  every checkbox and radio button of that name in the page, whatever its
+  form, with no event for any of them.
+- **A control's attribute is not its default.** Svelte writes a control's
+  current state as its attribute (`value={x}`, `checked={x}`), and the
+  host keeps what the user typed or ticked under the same attribute. So a
+  reset cannot go back to the attribute, as the DOM's does: it undoes the
+  user's edits (`restore` in `renderer.js`, from what each control held
+  before its first `input` event since the last reset), writing the
+  attribute again even when it is the value the mirror already has, and
+  sends each control it put back an `input` event that does not bubble,
+  for `bind:value`. A control nobody edited is not touched.
+- **A file input opens Blitz's file dialog in a window** (blitz-dom's
+  `file-input`, a default feature) and shows the name, and the page is
+  told nothing: no event, no path. `FormData` sends an empty file for it.
 - **QuickJS gets `Object.getOwnPropertyDescriptor(proxy, key)` wrong** for
   accessors. `shims.js` wraps `Proxy` to fix it; Svelte's `bind:` through
   `{...rest}` props depends on that. V8 does not have the bug, so only the
@@ -900,6 +936,8 @@ at the size when a change adds crates or features.
   not. For a translated element, use `click_at`.
 - Renderer-only changes: extend `packages/sepal/test/mock-host.test.js`.
   DOM layer changes: `packages/sepal/test/dom.test.js`, and `tests/shadcn.rs`.
+  Forms: `tests/forms.rs` (no DOM layer), `tests/router_dom.rs` (SvelteKit's
+  router and `use:enhance`) and `dom.test.js`, on both engines.
 - Preset changes: `packages/sepal/test/`. Changes to SvelteKit's setup
   (`withSepal()`, the adapter, `patch`): also
   `tests/sveltekit.rs`, `tests/router_dom.rs` and the Tracker's tests

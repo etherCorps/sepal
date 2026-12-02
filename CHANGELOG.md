@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+### Forms
+
+- **A form can be submitted.** A click on a submit button (a `<button>`
+  without a `type`, `<input type="submit">`), on one outside the form that
+  names it with `form="id"`, and Enter in a field send the form a
+  cancelable `submit` event with the button as `event.submitter`. Enter
+  presses the form's first submit button; a form without one is submitted
+  when it has a single field. A reset button sends `reset` and puts back
+  what the user typed and ticked. In every app, with or without the DOM
+  layer. Before, no `submit` or `reset` event was ever sent.
+- **`new FormData(form, submitter)` reads the form:** text fields,
+  textareas, selects (`multiple` too), checkboxes and radio buttons when
+  ticked, hidden fields, and the submitting button's own name and value;
+  nothing for a control that is disabled or has no name. It returned an
+  empty `FormData`.
+- **The DOM layer has what SvelteKit's forms read:** `cloneNode()` on
+  every node; a form's `requestSubmit()`, `submit()`, `reset()`,
+  `elements`, `length`, `method`, `action`, `enctype`, `target` and
+  `noValidate`; a button's `formAction`, `formMethod`, `formEnctype`,
+  `formTarget` and `formNoValidate`; a control's `form`, `name` and
+  `type`; and `SubmitEvent`. SvelteKit's router takes a GET form and
+  navigates, and `use:enhance` takes a POST form: both threw on
+  `HTMLFormElement.prototype.cloneNode`.
+- **A checkbox's `checked` follows the user.** After a click it kept what
+  the attribute said, and `value` read `"true"` or `"false"`. A checkbox
+  or radio button without a `value` has `on`, `:checked` in a selector
+  matches what is ticked now, and a control's `value` follows typing when
+  the page has no `input` listener of its own.
+- **`BlitzNode`'s `type` and `name` are now `kind` and `tag`.** An
+  `<input>` has a `type` and a `name` of its own, which the DOM layer now
+  gives. Code that read `node.type === 'element'` or `node.name` off a node
+  from an attachment or an action has to change; `nodeName` and (with the
+  DOM layer) `tagName` are as before.
+- Not there, see the README's "Forms": validation, anything happening to
+  a submit that no listener takes, a list for a `<select>`, file inputs.
+
 ## 0.3.0-alpha.1 (2 Dec 2026)
 
 ### An app's host takes `sepal` from crates.io

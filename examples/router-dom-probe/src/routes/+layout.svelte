@@ -10,7 +10,8 @@
 	<nav class="flex gap-4 border-b px-6 py-3">
 		<a id="nav-a" href="/">A</a>
 		<a id="nav-b" href="/b">B</a>
-		<span id="location">{page.url.pathname}</span>
+		<a id="nav-forms" href="/forms">Forms</a>
+		<span id="location">{page.url.pathname}{page.url.search}</span>
 	</nav>
 	<main class="p-6">{@render children()}</main>
 </div>

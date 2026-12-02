@@ -290,5 +290,85 @@ await host.flush_microtasks();
 assert.equal(squash(host.text(host.by_id('switch-state'))), 'Switch is on');
 assert.equal(host.by_id('switch').attrs['data-state'], 'checked');
 
+// --- forms ----------------------------------------------------------------------------
+// What SvelteKit's router, `use:enhance` and remote `form()` read, and the
+// standard behaviour around it. crates/host/tests/forms.rs and
+// router_dom.rs have the same through real clicks and keys.
+run(`
+	globalThis.el = (tag, attrs = {}, ...children) => {
+		const node = document.createElement(tag);
+		for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+		node.append(...children);
+		return node;
+	};
+	globalThis.form = el('form', { id: 'f', action: '/save?x=1', 'data-sveltekit-reload': '' },
+		el('input', { id: 'f-name', name: 'name', value: 'Ada' }),
+		el('input', { id: 'f-box', type: 'checkbox', name: 'box', checked: '' }),
+		el('input', { id: 'f-one', type: 'radio', name: 'pick', value: '1', checked: '' }),
+		el('input', { id: 'f-two', type: 'radio', name: 'pick', value: '2' }),
+		el('button', { id: 'f-go', name: 'go', value: 'yes', formaction: '/other', formmethod: 'POST' }, el('span', { id: 'f-label' }, 'Go')),
+		el('button', { id: 'f-off', disabled: '' }, 'Off'));
+	document.body.append(form, el('button', { id: 'f-far', form: 'f' }, 'Far'), el('button', { id: 'f-stray' }, 'No form'));
+	globalThis.byId = (id) => document.getElementById(id);
+	globalThis.heard = [];
+	form.addEventListener('submit', (event) => {
+		heard.push([event.submitter?.id ?? null, event instanceof SubmitEvent, event.cancelable, event.bubbles, event.target === form].join());
+		event.preventDefault();
+	});
+	byId('f-go').addEventListener('click', () => heard.push('click'));
+	globalThis.sent = (...args) => new URLSearchParams(new FormData(form, ...args)).toString();
+`);
+host.settle();
+assert.ok(['input', 'click', 'keydown'].every((type) => host.listening.has(type)), 'the host is asked for what forms run on');
+
+// The properties, as a browser gives them: keywords in lower case with their
+// defaults, addresses in full, and the page's own address for a missing one.
+assert.equal(run(`[form.method, form.action, form.enctype, form.target, form.noValidate, form.length, form.elements.map((control) => control.id).join(' ')].join()`), 'get,http://app.localhost/save?x=1,application/x-www-form-urlencoded,,false,7,f-name f-box f-one f-two f-go f-off f-far');
+assert.equal(run(`const go = byId('f-go'); [go.form === form, go.type, go.name, go.formMethod, go.formAction, go.formEnctype, go.formTarget, go.formNoValidate].join()`), 'true,submit,go,post,http://app.localhost/other,,,false');
+assert.equal(run(`const off = byId('f-off'); [off.formMethod, off.formAction === location.href, byId('f-far').form === form, byId('f-name').type, byId('f-box').type, document.body.form, form.form].join()`), ',true,true,text,checkbox,,');
+// A shallow copy for SvelteKit, which reads `method` and `action` off one so
+// that an <input name="action"> cannot stand in the way.
+assert.equal(run(`const copy = HTMLFormElement.prototype.cloneNode.call(form); [copy !== form, copy.tagName, copy.id, copy.action === form.action, copy.childNodes.length, copy.isConnected, HTMLElement.prototype.cloneNode.call(form).method].join()`), 'true,FORM,f,true,0,false,get');
+assert.equal(run(`const deep = form.cloneNode(true); [deep.childNodes.length, deep.querySelector('span').textContent, deep.querySelector('span') !== byId('f-label'), deep.firstChild.value].join()`), '6,Go,true,Ada');
+
+// A click inside a submit button submits, and the event names the button.
+host.dispatch(host.by_id('f-label'), 'click');
+assert.equal(run('heard.join(" ")'), 'click f-go,true,true,true,true');
+// So does a click a script makes, and `requestSubmit()`, with or without a button.
+run(`heard.length = 0; byId('f-go').click(); byId('f-far').click(); form.requestSubmit(); form.requestSubmit(byId('f-far'))`);
+assert.equal(run('heard.map((entry) => entry.split(",")[0]).join()'), 'click,f-go,f-far,,f-far');
+// A disabled button, `submit()` and a key event a script made do not.
+run(`heard.length = 0; form.submit(); byId('f-name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+host.dispatch(host.by_id('f-off'), 'click');
+assert.equal(run('heard.length'), 0);
+// Enter from the keyboard clicks the form's first submit button.
+host.dispatch(host.by_id('f-name'), 'keydown', { key: 'Enter' });
+assert.equal(run('heard.join(" ")'), 'click f-go,true,true,true,true');
+assert.equal(run(`const tried = (...args) => { try { form.requestSubmit(...args); return 'taken'; } catch (error) { return error.name; } }; [tried(byId('f-name')), tried(byId('f-stray')), (() => { try { document.body.requestSubmit(); } catch (error) { return error.name; } })()].join()`), 'TypeError,NotFoundError,TypeError');
+
+// What the form sends follows the host's \`input\` events, heard here
+// whether or not the page listens: text as typed, a box by whether it is
+// ticked, and a radio button unticks the rest of its group.
+assert.equal(run('sent()'), 'name=Ada&box=on&pick=1');
+host.dispatch(host.by_id('f-name'), 'input', { value: 'Grace & co' });
+host.dispatch(host.by_id('f-box'), 'input', { value: 'false' });
+host.dispatch(host.by_id('f-two'), 'input', { value: 'true' });
+assert.equal(run(`[sent(), sent(byId('f-go')), byId('f-box').checked, byId('f-box').matches(':checked'), byId('f-one').checked, form.querySelectorAll(':checked').length].join()`), 'name=Grace+%26+co&pick=2,name=Grace+%26+co&pick=2&go=yes,false,false,false,1');
+assert.equal(run(`[() => new FormData(document.body), () => new FormData(form, byId('f-name')), () => new FormData(form, byId('f-stray'))].map((make) => { try { make(); return 'made'; } catch (error) { return error.name; } }).join()`), 'TypeError,TypeError,NotFoundError');
+
+// \`reset()\`: the event, which can be cancelled, then every control back to
+// its attribute, in the host too (the same attribute written again).
+run(`globalThis.resets = 0; globalThis.keep = true; form.addEventListener('reset', (event) => { resets++; if (keep) event.preventDefault(); }); form.reset();`);
+assert.equal(run('[resets, sent()].join()'), '1,name=Grace+%26+co&pick=2');
+const before_reset = host.stats.batches;
+run('keep = false; HTMLFormElement.prototype.reset.call(form)');
+host.settle();
+assert.equal(run('[resets, sent()].join()'), '2,name=Ada&box=on&pick=1');
+assert.equal(host.by_id('f-name').attrs.value, 'Ada');
+assert.ok(host.stats.batches > before_reset, 'the host was told');
+// Off the page a form submits nothing.
+run(`heard.length = 0; form.remove(); byId = null; form.requestSubmit(); document.body.lastChild.remove(); document.body.lastChild.remove()`);
+assert.equal(run('heard.length'), 0);
+
 assert.deepEqual(host.logs.filter(([level]) => level === 2), [], 'no errors logged');
 console.log('dom layer: ok');

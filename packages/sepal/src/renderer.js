@@ -80,7 +80,8 @@ export class BlitzNode {
 	 * @param {number} id 0 for fragments, which never exist on the host
 	 */
 	constructor(type, id) {
-		this.type = type;
+		/** What the node is. Not `type`, nor `name` for an element's below: an `<input>` has both, and the DOM layer exposes them. */
+		this.kind = type;
 		/** The id the host knows this node by. Not `id`: that is the HTML attribute, which the DOM layer exposes. */
 		this.node_id = id;
 		/** @type {BlitzNode | null} */
@@ -94,7 +95,7 @@ export class BlitzNode {
 		/** @type {BlitzNode | null} */
 		this.next = null;
 		/** element name */
-		this.name = '';
+		this.tag = '';
 		/** text or comment data */
 		this.data = '';
 		/** @type {Map<string, string> | null} */
@@ -110,7 +111,7 @@ export class BlitzNode {
 
 	// A few DOM-flavoured conveniences so handlers written for the web keep working.
 	get nodeName() {
-		return this.name.toUpperCase();
+		return this.tag.toUpperCase();
 	}
 	get parentNode() {
 		return this.parent;
@@ -248,7 +249,7 @@ let by_tag = null;
 
 /** @param {BlitzNode} node @param {any} entry its entry in `elements` */
 function index_tag(node, entry) {
-	const tag = node.name.toLowerCase();
+	const tag = node.tag.toLowerCase();
 	if (has_weak_refs) entry.tag = tag;
 	const ids = /** @type {Map<string, Set<number>>} */ (by_tag).get(tag);
 	if (ids === undefined) /** @type {Map<string, Set<number>>} */ (by_tag).set(tag, new Set([node.node_id]));
@@ -316,12 +317,17 @@ export function request_focus(node) {
  * the area around <body>, or a page whose <body> ignores the pointer. dom.js
  * makes it <html>, as in a browser. Without it such an event is dropped.
  *
+ * `acted` is not the host's: it is what an event does once its listeners
+ * have run and none cancelled it, a click on a submit button for one
+ * (forms.js).
+ *
  * @type {{
  *   layout: ((width: number, height: number, boxes: number[]) => void) | null,
- *   outside: BlitzNode | null
+ *   outside: BlitzNode | null,
+ *   acted: ((target: BlitzNode, event: any) => void) | null
  * }}
  */
-export const host_hooks = { layout: null, outside: null };
+export const host_hooks = { layout: null, outside: null, acted: null };
 
 /** @param {number} id */
 export function lookup(id) {
@@ -375,7 +381,7 @@ function seed() {
 		switch (code) {
 			case OP.CREATE_ELEMENT: {
 				const node = make(ELEMENT, a);
-				node.name = text[b];
+				node.tag = text[b];
 				elements.set(a, has_weak_refs ? new WeakRef(node) : node);
 				i += 3;
 				break;
@@ -406,12 +412,12 @@ function seed() {
 
 /** @param {BlitzNode} parent @param {string} name */
 const child_named = (parent, name) => {
-	for (let node = parent.first; node !== null; node = node.next) if (node.name === name) return node;
+	for (let node = parent.first; node !== null; node = node.next) if (node.tag === name) return node;
 	throw new Error(`sepal: the page has no <${name}>`);
 };
 
 /** `<html>`: the page's root element. The parser always makes one, with a head and a body. */
-export const html = [...seed().values()].find((node) => node.parent === null && node.name === 'html') ?? child_named(new BlitzNode(ELEMENT, 0), 'html');
+export const html = [...seed().values()].find((node) => node.parent === null && node.tag === 'html') ?? child_named(new BlitzNode(ELEMENT, 0), 'html');
 /** `<head>`. */
 export const head = child_named(html, 'head');
 /** `<body>`: where `mount` puts the app unless told otherwise. */
@@ -584,13 +590,101 @@ export function dispatch(target_id, type, bubbles, detail) {
 	if (target === null) return 0;
 
 	if (detail !== null && detail !== undefined) {
-		if ('value' in detail) target.value = detail.value;
-		if ('checked' in detail) target.checked = detail.checked;
+		// A checkbox's or a radio button's `input` says whether it is ticked
+		// now (`"true"`), not what its value is.
+		if ('value' in detail) {
+			edited(target);
+			if (is_box(target)) tick(target, detail.value === 'true');
+			else target.value = detail.value;
+		}
 		// The host reports every scroll this way, whether anyone listens or not.
 		if (type === 'scroll') scroll_positions.set(target, detail);
 	}
 
 	return deliver(target, new BlitzEvent(type, target, bubbles, detail ?? null));
+}
+
+/** Whether a node is a checkbox or a radio button. @param {BlitzNode} node */
+const is_box = (node) => node.tag === 'input' && /^(checkbox|radio)$/.test(node.attrs?.get('type') ?? '');
+
+/**
+ * What each control held before the user first changed it, `[value,
+ * checked]`: what resetting its form puts back.
+ * @type {WeakMap<BlitzNode, [any, boolean | undefined]>}
+ */
+const before_edits = new WeakMap();
+
+/** The user is about to change this control. @param {BlitzNode} node */
+function edited(node) {
+	if (!before_edits.has(node)) before_edits.set(node, [node.value, node.checked]);
+}
+
+/**
+ * Note that the user ticked or unticked a box. Ticking a radio button
+ * unticks the rest of its group, which the host has done already and sends
+ * no events for. The group is the host's (Blitz's `toggle_radio`): every
+ * checkbox and radio button of that name in the page, whatever its form.
+ * @param {BlitzNode} node
+ * @param {boolean} checked
+ */
+function tick(node, checked) {
+	const name = node.attrs?.get('name');
+	if (checked && name !== undefined && node.attrs?.get('type') === 'radio') {
+		/** @param {BlitzNode} scope */
+		const untick = (scope) => {
+			for (let other = scope.first; other !== null; other = other.next) {
+				if (other.checked && other.tag === 'input' && other.attrs?.get('name') === name) {
+					edited(other);
+					other.checked = false;
+				}
+				untick(other);
+			}
+		};
+		untick(html);
+	}
+	node.checked = checked;
+}
+
+/**
+ * Undo what the user did to a control: its text, or its tick, back to what
+ * it was before their first change. Returns whether there was anything to
+ * undo.
+ *
+ * The host keeps a control's text and tick under its `value` and `checked`
+ * attributes, so the attribute is written again. That is often the value it
+ * already has, which `setAttribute` would not send.
+ *
+ * Not the DOM's rule, which goes back to the attribute: Svelte writes a
+ * control's current state (`value={x}`, `checked={x}`) as that attribute
+ * here, so the attribute is no default.
+ * @param {BlitzNode} node
+ */
+export function restore(node) {
+	const before = before_edits.get(node);
+	if (before === undefined) return false;
+	before_edits.delete(node);
+	const attrs = (node.attrs ??= new Map());
+	const name = is_box(node) ? 'checked' : 'value';
+	[node.value, node.checked] = before;
+	const text = name === 'checked' ? (attrs.get(name) ?? '') : String(before[0] ?? '');
+	// Whether the attribute is there afterwards: for a ticked box, and for
+	// text unless there was no attribute and there is no text.
+	const stays = name === 'checked' ? before[1] === true : attrs.has(name) || text !== '';
+	if (stays) attrs.set(name, text);
+	else attrs.delete(name);
+	if (node.node_id !== 0) {
+		ops.push(OP.SET_ATTR, node.node_id, str(name), str(text));
+		if (!stays) ops.push(OP.REMOVE_ATTR, node.node_id, str(name));
+	}
+	return true;
+}
+
+/** A node's text: its own, or its descendants' in order. @param {BlitzNode} node @returns {string} */
+export function text_of(node) {
+	if (node.kind === TEXT) return node.data;
+	let text = '';
+	for (let child = node.first; child !== null; child = child.next) text += child.kind === COMMENT ? '' : text_of(child);
+	return text;
 }
 
 /**
@@ -644,6 +738,8 @@ export function deliver(target, event) {
 		if (!event.bubbles) break;
 	}
 
+	if (!event.defaultPrevented && host_hooks.acted !== null) host_hooks.acted(target, event);
+
 	return (
 		(event.defaultPrevented ? DISPATCH_PREVENT_DEFAULT : 0) |
 		(event.__stopped ? DISPATCH_STOP_PROPAGATION : 0)
@@ -672,7 +768,7 @@ const renderer = createRenderer({
 
 	createElement(name) {
 		const node = create_node(ELEMENT);
-		node.name = name;
+		node.tag = name;
 		const entry = has_weak_refs ? new WeakRef(node) : node;
 		elements.set(node.node_id, entry);
 		if (by_tag !== null) index_tag(node, entry);
@@ -695,7 +791,7 @@ const renderer = createRenderer({
 	},
 
 	getNodeType(node) {
-		return node.type;
+		return node.kind;
 	},
 
 	getText(node) {
@@ -725,6 +821,8 @@ const renderer = createRenderer({
 		}
 		if (name === 'value') element.value = value;
 		else if (name === 'checked') element.checked = true;
+		// A checkbox or a radio button without a `value` has "on", as in a browser.
+		else if (name === 'type' && element.value === undefined && (normalized === 'checkbox' || normalized === 'radio')) element.value = 'on';
 
 		const attrs = (element.attrs ??= new Map());
 		if (attrs.get(name) === normalized) return;
@@ -755,7 +853,7 @@ const renderer = createRenderer({
 	},
 
 	insert(parent, node, anchor) {
-		if (node.type === FRAGMENT) {
+		if (node.kind === FRAGMENT) {
 			// Inserting a fragment inserts its children and leaves it empty.
 			let child = node.first;
 			while (child !== null) {
