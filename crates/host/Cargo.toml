@@ -1,6 +1,6 @@
 [package]
 name = "sepal"
-version = "0.3.0-alpha.0"
+version = "0.3.0-alpha.1"
 edition = "2024"
 # The newest any dependency asks for: oo7, the keychain on Linux. The
 # `sepal` command checks for the same release before it builds a `native/`

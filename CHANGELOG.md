@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-alpha.1 (2 Dec 2026)
 
 ### An app's host takes `sepal` from crates.io
 
