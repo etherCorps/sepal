@@ -120,5 +120,65 @@ def main(sessions, notes=''):
         print(notes)
 
 
+NOTES = """## Notes
+
+### What the blur costs (scenarios 12, 8 and 9)
+
+- **Blur off is main:** with `SEPAL_BACKDROP=0` the branch's host draws as main's to
+  within the runs' spread, in every scenario: the switch turns all of it off.
+- **The New issue dialog, opened and closed ten times (12):** GPU 649 -> 932 ms
+  (+44%), CPU 2,201 -> 2,584 ms (+17%), frames the same. HANDOVER predicted 950-1,000
+  ms. The peak footprint 358 -> 434 MB (+76; predicted about 425); after the dialog
+  closes the kept textures are gone, and graphics memory is 11 MB over main's.
+- **Typing the title in the open dialog (8):** GPU 53 -> 85 ms, CPU 236 -> 287 ms,
+  over 1.4 s that include opening the dialog: typing is painted after the overlay and
+  blurs nothing again, so the difference is the first full blur. With the dialog
+  open, graphics memory is 88 MB over main's.
+- **Scrolling the whole list under the frosted header (9):** GPU 647 -> 1,300 ms
+  (2.0x), CPU 3,573 -> 4,514 ms (+26%), the same frames. Every scroll frame draws
+  what is under the header again and blurs it (sigma 16, three downscales). Graphics
+  memory +33 MB, peak +38 MB.
+- **Memory is about 2.7x the kept textures.** A full-window overlay's two textures are
+  32 MB at 2400x1600 (beneath 2400x1600, blurred 2480x1680); the header's 5.2 MB
+  (2144x272 and 2088x352). Measured with the dialog open: +88 MB; with the header:
+  +33 MB. Not broken down here. A likely part is vello_gpu's own layer textures
+  for the blur's filter layer (its input at the blurred texture's size, and its
+  downscaled copies), which it keeps from frame to frame.
+
+### Live resize (scenarios 13-15)
+
+- **The flicker is the window and its content a frame apart.** In a corner drag
+  (scenario 13) 25-50% of the frames are not the frame of the window's size, on
+  screen 1.1-2.2 s of the 4.1 s drag. Nearly all show the frame of the next size,
+  scaled to the window's current size (`stretched`, `ahead`): the app presents the
+  frame for the size the window is about to have before the window has it, and the
+  window server scales it to fit. Each such frame is about 0.4% too large or small (a
+  step of 4 x 3 pt), so text and lines wobble by a pixel or two while the corner moves. A few show the next
+  size's frame unscaled (`wrong_size`): shrinking, a white strip 4 x 3 pt wide is left
+  at the right and bottom edges (the window's background); growing, the edge is cut.
+  A handful show the previous size's frame scaled (`behind`). No frame is blank or
+  transparent. The same sizes give the same verdicts in each of the three cycles.
+- **Not the blur's, and not new:** main, 0.3.0-alpha.1 and the branch with the blur on
+  or off are alike in every scenario; the spread between runs (25-50% in one build) is
+  larger than any difference between builds. Each build's third run is its lowest.
+- **`other`** frames (4-7% in scenario 13) are closest to a neighbouring size scaled,
+  1.5-3% off: most likely frames drawn for sizes the window passed through but never
+  settled at, which have no reference.
+- **With the dialog open (14), 85% of frames differ**, in every build. On top of the
+  same stretched frames, the dialog slides after each change of size: it has
+  `top-[14vh]` and `duration-100`, which leaves `transition-property: all`, so each
+  change of the window's height starts a 100 ms transition of `top`. The pixels that
+  differ are the dialog's box (about x 305-860, y 140-570 pt). The settled references,
+  held 300 ms, show it where the transition ends. That is the app's CSS, not the
+  flicker; whether Chrome transitions a `vh` length when the viewport changes was not
+  checked.
+- **With the list scrolled under the frosted header (15)** 17-28% of frames differ,
+  the same kinds.
+- **The blur costs during a resize:** with the dialog open GPU 323-336 -> 947 ms and a
+  peak 85 MB higher; with the frosted header GPU 248-299 -> 740 ms. `set_size` lets
+  the kept textures go, so every frame of a live resize makes them again and blurs in
+  full.
+"""
+
 if __name__ == '__main__':
-    main(sys.argv[1:] or ['backdrop-1'])
+    main(sys.argv[1:] or ['backdrop-perf-1', 'backdrop-perf-f1', 'backdrop-resize-1', 'backdrop-resize-f1'], NOTES)

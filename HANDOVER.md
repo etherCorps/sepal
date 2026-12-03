@@ -14,11 +14,23 @@ Approach X below, in four steps, each stopped for Shivam's look:
 2. Re-blurring only what changed.
 3. Drawn in the window: textures the size of each layer grown by the reach,
    every eligible layer, damage grown by the reach, `SEPAL_BACKDROP=0`.
-4. Next: scenario 12 before and after, typing in the open dialog, and
-   scrolling the issue list under a frosted header (added to the bench
-   Tracker for the measurement only), each with memory.
+4. Measured (`compare/results/backdrop-filter.md`): scenario 12 before and
+   after, typing in the open dialog, scrolling the issue list under a frosted
+   header (`compare/harness/frosted-header.patch`, bench only), and a live
+   resize, each with memory.
 
-Steps 1-3 are done (anyrender_vello_hybrid change 14, its `PATCH.md`).
+All four are done (anyrender_vello_hybrid change 14, its `PATCH.md`). Open,
+for Shivam: graphics memory with a blur is about 2.7x the kept textures
+(not broken down), and a live resize makes the textures again on every
+frame (`set_size` lets them go).
+
+**Live resize flickers, in every build since 0.3.0-alpha.1 at least**
+(scenarios 13-15 in `compare/harness/run.mjs`, judged frame by frame by
+`compare/harness/resize_frames.swift`): 25-50% of a corner drag's frames
+show the next size's frame scaled to the window's current size. The app
+presents the frame for the size the window is about to have before the
+window has it. Next, after #38, on a branch of its own: find the cause, report
+before fixing, then fix and record again (Shivam, 3 Dec).
 
 ## The dialog's filter layers: sized, fixed, and backdrop-filter scoped (3 Dec 2026)
 

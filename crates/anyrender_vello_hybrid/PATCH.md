@@ -339,6 +339,17 @@ not at all from a box 90 px away or painted after the card. GPU tests say
 lavapipe or WARP (`Offscreen::for_tests`), where tolerances measured here
 need not hold.
 
+Measured on the Tracker (`compare/results/backdrop-filter.md`, compare
+harness, interleaved, 3 runs; `SEPAL_BACKDROP=0` on the same binary draws as
+main to within the spread): the New issue dialog opened and closed ten times
+649 -> 932 ms of GPU, CPU +17%, peak footprint 358 -> 434 MB; scrolling the
+whole list under a frosted 92 px header 647 -> 1,300 ms of GPU, CPU +26%;
+typing in the open dialog blurs nothing again. With the dialog open, graphics
+memory is 88 MB over main's, against 32 MB of kept textures: not broken down
+yet. A live resize lets the textures go on every `set_size`, so each of its
+frames makes them again and blurs in full: with the dialog open 330 -> 947 ms
+of GPU over a 4 s drag.
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
