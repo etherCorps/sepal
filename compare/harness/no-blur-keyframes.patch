@@ -1,0 +1,46 @@
+Sizing run blur-1 only. Not applied; never commit it applied.
+
+tw-animate-css's `enter` and `exit` keyframes without their
+`filter: blur(var(--tw-enter-blur, 0))` line, so the New issue dialog's
+overlay and content are no filter layers while they animate. Build the
+Tracker with it for the `after` column of session blur-1
+(compare/results/make_blur_report.py):
+
+    git apply compare/harness/no-blur-keyframes.patch
+    VITE_BENCH=1 pnpm --filter tracker build
+    git apply -R compare/harness/no-blur-keyframes.patch
+
+and bundle that dist as in compare/harness/gpu-probe.patch's header.
+
+diff --git a/examples/tracker/src/app.css b/examples/tracker/src/app.css
+index 0e63590..81e84b9 100644
+--- a/examples/tracker/src/app.css
++++ b/examples/tracker/src/app.css
+@@ -176,3 +176,27 @@
+  * Select opened inside a Dialog (z-50) draws behind it.
+  */
+ [data-bits-floating-content-wrapper] { z-index: 50; }
++
++/*
++ * Sizing run only (compare/harness/no-blur-keyframes.patch, never committed
++ * applied): tw-animate-css's enter and exit without their filter line, to
++ * measure what the blur(0) filter layers cost while the dialog animates.
++ */
++@theme inline {
++	@keyframes enter {
++		from {
++			opacity: var(--tw-enter-opacity, 1);
++			transform: translate3d(var(--tw-enter-translate-x, 0), var(--tw-enter-translate-y, 0), 0)
++				scale3d(var(--tw-enter-scale, 1), var(--tw-enter-scale, 1), var(--tw-enter-scale, 1))
++				rotate(var(--tw-enter-rotate, 0));
++		}
++	}
++	@keyframes exit {
++		to {
++			opacity: var(--tw-exit-opacity, 1);
++			transform: translate3d(var(--tw-exit-translate-x, 0), var(--tw-exit-translate-y, 0), 0)
++				scale3d(var(--tw-exit-scale, 1), var(--tw-exit-scale, 1), var(--tw-exit-scale, 1))
++				rotate(var(--tw-exit-rotate, 0));
++		}
++	}
++}

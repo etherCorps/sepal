@@ -7,14 +7,8 @@ use blitz_traits::shell::{ColorScheme, Viewport};
 
 use crate::SvelteDocument;
 
-/// Lay the document out at `width` x `height` CSS pixels and rasterise it.
-/// Returns RGBA8 pixels plus the physical size.
-pub fn render_rgba(
-    doc: &mut SvelteDocument,
-    width: u32,
-    height: u32,
-    scale: f32,
-) -> (Vec<u8>, u32, u32) {
+/// Lay the document out at `width` x `height` CSS pixels; its physical size.
+fn lay_out(doc: &mut SvelteDocument, width: u32, height: u32, scale: f32) -> (u32, u32) {
     let physical_width = (width as f32 * scale).round() as u32;
     let physical_height = (height as f32 * scale).round() as u32;
 
@@ -29,6 +23,35 @@ pub fn render_rgba(
     if doc.after_layout() {
         doc.resolve_layout();
     }
+    (physical_width, physical_height)
+}
+
+/// The drawing commands of one frame, as the window's renderer records them
+/// before drawing (anyrender's recording, which damage tracking compares).
+pub fn record(doc: &mut SvelteDocument, width: u32, height: u32, scale: f32) -> anyrender::Scene {
+    let (physical_width, physical_height) = lay_out(doc, width, height, scale);
+    let mut scene = anyrender::Scene::new();
+    blitz_paint::paint_scene(
+        &mut scene,
+        &mut doc.base_mut(),
+        scale as f64,
+        physical_width,
+        physical_height,
+        0,
+        0,
+    );
+    scene
+}
+
+/// Lay the document out at `width` x `height` CSS pixels and rasterise it.
+/// Returns RGBA8 pixels plus the physical size.
+pub fn render_rgba(
+    doc: &mut SvelteDocument,
+    width: u32,
+    height: u32,
+    scale: f32,
+) -> (Vec<u8>, u32, u32) {
+    let (physical_width, physical_height) = lay_out(doc, width, height, scale);
     let mut base = doc.base_mut();
     let base = &mut *base;
 

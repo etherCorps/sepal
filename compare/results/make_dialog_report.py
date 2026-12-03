@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 RESULTS = Path(__file__).parent
-SESSION = sys.argv[1] if len(sys.argv) > 1 else 'dialog-1'
+SESSION = sys.argv[1] if len(sys.argv) > 1 else 'dialog-1'  # make_blur_report.py imports this module
 COLS = [('before', 'blitz'), ('after', 'blitzb')]
 # The window: 1200 x 800 CSS px on a 2x display, in the device pixels the damage is given in.
 WINDOW_PX = 2400 * 1600
@@ -215,67 +215,32 @@ def labels(kind, lo, hi):
 cpu = lambda r: r['usage']['cpu_ns'] / 1e6
 gpu_driver = lambda r: r['gpu_ns'] / 1e6
 
-print(__doc__.split('\n\n')[0].strip('"'), '\n')
-print(f'Session `{SESSION}`, interleaved, 1 warm-up and 3 runs per build. M4 Pro, 5K display at 75 Hz.\n')
-
-print('### The whole span (scenario 12)\n')
-table([
-    ('frames per second, 200 ms after opening', fps_after('open'), 0),
-    ('frames per second, 200 ms after Escape', fps_after('escape'), 0),
-    ('frames presented', presented, 0),
-    ('redraws asked for', lambda r: r.get('trace_redraws'), 0),
-    ('CPU time, ms', cpu, 0),
-    ('GPU time, ms (driver)', gpu_driver, 1),
-    ('GPU time, ms (probe: command buffers)', gpu_total_probe, 1),
-    ('span, s', lambda r: r['measured']['seconds'], 2),
-])
-
-print('### By piece of each cycle (they add up)\n')
-print('Per open-close cycle: the mean of the ten in a run, then the median of the runs.\n')
-for kind, lo, hi, title in SEGMENTS:
-    print(f'**{title}**\n')
-    table([
-        ('frames presented', by(kind, lo, hi, 0), 1),
-        ('frames with nothing to present', by(kind, lo, hi, 1), 1),
-        ('GPU time, ms', by(kind, lo, hi, 2), 2),
-        ('share of the window repainted, per frame presented, %', by(kind, lo, hi, 3, 100), 1),
-    ])
-
-print('### The phases asked about (they overlap)\n')
-for kind, lo, hi, title in PHASES:
-    print(f'**{title}**\n')
-    table([
-        ('frames presented', by(kind, lo, hi, 0), 1),
-        ('GPU time, ms', by(kind, lo, hi, 2), 2),
-        ('share of the window repainted, per frame presented, %', by(kind, lo, hi, 3, 100), 1),
-    ])
-
-print('### Where a frame\'s GPU time goes\n')
-print('Command buffers by label, per frame presented: how many, and their share of the busy time in µs.\n')
-for kind, lo, hi, title in [SEGMENTS[0], SEGMENTS[1], SEGMENTS[4], SEGMENTS[5]]:
-    print(f'**{title}**\n')
-    print('| label | ' + ' | '.join(f'{c}: buffers | {c}: µs' for c, _ in COLS) + ' |')
-    print('|---|' + '---:|---:|' * len(COLS))
-    data = {b: labels(kind, lo, hi)(b) for _, b in COLS}
-    names = sorted({l for per, _ in data.values() for l in per}, key=lambda l: -max(data[b][0].get(l, (0, 0))[1] for _, b in COLS))
-    totals = []
-    for name in names:
+def label_tables(segments):
+    """Per segment: command buffers by label per frame presented, and their share of the busy time."""
+    for kind, lo, hi, title in segments:
+        print(f'**{title}**\n')
+        print('| label | ' + ' | '.join(f'{c}: buffers | {c}: µs' for c, _ in COLS) + ' |')
+        print('|---|' + '---:|---:|' * len(COLS))
+        data = {b: labels(kind, lo, hi)(b) for _, b in COLS}
+        names = sorted({l for per, _ in data.values() for l in per}, key=lambda l: -max(data[b][0].get(l, (0, 0))[1] for _, b in COLS))
+        for name in names:
+            cells = []
+            for _, b in COLS:
+                per, shown = data[b]
+                n, ms = per.get(name, (0, 0.0))
+                cells.append(f'{n / shown:.2f}' if shown else 'n/a')
+                cells.append(f'{ms / shown * 1000:.0f}' if shown else 'n/a')
+            print(f'| {name or "(no label)"} | ' + ' | '.join(cells) + ' |')
         cells = []
         for _, b in COLS:
             per, shown = data[b]
-            n, ms = per.get(name, (0, 0.0))
-            cells.append(f'{n / shown:.2f}' if shown else 'n/a')
-            cells.append(f'{ms / shown * 1000:.0f}' if shown else 'n/a')
-        print(f'| {name or "(no label)"} | ' + ' | '.join(cells) + ' |')
-    cells = []
-    for _, b in COLS:
-        per, shown = data[b]
-        cells.append(f'{sum(n for n, _ in per.values()) / shown:.2f}' if shown else 'n/a')
-        cells.append(f'{sum(ms for _, ms in per.values()) / shown * 1000:.0f}' if shown else 'n/a')
-    print('| all | ' + ' | '.join(cells) + ' |')
-    print()
+            cells.append(f'{sum(n for n, _ in per.values()) / shown:.2f}' if shown else 'n/a')
+            cells.append(f'{sum(ms for _, ms in per.values()) / shown * 1000:.0f}' if shown else 'n/a')
+        print('| all | ' + ' | '.join(cells) + ' |')
+        print()
 
-print('''### Notes
+
+NOTES = '''### Notes
 
 - **The spurious transitions are gone.** From 107 to 207 ms after opening, the
   build before drew 7.7 frames a cycle with 44 ms of GPU time, all full
@@ -323,4 +288,51 @@ print('''### Notes
 - **Frames a second after opening** fall from 76 to 64 because the 200 ms
   holds 100 ms of nothing to draw now. **Small and not explained:** the after
   build draws 8.6 frames in the first 107 ms after opening, against 8.1.
-''')
+'''
+
+
+def main():
+    print(__doc__.split('\n\n')[0].strip('"'), '\n')
+    print(f'Session `{SESSION}`, interleaved, 1 warm-up and 3 runs per build. M4 Pro, 5K display at 75 Hz.\n')
+
+    print('### The whole span (scenario 12)\n')
+    table([
+        ('frames per second, 200 ms after opening', fps_after('open'), 0),
+        ('frames per second, 200 ms after Escape', fps_after('escape'), 0),
+        ('frames presented', presented, 0),
+        ('redraws asked for', lambda r: r.get('trace_redraws'), 0),
+        ('CPU time, ms', cpu, 0),
+        ('GPU time, ms (driver)', gpu_driver, 1),
+        ('GPU time, ms (probe: command buffers)', gpu_total_probe, 1),
+        ('span, s', lambda r: r['measured']['seconds'], 2),
+    ])
+
+    print('### By piece of each cycle (they add up)\n')
+    print('Per open-close cycle: the mean of the ten in a run, then the median of the runs.\n')
+    for kind, lo, hi, title in SEGMENTS:
+        print(f'**{title}**\n')
+        table([
+            ('frames presented', by(kind, lo, hi, 0), 1),
+            ('frames with nothing to present', by(kind, lo, hi, 1), 1),
+            ('GPU time, ms', by(kind, lo, hi, 2), 2),
+            ('share of the window repainted, per frame presented, %', by(kind, lo, hi, 3, 100), 1),
+        ])
+
+    print('### The phases asked about (they overlap)\n')
+    for kind, lo, hi, title in PHASES:
+        print(f'**{title}**\n')
+        table([
+            ('frames presented', by(kind, lo, hi, 0), 1),
+            ('GPU time, ms', by(kind, lo, hi, 2), 2),
+            ('share of the window repainted, per frame presented, %', by(kind, lo, hi, 3, 100), 1),
+        ])
+
+    print('### Where a frame\'s GPU time goes\n')
+    print('Command buffers by label, per frame presented: how many, and their share of the busy time in µs.\n')
+    label_tables([SEGMENTS[0], SEGMENTS[1], SEGMENTS[4], SEGMENTS[5]])
+
+    print(NOTES)
+
+
+if __name__ == '__main__':
+    main()

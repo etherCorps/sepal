@@ -6,14 +6,21 @@
 //! dialog-draws-too-long: the New issue dialog drew for 100 ms more after
 //! each open.
 //!
+//! A filter that draws nothing (`blur(0)`, which tw-animate-css's `enter`
+//! and `exit` leave on whatever they animate) makes no filter layer in the
+//! window's renderer, though the element keeps its stacking context
+//! (anyrender_vello_hybrid patch 13, its PATCH.md).
+//!
 //! Uses the shadcn example's bundle for its DOM layer, with a stylesheet of
 //! its own. Build the bundle first: `pnpm run build` in the repository root.
 
 use std::path::Path;
 
+use anyrender::recording::RenderCommand;
+use anyrender_vello_hybrid::draws_filter;
 use blitz_dom::NodeId;
 use sepal::SvelteDocument;
-use sepal::screenshot::render_rgba;
+use sepal::screenshot::{record, render_rgba};
 
 const SHADCN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/shadcn/dist");
 
@@ -30,14 +37,34 @@ const CSS: &str = "
     #box.forwards { animation: to-half .1s linear forwards }
     #box.both { animation: to-half .1s linear both }
     #box.dim { opacity: .4 }
+    #box.enter { animation: enter .1s linear }
+    #box.blur-in { animation: blur-in .1s linear }
+    #box.still { filter: blur(0) }
+    .fade { --tw-enter-opacity: 0; --tw-enter-scale: .95 }
+    .under { position: relative; z-index: -1; width: 20px; height: 20px; background: rgb(255, 0, 0) }
     @keyframes from-only { from { opacity: 0; transform: scale(.5); filter: blur(4px) } }
     @keyframes from-to { from { opacity: .2; transform: scale(.5) } to { opacity: 1; transform: none } }
     @keyframes to-half { to { opacity: .5 } }
+    @keyframes enter {
+        from {
+            opacity: var(--tw-enter-opacity, 1);
+            transform: scale3d(var(--tw-enter-scale, 1), var(--tw-enter-scale, 1), var(--tw-enter-scale, 1));
+            filter: blur(var(--tw-enter-blur, 0));
+        }
+    }
+    @keyframes blur-in { from { filter: blur(8px) } }
 ";
 
 /// A `#box` with `class`, whose animation starts with the next style pass.
 /// `then` runs in a timer when the animation ends, in the pass that ends it.
 fn start(class: &str, then: &str) -> (SvelteDocument, NodeId) {
+    let (doc, node) = page(class, then);
+    assert!(running(&doc, node), "the animation started");
+    (doc, node)
+}
+
+/// A `#box` with `class`; `then` runs in a timer 100 ms on.
+fn page(class: &str, then: &str) -> (SvelteDocument, NodeId) {
     let mut doc = SvelteDocument::with_css(Path::new(SHADCN), CSS)
         .expect("run `pnpm run build` in the repository root first");
     doc.layout(200, 200);
@@ -57,7 +84,6 @@ fn start(class: &str, then: &str) -> (SvelteDocument, NodeId) {
     doc.settle();
     doc.resolve();
     let node = doc.query("#box").unwrap();
-    assert!(running(&doc, node), "the animation started");
     (doc, node)
 }
 
@@ -93,10 +119,31 @@ fn corner(doc: &mut SvelteDocument) -> (u8, u8, u8) {
 /// 100 ms is the eighth frame: nothing may run after it.
 const LAST: usize = 8;
 
+/// In the frame drawn now: the layers that have a filter, and how many of
+/// those filters draw anything, which is what makes the window's renderer
+/// draw a filter layer and run its filter passes.
+fn filter_layers(doc: &mut SvelteDocument) -> (usize, usize) {
+    let frame = record(doc, 200, 200, 1.0);
+    let filters: Vec<_> = frame
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            RenderCommand::PushLayer(layer) => layer.filter.clone(),
+            _ => None,
+        })
+        .collect();
+    let drawn = filters.iter().filter(|filter| draws_filter(filter)).count();
+    (filters.len(), drawn)
+}
+
 #[test]
 fn an_animation_from_its_first_keyframe_ends_without_a_transition() {
     let (mut doc, node) = start("from-only", "");
-    assert_ne!(corner(&mut doc), (0, 0, 255), "scaled and faded while it runs");
+    assert_ne!(
+        corner(&mut doc),
+        (0, 0, 255),
+        "scaled and faded while it runs"
+    );
     assert_eq!(frames_until_still(&mut doc, node), LAST);
     assert!(!doc.base().is_animating());
     assert_eq!(opacity(&doc, node), 1.0);
@@ -145,4 +192,86 @@ fn a_change_in_the_pass_an_animation_ends_still_transitions() {
     let frames = frames_until_still(&mut doc, node);
     assert!((7..=9).contains(&frames), "a 100 ms transition: {frames}");
     assert_eq!(opacity(&doc, node), 0.4);
+}
+
+/// The colour the window's renderer draws at the box's corner, as
+/// `corner` does on the CPU, or `None` without a GPU. The CPU renderer
+/// draws no filters at all, so a blur can only be seen here.
+fn gpu_corner(doc: &mut SvelteDocument) -> Option<(u8, u8, u8)> {
+    let drawn = anyrender_vello_hybrid::render_to_rgba(200, 200, |painter| {
+        blitz_paint::paint_scene(painter, &mut doc.base_mut(), 1.0, 200, 200, 0, 0)
+    });
+    match drawn {
+        Ok(pixels) => {
+            let at = (2 * 200 + 2) * 4;
+            Some((pixels[at], pixels[at + 1], pixels[at + 2]))
+        }
+        Err(error) => {
+            eprintln!("skipped, no GPU ({error})");
+            None
+        }
+    }
+}
+
+/// tw-animate-css's `enter` writes `filter: blur(var(--tw-enter-blur, 0))`.
+/// The box animates as a layer with a filter, as before, but the filter
+/// draws nothing, so the window's renderer makes it no filter layer. (At
+/// opacity 0, its first frame, the box is not drawn at all.)
+#[test]
+fn an_enter_animation_draws_no_filter_pass() {
+    let (mut doc, node) = start("enter fade", "");
+    let mut frames = 0;
+    while running(&doc, node) {
+        let visible = (frames > 0) as usize;
+        assert_eq!(filter_layers(&mut doc), (visible, 0), "frame {frames}");
+        doc.wait(FRAME);
+        frames += 1;
+    }
+    assert_eq!(frames, LAST);
+    assert_eq!(filter_layers(&mut doc), (0, 0));
+}
+
+/// A blur that animates to 0 is drawn in every frame until it ends: its
+/// last frame before the end, at 93 ms, still blurs by about half a pixel.
+#[test]
+fn a_blur_in_animation_blurs_while_its_radius_is_above_0() {
+    let (mut doc, node) = start("blur-in", "");
+    if let Some(colour) = gpu_corner(&mut doc) {
+        assert_ne!(colour, (0, 0, 255), "blurred at the start");
+    }
+    let mut frames = 0;
+    while running(&doc, node) {
+        assert_eq!(filter_layers(&mut doc), (1, 1), "frame {frames}");
+        doc.wait(FRAME);
+        frames += 1;
+    }
+    assert_eq!(frames, LAST);
+    assert_eq!(filter_layers(&mut doc), (0, 0));
+    if let Some(colour) = gpu_corner(&mut doc) {
+        assert_eq!(colour, (0, 0, 255), "sharp once it ends");
+    }
+}
+
+/// `filter: blur(0)` draws nothing, and the element still makes a stacking
+/// context, as with any filter: a child with `z-index: -1` paints over the
+/// box's background, not under it. Checked on the CPU, and with the window's
+/// renderer when there is a GPU.
+#[test]
+fn a_filter_that_draws_nothing_still_makes_a_stacking_context() {
+    let under = "document.getElementById('box').appendChild(Object.assign(document.createElement('div'), { className: 'under' }))";
+    for (class, colour) in [("still", (255, 0, 0)), ("", (0, 0, 255))] {
+        let (mut doc, _) = page(class, "");
+        doc.js().eval_string(&format!("{under}; ''")).unwrap();
+        doc.settle();
+        doc.resolve();
+        assert_eq!(
+            filter_layers(&mut doc),
+            ((class == "still") as usize, 0),
+            "{class:?}"
+        );
+        assert_eq!(corner(&mut doc), colour, "{class:?}, on the CPU");
+        if let Some(drawn) = gpu_corner(&mut doc) {
+            assert_eq!(drawn, colour, "{class:?}, on the GPU");
+        }
+    }
 }

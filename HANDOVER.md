@@ -7,6 +7,169 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## The dialog's filter layers: sized, fixed, and backdrop-filter scoped (3 Dec 2026)
+
+Branch `blur-sizing`, PR #37: a sizing run, then the fix Shivam asked for
+after it (anyrender_vello_hybrid change 13: a filter that draws nothing,
+such as `blur(0)`, makes no filter layer), and a scope for backdrop-filter.
+**Next: backdrop-filter by approach X** (below). **Parked (Shivam, 3 Dec):**
+the damage rule behind one full repaint per close (a clip layer's push and
+pop count as damage over its whole clip; "The dialog that kept drawing").
+
+**Sizing run** (`compare/results/blur-sizing.md`, session `blur-1`):
+
+- **Setup:** one host for both builds (main with the GPU probe). The "after"
+  Tracker has tw-animate-css's `enter` and `exit` keyframes without their
+  `filter: blur(var(--tw-enter-blur, 0))` line
+  (`compare/harness/no-blur-keyframes.patch`, not applied).
+- **GPU time per animation frame:** 5.60 (4.69-5.69) -> 3.58 (2.92-3.74) ms
+  on opening, 5.37 (4.45-5.59) -> 3.54 (2.92-3.56) on Escape. The ranges do
+  not overlap.
+- **Command buffers per frame:** 18.3 -> 13.0. All 3.6 filter passes go, and
+  1.8 clears with them.
+- **Cost:** 0.51-0.56 ms per filter pass, its clears and uploads included.
+- **Scenario totals:** GPU 949 -> 687 ms; peak footprint 395 -> 360 MB.
+- **The fix:** change 13 drops an identity filter before it makes a layer.
+  Measured against main (`compare/results/identity-filters.md`, session
+  `identity-1`): a dialog animation frame 5.0 -> 2.9-3.0 ms of GPU (ranges
+  apart), scenario 12 960 -> 676 ms, peak footprint 395 -> 359 MB.
+
+**Backdrop-filter, scoped (no code):**
+
+- **Upstream.** Nobody draws it in the sparse-strips renderers: not vello
+  0.4.0, not vello main on 3 Dec, not anyrender 0.15.1, not
+  anyrender_vello_hybrid 0.11.0 (the newest).
+  - linebender/vello#1491 ("Features for Blitz") has "Backdrop filters"
+    unchecked.
+  - Blitz draws them only with its Skia backend (DioxusLabs/blitz#901 is a
+    clipping bug there).
+  - There is nothing to backport.
+- **Where it goes today.** `VelloHybridScenePainter::push_layer`
+  (`crates/anyrender_vello_hybrid/src/scene.rs`) takes `_backdrop_filter`
+  and passes on only `filter`. vello_common 0.3.0's `push_layer` has no
+  parameter for one. blitz-paint already hands it down.
+- **Two ways to build it:**
+  - **X, composition in `anyrender_vello_hybrid` only.** Draw the commands
+    painted before the backdrop layer into a kept texture of their own. At
+    the layer, draw that texture as an image inside a blur filter layer
+    clipped to the layer's shape, then the layer's content.
+    - Uses what vello_gpu already has: blur filter layers, external-texture
+      images, rendering into a texture.
+    - One patched crate. About 5-8 days.
+    - First version: backdrop layers whose ancestors are only clips (the
+      page's overlays). Others draw unblurred, as today.
+  - **Y, a backdrop layer kind in vello itself.** A layer whose input is its
+    parent's content so far.
+    - Three patched crates: vello_common, newly vendored (a sixth patched
+      crate, with its marker and patch lines), vello_gpu's scheduler, and
+      `anyrender_vello_hybrid`.
+    - About 3-4 weeks; the scheduler is the unknown. Better done upstream.
+  - **Either way, tests:** CPU screenshots (`anyrender_vello_cpu`, from
+    crates.io) would not draw it, so pixel checks need the GPU (local only).
+- **What `BACKDROP_FILTERS_DRAWN` turns back on:**
+  - **Damage:** `is_filter_layer` makes the overlay a filter layer. Any
+    change touching it grows to the whole layer, which for `fixed inset-0`
+    is the window: every frame while the dialog is open becomes a full
+    repaint. That includes changes painted above the overlay (typing in the
+    dialog), which cannot change its backdrop.
+  - **Grouping:** `grouping_only` stops drawing the overlay as a clip, so it
+    becomes a layer for as long as the dialog is open.
+  - **Layer texture:** the overlay holds a window-sized layer texture
+    (15.4 MB at 2400 x 1600) while the dialog is open.
+- **The two design aims:**
+  - **Damage grows by the blur's reach (about 24 device px for
+    `backdrop-blur-xs`), not to the whole layer, and only for changes
+    painted before the layer.**
+    - Feasible with X: the kept texture underneath is complete, so the
+      blur's input for the region and its reach is there.
+    - With Y, a partial frame draws only the region, which is short of the
+      input at its edges. It would need rendering confined to a sub-rect
+      (vello#1737, open).
+  - **No blur pass when nothing underneath changed.**
+    - Feasible with X: the kept texture underneath has its own diff. When
+      that is empty, a kept blurred texture is drawn as an image, at the
+      cost of 15.4 MB more.
+    - Not with Y, which renders every frame from scratch.
+- **Prediction for scenario 12 with `backdrop-blur-xs` drawn.**
+  - Per frame that blurs:
+    - `blur(4px)` is σ = 8 device px: 6 passes, plus a copy of what is
+      underneath (counted as one more pass).
+    - At the measured cost per pass, that is 3.6-3.9 ms. It is likely high:
+      four of the six passes run at 1/4 or 1/16 of the area.
+  - Per cycle on main, 21.2 frames have the overlay up: 16.8 animation
+    frames and 4.4 that repaint the button's strip.
+  - GPU for the scenario, 949 ms today:
+
+    | Case | GPU, ms | Change |
+    |---|---|---|
+    | Flag on, damage as it is (every overlay frame a full repaint and a blur) | 1,765-1,830 | +86-93% |
+    | Damage by reach | 1,650-1,720 | +74-81% |
+    | Damage by reach, `blur(0)` dropped too | 1,390-1,455 | |
+
+    The no-blur-when-unchanged aim saves almost nothing in this scenario.
+    Something under the overlay changes in nearly every frame: the button's
+    hover fade from the click, its focus ring from Escape. It pays when the
+    dialog stays open and the user types in it.
+  - Memory:
+    - With Y, the overlay's blur regions (about the 35 MB the sizing run
+      measured) would be held for as long as the dialog is open, not 100 ms.
+      Peak 395 -> 410-425 MB, or about 395 MB with `blur(0)` dropped.
+    - With X, add the two kept textures (31 MB): peak about 455 MB, or about
+      425 MB with `blur(0)` dropped.
+
+**Asked after the scope (3 Dec): re-blur only what changed underneath.**
+
+- **Feasible, with a margin.** vello_gpu's blur reads anything outside its
+  input as transparent: 6 px of transparent padding, and the shader ignores
+  `edge_mode` ("currently ignored" in `filter.wesl`). A blur over part of
+  the window is therefore right only where its kernel never reaches that
+  padding.
+  - **The reach** for `backdrop-blur-xs`: σ = 8 device px is two
+    downscales, a 13-tap kernel at 1/4 resolution, and two upscales, about
+    2 + 4 + 24 + 6 + 3 = 39 px.
+  - **A change C underneath** re-blurs the output C + 40 px, from the input
+    C + 80 px, with origins on a multiple of 4 px (2 to the number of
+    downscales) so the downscaled grid is the full blur's. vello places
+    filter layers on 4 px tiles, which covers up to two downscales; a
+    larger blur needs our own alignment.
+  - Inside that output, the result is the full-window blur's: same input,
+    same grid, same 8-bit intermediates, so no seam where it meets the
+    kept pixels. A GPU test should check that, full against partial.
+  - Blur into a scratch texture, then draw its inner part into the kept
+    blurred texture; whether a clip around a vello filter layer also clips
+    its input is not known.
+  - **Window edges:** with edge modes ignored, the blur fades to transparent
+    at the window's edges, where Chrome mirrors the backdrop. With X, the
+    kept texture underneath can be drawn with a reflecting extend past the
+    edge, with no shader change.
+- **The overlay's own opacity** needs no re-blur: the kept blurred texture
+  is drawn under the overlay's colour and the layer's alpha applies.
+- **Scenario 12 does change something underneath** in nearly every overlay
+  frame. The New issue button sits under the overlay: its hover fade runs
+  150 ms from the click (its 512 x 80 strip is the only damage at 107-150
+  ms, with the overlay up), and after Escape its focus ring, then its hover,
+  fade in. So most overlay frames re-blur that strip plus 40 px (about
+  600 x 160 px), not nothing.
+- **Prediction** (GPU from the driver, on top of change 13's 687 ms in
+  `blur-1`). Per cycle:
+  - The opening frame: draw everything underneath once (1.7 ms, a full
+    repaint without filter layers), and blur the whole window once
+    (7 passes, 3.6-3.9 ms).
+  - Each of the other 15.8 animation frames: draw the kept blurred texture
+    as an image (0.2-0.5 ms, not measured), update the strip underneath
+    (0.3 ms), and re-blur the strip (6 small passes and a copy, about
+    0.7 ms, at the 0.1 ms per small command buffer measured in strip
+    frames): 1.2-1.5 ms.
+  - Each of the 4.4 strip frames: 1.0-1.1 ms.
+  - About 29-34 ms per cycle, so scenario 12 comes to **950-1,000 ms**,
+    the same as main before change 13 (949).
+  - For comparison: if nothing changed underneath during the animations,
+    805-855 ms; re-blurring the whole window each time, 1,390-1,455 ms.
+  - Memory: the two kept textures (31 MB) while the dialog is open, plus
+    the first full blur's regions (about 35 MB) until vello_gpu's shrink
+    (its change 1) lets them go. Peak about 425 MB, against 360 MB after
+    change 13.
+
 ## The dialog that kept drawing (3 Dec 2026)
 
 Branch `dialog-draws`, tracker item `dialog-draws-too-long` (session
@@ -755,7 +918,7 @@ always `crates/host`, so the patches always applied.
 
 With per-app builds, the top level is the app's `native/` crate. Without the
 patch lines, it compiles against the stock crates and quietly loses what each
-`PATCH.md` lists: the sixteen changes to `blitz-dom`, the twelve to
+`PATCH.md` lists: the sixteen changes to `blitz-dom`, the thirteen to
 `anyrender_vello_hybrid` (the glyph atlas, damage tracking), the GPU
 memory fixes in `vello_gpu` (two) and `wgpu-hal` (three; without them the
 first blit costs about 80 MB of driver memory), and the Map and Set hash in

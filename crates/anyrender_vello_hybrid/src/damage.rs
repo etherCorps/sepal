@@ -272,7 +272,7 @@ fn grouping_only(commands: &[RenderCommand]) -> Vec<bool> {
                 }
                 out[i] = c.alpha == 1.0
                     && c.blend == normal
-                    && c.filter.is_none()
+                    && !c.filter.as_deref().is_some_and(crate::filters::draws_filter)
                     && !(crate::filters::BACKDROP_FILTERS_DRAWN && c.backdrop_filter.is_some());
                 open.push(i);
             }
@@ -379,15 +379,16 @@ pub(crate) fn unmatched<T: PartialEq>(
     Some((gone, added))
 }
 
-/// A layer with a CSS filter: blitz-paint widens its clip by how far the filter
-/// reaches (blur, drop-shadow offsets), and what it draws anywhere in there can
-/// depend on any command inside it. A backdrop filter counts only when this
+/// A layer with a CSS filter that this renderer draws (`filters::draws_filter`:
+/// not `blur(0)`, which draws nothing): blitz-paint widens its clip by how far
+/// the filter reaches (blur, drop-shadow offsets), and what it draws anywhere in
+/// there can depend on any command inside it. A backdrop filter counts only when this
 /// renderer draws it (`filters::BACKDROP_FILTERS_DRAWN`): until then the layer
 /// draws as if it had none, and a dialog overlay with one made every change
 /// while the dialog was open a full repaint.
 fn is_filter_layer(command: &RenderCommand) -> bool {
     matches!(command, RenderCommand::PushLayer(c)
-        if c.filter.is_some()
+        if c.filter.as_deref().is_some_and(crate::filters::draws_filter)
             || (crate::filters::BACKDROP_FILTERS_DRAWN && c.backdrop_filter.is_some()))
 }
 
@@ -494,6 +495,41 @@ mod tests {
         v
     }
 
+    /// A layer whose filter draws nothing (`blur(0)`, as tw-animate-css's
+    /// keyframes leave on whatever they animate) is not a filter layer: a
+    /// change inside it repaints its own box, not the layer, and the layer is
+    /// drawn as a clip when it only groups. A blur of any radius above 0 is.
+    #[test]
+    fn a_filter_that_draws_nothing_makes_no_filter_layer() {
+        use anyrender::PaintScene;
+        use anyrender::filters::{Filter, FilterEffect};
+        use kurbo::{Affine, Rect};
+        use peniko::{BlendMode, Color, Fill};
+        use std::sync::Arc;
+
+        let frame = |radius: f32, square: Color| {
+            let mut scene = anyrender::Scene::new();
+            let blur = Arc::new(Filter::linear_list([FilterEffect::blur(radius)].into_iter()));
+            let page = Rect::new(0.0, 0.0, 1024.0, 1024.0);
+            scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(255, 255, 255), None, &page);
+            scene.push_layer(Fill::NonZero, BlendMode::default(), 1.0, Affine::IDENTITY, &page, Some(blur), None);
+            scene.fill(Fill::NonZero, Affine::IDENTITY, square, None, &Rect::new(16.0, 16.0, 48.0, 48.0));
+            scene.pop_layer();
+            scene.commands
+        };
+        let (red, blue) = (Color::from_rgb8(220, 40, 40), Color::from_rgb8(40, 80, 220));
+        let damage = |radius: f32| {
+            let mut tracker = super::DamageTracker::default();
+            tracker.update(frame(radius, red), (1024, 1024));
+            tracker.update(frame(radius, blue), (1024, 1024))
+        };
+        // The square's box, grown by a pixel and to whole wide tiles.
+        assert_eq!(damage(0.0), super::Damage::Rect(Rect::new(0.0, 12.0, 256.0, 52.0)));
+        assert_eq!(damage(0.01), super::Damage::Full);
+        assert!(super::grouping_only(&frame(0.0, red))[1]);
+        assert!(!super::grouping_only(&frame(0.01, red))[1]);
+    }
+
     /// A layer that only groups is drawn as a clip (change 11), except where
     /// that would change pixels: a child blended with something other than
     /// normal blends with whatever is beneath, and inside a layer that is only
@@ -527,7 +563,7 @@ mod tests {
         let kept = 1.0 - f32::EPSILON;
         for (name, blend) in [("normal", BlendMode::default()), ("multiply", BlendMode::from(Mix::Multiply))] {
             let (Ok(as_drawn), Ok(as_layer)) = (draw(1.0, blend), draw(kept, blend)) else {
-                eprintln!("no GPU: skipped");
+                eprintln!("skipped, no GPU");
                 return;
             };
             let differ = as_drawn

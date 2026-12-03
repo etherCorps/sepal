@@ -616,7 +616,9 @@ at the size when a change adds crates or features.
   window, layer textures up to the device's limit (a full-window layer on
   a 5K display is over vello_gpu's default 4096), atlas pages of 1024 instead
   of 4096 (64 MB each), and images larger than a page in textures of their own
-  (vello_gpu panics on them), and damage tracking: each frame's drawing
+  (vello_gpu panics on them), no filter layer for a filter that draws
+  nothing (`blur(0)`, which tw-animate-css's keyframes leave on whatever
+  they animate; the element keeps its stacking context), and damage tracking: each frame's drawing
   commands are diffed with the last frame's and only the changed region is
   repainted, over the last frame kept in a texture of its own
   (`SEPAL_DAMAGE=0` turns it off, `SEPAL_TRACE=1` prints each
