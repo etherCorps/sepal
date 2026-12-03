@@ -207,7 +207,7 @@ fn gpu_corner(doc: &mut SvelteDocument) -> Option<(u8, u8, u8)> {
             Some((pixels[at], pixels[at + 1], pixels[at + 2]))
         }
         Err(error) => {
-            eprintln!("no GPU ({error}): the GPU check is skipped");
+            eprintln!("skipped, no GPU ({error})");
             None
         }
     }

@@ -18,7 +18,7 @@ import sys
 
 if len(sys.argv) < 2:
     sys.argv.append('blur-1')
-import make_dialog_report as d  # noqa: E402
+import make_dialog_report as d  # noqa: E402  (make_identity_report.py imports this module)
 
 FILTER = 'Apply Filter Pass'
 ANIMATION = [d.SEGMENTS[0], d.SEGMENTS[4]]
@@ -81,8 +81,9 @@ NOTES = '''### Notes
 '''
 
 
-def main():
-    print(__doc__.split('\n\n')[0].strip('"'), '\n')
+def main(doc=__doc__, notes=None):
+    """The report, under `doc`'s first paragraph and over `notes` (this session's by default)."""
+    print(doc.split('\n\n')[0].strip('"'), '\n')
     print(f'Session `{d.SESSION}`, interleaved, 1 warm-up and 3 runs per build. M4 Pro, 5K display at 75 Hz.\n')
 
     print('### The whole span (scenario 12)\n')
@@ -114,7 +115,7 @@ def main():
     print('Command buffers by label, per frame presented: how many, and their share of the busy time in µs.\n')
     d.label_tables(ANIMATION)
 
-    print(NOTES)
+    print(NOTES if notes is None else notes)
 
 
 if __name__ == '__main__':

@@ -563,7 +563,7 @@ mod tests {
         let kept = 1.0 - f32::EPSILON;
         for (name, blend) in [("normal", BlendMode::default()), ("multiply", BlendMode::from(Mix::Multiply))] {
             let (Ok(as_drawn), Ok(as_layer)) = (draw(1.0, blend), draw(kept, blend)) else {
-                eprintln!("no GPU: skipped");
+                eprintln!("skipped, no GPU");
                 return;
             };
             let differ = as_drawn

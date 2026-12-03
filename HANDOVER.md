@@ -7,10 +7,14 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
-## The dialog's filter layers: sized, and backdrop-filter scoped (3 Dec 2026)
+## The dialog's filter layers: sized, fixed, and backdrop-filter scoped (3 Dec 2026)
 
-Branch `blur-sizing`. No fix and no renderer code: a sizing run and a scope,
-asked for by Shivam after #36.
+Branch `blur-sizing`, PR #37: a sizing run, then the fix Shivam asked for
+after it (anyrender_vello_hybrid change 13: a filter that draws nothing,
+such as `blur(0)`, makes no filter layer), and a scope for backdrop-filter.
+**Next: backdrop-filter by approach X** (below). **Parked (Shivam, 3 Dec):**
+the damage rule behind one full repaint per close (a clip layer's push and
+pop count as damage over its whole clip; "The dialog that kept drawing").
 
 **Sizing run** (`compare/results/blur-sizing.md`, session `blur-1`):
 
@@ -25,7 +29,10 @@ asked for by Shivam after #36.
   1.8 clears with them.
 - **Cost:** 0.51-0.56 ms per filter pass, its clears and uploads included.
 - **Scenario totals:** GPU 949 -> 687 ms; peak footprint 395 -> 360 MB.
-- **Where a fix would go:** drop an identity filter before it makes a layer.
+- **The fix:** change 13 drops an identity filter before it makes a layer.
+  Measured against main (`compare/results/identity-filters.md`, session
+  `identity-1`): a dialog animation frame 5.0 -> 2.9-3.0 ms of GPU (ranges
+  apart), scenario 12 960 -> 676 ms, peak footprint 395 -> 359 MB.
 
 **Backdrop-filter, scoped (no code):**
 
@@ -109,6 +116,59 @@ asked for by Shivam after #36.
       Peak 395 -> 410-425 MB, or about 395 MB with `blur(0)` dropped.
     - With X, add the two kept textures (31 MB): peak about 455 MB, or about
       425 MB with `blur(0)` dropped.
+
+**Asked after the scope (3 Dec): re-blur only what changed underneath.**
+
+- **Feasible, with a margin.** vello_gpu's blur reads anything outside its
+  input as transparent: 6 px of transparent padding, and the shader ignores
+  `edge_mode` ("currently ignored" in `filter.wesl`). A blur over part of
+  the window is therefore right only where its kernel never reaches that
+  padding.
+  - **The reach** for `backdrop-blur-xs`: σ = 8 device px is two
+    downscales, a 13-tap kernel at 1/4 resolution, and two upscales, about
+    2 + 4 + 24 + 6 + 3 = 39 px.
+  - **A change C underneath** re-blurs the output C + 40 px, from the input
+    C + 80 px, with origins on a multiple of 4 px (2 to the number of
+    downscales) so the downscaled grid is the full blur's. vello places
+    filter layers on 4 px tiles, which covers up to two downscales; a
+    larger blur needs our own alignment.
+  - Inside that output, the result is the full-window blur's: same input,
+    same grid, same 8-bit intermediates, so no seam where it meets the
+    kept pixels. A GPU test should check that, full against partial.
+  - Blur into a scratch texture, then draw its inner part into the kept
+    blurred texture; whether a clip around a vello filter layer also clips
+    its input is not known.
+  - **Window edges:** with edge modes ignored, the blur fades to transparent
+    at the window's edges, where Chrome mirrors the backdrop. With X, the
+    kept texture underneath can be drawn with a reflecting extend past the
+    edge, with no shader change.
+- **The overlay's own opacity** needs no re-blur: the kept blurred texture
+  is drawn under the overlay's colour and the layer's alpha applies.
+- **Scenario 12 does change something underneath** in nearly every overlay
+  frame. The New issue button sits under the overlay: its hover fade runs
+  150 ms from the click (its 512 x 80 strip is the only damage at 107-150
+  ms, with the overlay up), and after Escape its focus ring, then its hover,
+  fade in. So most overlay frames re-blur that strip plus 40 px (about
+  600 x 160 px), not nothing.
+- **Prediction** (GPU from the driver, on top of change 13's 687 ms in
+  `blur-1`). Per cycle:
+  - The opening frame: draw everything underneath once (1.7 ms, a full
+    repaint without filter layers), and blur the whole window once
+    (7 passes, 3.6-3.9 ms).
+  - Each of the other 15.8 animation frames: draw the kept blurred texture
+    as an image (0.2-0.5 ms, not measured), update the strip underneath
+    (0.3 ms), and re-blur the strip (6 small passes and a copy, about
+    0.7 ms, at the 0.1 ms per small command buffer measured in strip
+    frames): 1.2-1.5 ms.
+  - Each of the 4.4 strip frames: 1.0-1.1 ms.
+  - About 29-34 ms per cycle, so scenario 12 comes to **950-1,000 ms**,
+    the same as main before change 13 (949).
+  - For comparison: if nothing changed underneath during the animations,
+    805-855 ms; re-blurring the whole window each time, 1,390-1,455 ms.
+  - Memory: the two kept textures (31 MB) while the dialog is open, plus
+    the first full blur's regions (about 35 MB) until vello_gpu's shrink
+    (its change 1) lets them go. Peak about 425 MB, against 360 MB after
+    change 13.
 
 ## The dialog that kept drawing (3 Dec 2026)
 

@@ -247,6 +247,12 @@ blur-in that draws one in every frame until its radius reaches 0, and a
 `z-index: -1` child of a `blur(0)` element that still paints over its
 background (on the CPU, and on the GPU where there is one).
 
+Measured on the Tracker (compare harness, scenario 12, the New issue dialog
+opened and closed ten times, interleaved, 3 runs each, GPU from the driver;
+`compare/results/identity-filters.md`): a frame of the dialog's animations
+5.0 -> 2.9-3.0 ms of GPU, 18.5 -> 12.8 command buffers, no filter pass; the
+scenario 960 -> 676 ms of GPU; the app's peak footprint 395 -> 359 MB.
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
