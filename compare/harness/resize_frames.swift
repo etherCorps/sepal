@@ -11,16 +11,20 @@
 // Every complete frame of the drag is compared with the settled frame of the same window
 // size (ScreenCaptureKit's `screen_rect`, from the same composited frame as the pixels). One
 // that matches is good. One that does not is, in this order:
-//   old_size   an earlier size's frame, unscaled, from the top left of the content: the
-//              window is a new size and its content is not yet
-//   stretched  an earlier size's frame scaled to the new size
-//   blank      most of what differs is one colour (the window's background, black, or
-//              transparent): nothing drawn there yet
-//   other      none of these
-// An earlier size is one of the sizes the 24 frames before it had. Frames of a size with no
-// reference are `unchecked`. Images are compared at the capture's scale (0.5 px a point):
-// a pixel differs when a channel is off by more than 40/255, a frame when over 0.5% of its
-// pixels do.
+//   wrong_size  another size's frame, unscaled, from the top left of the content
+//   stretched   another size's frame scaled to the window's size
+//   blank       most of what differs is one colour (the window's background, black, or
+//               transparent): nothing drawn there yet
+//   other       none of these
+// The other sizes are those of the 24 frames either side; one from a later frame is `ahead`
+// (the content has a size the window has not yet), from an earlier one `behind`. Frames of a
+// size with no reference are `unchecked`.
+//
+// Images are compared at the capture's scale (0.5 px a point): a pixel differs when a channel
+// is off by more than 40/255, a frame when over 0.5% of its pixels do. ScreenCaptureKit scales
+// the window to fill its buffer, so a frame of another size was resampled from another scale:
+// those comparisons are at half that size (`halved`), and a match is under 0.6% of the pixels
+// and under half of what differs from the frame's own reference.
 
 import CoreGraphics
 import Foundation
@@ -29,7 +33,8 @@ import UniformTypeIdentifiers
 
 let PIXEL = 40 // a channel off by more than this: the pixel differs
 let FRAME = 0.005 // more of the pixels than this differ: the frame differs
-let EARLIER = 24 // frames back an "earlier size" may come from
+let MATCH = 0.006 // at most this many differ, halved: the frame shows that other size
+let NEAR = 24 // frames either side another size may come from
 
 struct Image {
 	var w: Int, h: Int
@@ -59,6 +64,20 @@ struct Image {
 					let a = Double(px[at(x0, y0) + c]) * (1 - tx) + Double(px[at(x1, y0) + c]) * tx
 					let b = Double(px[at(x0, y1) + c]) * (1 - tx) + Double(px[at(x1, y1) + c]) * tx
 					o.px[o.at(x, y) + c] = UInt8((a * (1 - ty) + b * ty).rounded())
+				}
+			}
+		}
+		return o
+	}
+
+	/// Half the size, each pixel the mean of four: what is left once resampling is not.
+	func halved() -> Image {
+		var o = Image(w: w / 2, h: h / 2)
+		for y in 0..<o.h {
+			for x in 0..<o.w {
+				for c in 0..<4 {
+					let s = Int(px[at(2 * x, 2 * y) + c]) + Int(px[at(2 * x + 1, 2 * y) + c]) + Int(px[at(2 * x, 2 * y + 1) + c]) + Int(px[at(2 * x + 1, 2 * y + 1) + c])
+					o.px[o.at(x, y) + c] = UInt8(s / 4)
 				}
 			}
 		}
@@ -98,9 +117,10 @@ func differ(_ a: Image, _ b: Image, _ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int, 
 struct Verdict {
 	var kind: String
 	var differ: Double // from the reference of its own size
-	var match: (Int, Int)? = nil // the earlier size it shows
+	var match: (Int, Int)? = nil // the other size it shows
+	var ahead: Bool? = nil // that size is a later frame's
 	var match_differ: Double? = nil
-	var colour: String? = nil // blank: the colour; old_size: what fills the rest
+	var colour: String? = nil // blank: the colour; wrong_size: what fills the rest
 	var share: Double? = nil // blank: of the window
 }
 
@@ -124,38 +144,46 @@ func dominant(_ img: Image, _ mask: (Int, Int) -> Bool) -> (String, Double, Int)
 	return (hex(p), Double(c) / Double(n), n)
 }
 
-/// `live` (a window of its own size) against the reference of that size, and if it differs,
-/// against the references of `earlier` sizes (each with its size in points, which a verdict
-/// names). `bar` is the title bar's height in pixels: the window server draws it at the new
-/// size, the app the content below it.
-func classify(_ live: Image, _ ref: Image, earlier: [((Int, Int), Image)], bar: Int) -> Verdict {
+/// The reference of a size other than a frame's own, in points, and whether a later frame has it.
+struct Other {
+	let size: (Int, Int)
+	let ahead: Bool
+	let img: Image
+	let half: Image
+}
+
+/// `live` (a window of its own size) against the reference of that size (`ref`, and `ref_half`
+/// halved), and if it differs, against `others`. `bar` is the title bar's height in pixels: the
+/// window server draws it at the window's size, the app the content below it.
+func classify(_ live: Image, _ ref: Image, _ ref_half: Image, others: [Other], bar: Int) -> Verdict {
 	let d0 = differ(live, ref, 0, 0, live.w, live.h)
 	if d0 <= FRAME { return Verdict(kind: "good", differ: d0) }
-	var best: (kind: String, size: (Int, Int), d: Double)? = nil
+	let lh = live.halved(), hb = bar / 2
+	let own = differ(lh, ref_half, 0, hb, lh.w, lh.h)
+	var best: (kind: String, other: Other, d: Double)? = nil
 	let content_h = live.h - bar
-	for (label, r) in earlier where !(r.w == live.w && r.h == live.h) {
-		let (sw, sh) = (r.w, r.h)
+	for o in others where !(o.img.w == live.w && o.img.h == live.h) {
 		// Unscaled, from the content's top left.
-		let ow = min(sw, live.w), oh = min(sh, live.h)
-		if ow > 0 && oh > bar {
-			let d = differ(live, r, 0, bar, ow, oh, step: 2)
-			if best == nil || d < best!.d { best = ("old_size", label, d) }
+		let ow = min(o.half.w, lh.w), oh = min(o.half.h, lh.h)
+		if oh > hb {
+			let d = differ(lh, o.half, 0, hb, ow, oh)
+			if best == nil || d < best!.d { best = ("wrong_size", o, d) }
 		}
-		// Scaled to the new size.
-		if content_h > 0 && sh > bar {
-			let content = r.crop(0, bar, sw, sh - bar).scaled(to: live.w, content_h)
+		// Scaled to the window's size.
+		if content_h > 0 && o.img.h > bar {
+			let content = o.img.crop(0, bar, o.img.w, o.img.h - bar).scaled(to: live.w, content_h)
 			var s = live
 			for y in 0..<content_h { for x in 0..<live.w { for c in 0..<4 { s.px[s.at(x, y + bar) + c] = content.px[content.at(x, y) + c] } } }
-			let d = differ(live, s, 0, bar, live.w, live.h, step: 2)
-			if best == nil || d < best!.d { best = ("stretched", label, d) }
+			let d = differ(lh, s.halved(), 0, hb, lh.w, lh.h)
+			if best == nil || d < best!.d { best = ("stretched", o, d) }
 		}
 	}
-	if let b = best, b.d <= FRAME * 2 {
-		var v = Verdict(kind: b.kind, differ: d0, match: b.size, match_differ: b.d)
-		let old = earlier.first { $0.0 == b.size }!.1
-		if b.kind == "old_size" && (old.w < live.w || old.h < live.h) {
-			// What fills the window past the old frame.
-			v.colour = dominant(live) { x, y in y >= bar && (x >= old.w || y >= old.h) }?.0
+	if let b = best, b.d <= MATCH, b.d < own / 2 {
+		var v = Verdict(kind: b.kind, differ: d0, match: b.other.size, ahead: b.other.ahead, match_differ: b.d)
+		let o = b.other.img
+		if b.kind == "wrong_size" && (o.w < live.w || o.h < live.h) {
+			// What fills the window past the other frame.
+			v.colour = dominant(live) { x, y in y >= bar && (x >= o.w || y >= o.h) }?.0
 		}
 		return v
 	}
@@ -168,7 +196,7 @@ func classify(_ live: Image, _ ref: Image, earlier: [((Int, Int), Image)], bar: 
 	if let (colour, share, n) = dominant(live, mask), share >= 0.7 {
 		return Verdict(kind: "blank", differ: d0, colour: colour, share: Double(n) / Double(live.w * live.h))
 	}
-	return Verdict(kind: "other", differ: d0, match: best?.size, match_differ: best?.d)
+	return Verdict(kind: "other", differ: d0, match: best?.other.size, ahead: best?.other.ahead, match_differ: best?.d)
 }
 
 // ---------------------------------------------------------------- capture
@@ -179,6 +207,7 @@ struct Meta {
 	var w = 0, h = 0, offset = -1
 	var content: CGRect? = nil
 	var screen: CGRect? = nil
+	var scale_factor = 1.0
 }
 
 func rect(_ v: Any?) -> CGRect? {
@@ -196,6 +225,7 @@ func load_meta(_ path: String) -> [Meta] {
 		m.offset = (j["offset"] as? Int) ?? -1
 		m.content = rect(j["content_rect"])
 		m.screen = rect(j["screen_rect"])
+		m.scale_factor = (j["scale_factor"] as? NSNumber)?.doubleValue ?? 1
 		return m
 	}
 }
@@ -275,20 +305,17 @@ func analyse(_ capture: String, _ plan_path: String, _ out: String) {
 	guard let first = metas.first(where: { $0.status == "complete" && $0.screen != nil }), let first_img = buffer(raw, first) else { fatal("no complete frame") }
 	let box = opaque_box(first_img)
 	let scale = Double(box.width) / Double(first.screen!.width)
-	// Where the window is in the buffer: ScreenCaptureKit's content rectangle, in pixels or in
-	// points (times the scale), whichever matches the first frame's opaque pixels.
-	var content_in_points = false
-	if let c = first.content {
-		let as_points = CGRect(x: c.minX * scale, y: c.minY * scale, width: c.width * scale, height: c.height * scale)
-		content_in_points = abs(as_points.width - box.width) < abs(c.width - box.width)
-	}
+	// Where the window is in the buffer: ScreenCaptureKit's content rectangle is in the output's
+	// points (its pixels over `scale_factor`; measured 3 Dec 2026). The window is scaled to fill
+	// the buffer, so it is resampled to `scale` pixels a point.
 	var disagree = 0
 	func window(_ m: Meta) -> (Image, (Int, Int))? {
 		guard let s = m.screen, let img = buffer(raw, m) else { return nil }
 		let size = (Int(s.width.rounded()), Int(s.height.rounded()))
 		var area = opaque_box(img)
 		if let c = m.content {
-			let r = content_in_points ? CGRect(x: c.minX * scale, y: c.minY * scale, width: c.width * scale, height: c.height * scale) : c
+			let k = m.scale_factor
+			let r = CGRect(x: c.minX * k, y: c.minY * k, width: c.width * k, height: c.height * k)
 			if abs(r.width - area.width) > 2 || abs(r.height - area.height) > 2 { disagree += 1 }
 			area = r
 		}
@@ -312,35 +339,44 @@ func analyse(_ capture: String, _ plan_path: String, _ out: String) {
 	}
 
 	let bar = Int((bar_pt * scale).rounded())
+	var halves: [String: Image] = [:]
+	for (k, v) in refs { halves[k] = v.halved() }
 	var frames: [[String: Any]] = []
 	var counts: [String: Int] = [:]
+	var direction: [String: [String: Int]] = [:]
 	var on_screen_ms: [String: Double] = [:]
 	var examples: [String] = []
 	var saved: [String: Int] = [:]
-	var sizes: [(Int, Int)] = []
 	let live_metas = metas.filter { $0.display >= from && $0.display <= to }
-	let completes = live_metas.filter { $0.status == "complete" }
+	let completes = live_metas.filter { $0.status == "complete" && $0.screen != nil }
+	let sizes = completes.map { (Int($0.screen!.width.rounded()), Int($0.screen!.height.rounded())) }
 	for (n, m) in completes.enumerated() {
 		guard let (img, size) = window(m) else { continue }
-		var seen = Set<String>()
-		let earlier: [((Int, Int), Image)] = sizes.suffix(EARLIER).reversed().compactMap { s in
-			let k = "\(s.0)x\(s.1)"
-			guard seen.insert(k).inserted, let r = refs[k] else { return nil }
-			return (s, r)
+		// The sizes around it, each from its nearest frame: later is ahead.
+		var nearest: [String: (Int, Bool)] = [:]
+		for i in max(0, n - NEAR)...min(sizes.count - 1, n + NEAR) where i != n {
+			let k = "\(sizes[i].0)x\(sizes[i].1)"
+			let d = abs(i - n)
+			if nearest[k] == nil || d < nearest[k]!.0 { nearest[k] = (d, i > n) }
 		}
-		sizes.append(size)
+		let others: [Other] = nearest.compactMap { k, v in
+			guard let r = refs[k], let h = halves[k] else { return nil }
+			let p = k.split(separator: "x").compactMap { Int($0) }
+			return Other(size: (p[0], p[1]), ahead: v.1, img: r, half: h)
+		}
 		let v: Verdict
 		if let ref = refs["\(size.0)x\(size.1)"] {
-			v = classify(img, ref, earlier: earlier, bar: bar)
+			v = classify(img, ref, halves["\(size.0)x\(size.1)"]!, others: others, bar: bar)
 		} else {
 			v = Verdict(kind: "unchecked", differ: -1)
 		}
 		counts[v.kind, default: 0] += 1
+		if let a = v.ahead, ["wrong_size", "stretched"].contains(v.kind) { direction[v.kind, default: [:]][a ? "ahead" : "behind", default: 0] += 1 }
 		// Until the next complete frame, this is what the window shows.
 		let next = n + 1 < completes.count ? completes[n + 1].display : to
 		on_screen_ms[v.kind, default: 0] += Double(next - m.display) / 1e6
 		var f: [String: Any] = ["t_ms": Double(m.display - from) / 1e6, "size": [size.0, size.1], "kind": v.kind, "differ": v.differ]
-		if let s = v.match { f["shows_size"] = [s.0, s.1]; f["match_differ"] = v.match_differ! }
+		if let s = v.match { f["shows_size"] = [s.0, s.1]; f["match_differ"] = v.match_differ!; f["ahead"] = v.ahead! }
 		if let c = v.colour { f["colour"] = c }
 		if let s = v.share { f["share"] = s }
 		frames.append(f)
@@ -355,13 +391,13 @@ func analyse(_ capture: String, _ plan_path: String, _ out: String) {
 	}
 	let result: [String: Any] = [
 		"scale": scale,
-		"content_rect_in_points": content_in_points,
 		"content_rect_vs_opaque_disagree": disagree,
 		"refs": refs.count,
 		"refs_planned": refs_plan.count,
 		"live_frames": live_metas.count,
 		"complete": completes.count,
 		"counts": counts,
+		"direction": direction,
 		"on_screen_ms": on_screen_ms,
 		"bad": completes.count - (counts["good"] ?? 0) - (counts["unchecked"] ?? 0),
 		"examples": examples,
@@ -396,10 +432,11 @@ func selftest() {
 	var refs: [String: Image] = [:]
 	for k in 0...10 { let (w, h) = (300 - 4 * k, 200 - 3 * k); refs["\(w)x\(h)"] = app(w, h, bar: bar) }
 	let (w, h) = (280, 185) // k = 5
-	let earlier = (2...4).map { k -> ((Int, Int), Image) in let s = (300 - 4 * k, 200 - 3 * k); return (s, refs["\(s.0)x\(s.1)"]!) }
+	let other = { (k: Int) -> Other in let s = (300 - 4 * k, 200 - 3 * k); let r = refs["\(s.0)x\(s.1)"]!; return Other(size: s, ahead: false, img: r, half: r.halved()) }
+	let earlier = (2...4).map(other)
 	let ref = refs["\(w)x\(h)"]!
 	func check(_ name: String, _ img: Image, _ want: String) {
-		let v = classify(img, ref, earlier: earlier, bar: bar)
+		let v = classify(img, ref, ref.halved(), others: earlier, bar: bar)
 		print("\(name): \(v.kind) (differs \(String(format: "%.3f", v.differ)), shows \(v.match.map { "\($0.0)x\($0.1)" } ?? "-"), colour \(v.colour ?? "-"))")
 		guard v.kind == want else { fatal("selftest: \(name) is \(v.kind), want \(want)") }
 	}
@@ -409,7 +446,7 @@ func selftest() {
 	var shown = Image(w: w, h: h, fill: (236, 236, 236, 255))
 	for y in 0..<h { for x in 0..<w where x < old.w && y < old.h { for c in 0..<4 { shown.px[shown.at(x, y) + c] = old.px[old.at(x, y) + c] } } }
 	for y in 0..<bar { for x in 0..<w { for c in 0..<4 { shown.px[shown.at(x, y) + c] = ref.px[ref.at(x, y) + c] } } }
-	check("an older, larger frame unscaled", shown, "old_size")
+	check("an older, larger frame unscaled", shown, "wrong_size")
 	// The same frame, scaled to the new size.
 	var stretched = ref
 	let content = old.crop(0, bar, old.w, old.h - bar).scaled(to: w, h - bar)
@@ -426,9 +463,9 @@ func selftest() {
 	for y in 0..<small.h { for x in 0..<small.w { for c in 0..<4 { grown.px[grown.at(x, y) + c] = small.px[small.at(x, y) + c] } } }
 	let gref = refs["\(gw)x\(gh)"]!
 	for y in 0..<bar { for x in 0..<gw { for c in 0..<4 { grown.px[grown.at(x, y) + c] = gref.px[gref.at(x, y) + c] } } }
-	let v = classify(grown, gref, earlier: [((284, 188), small)], bar: bar)
+	let v = classify(grown, gref, gref.halved(), others: [other(4)], bar: bar)
 	print("an older, smaller frame unscaled: \(v.kind) (shows \(v.match.map { "\($0.0)x\($0.1)" } ?? "-"), past it \(v.colour ?? "-"))")
-	guard v.kind == "old_size", v.colour == "#eeeeee/ff" else { fatal("selftest: a smaller older frame is \(v.kind) \(v.colour ?? "-")") }
+	guard v.kind == "wrong_size", v.colour == "#eeeeee/ff" else { fatal("selftest: a smaller older frame is \(v.kind) \(v.colour ?? "-")") }
 	print("selftest: ok")
 }
 
