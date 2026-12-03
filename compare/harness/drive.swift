@@ -17,6 +17,11 @@
 //   drive procs <pid>                  pid plus every process it is responsible for or parent of
 //   drive record <windowid> <seconds> <out> [scale]
 //                                      ScreenCaptureKit, one line per delivered frame
+//   drive frames <windowid> <seconds> <out> [scale]
+//                                      the same, keeping every complete frame's pixels
+//                                      (<out>.raw, BGRA) and where the window was in it and
+//                                      on screen (<out>.json, a line per frame): a live
+//                                      resize's frames, for resize_frames.swift
 //   drive launch <exe> [args...]       exec exe in place (same pid, same stdio) as its own
 //                                      responsible process, so the XPC helpers it starts
 //                                      (WebKit's) name it, not the terminal, as responsible
@@ -32,6 +37,9 @@
 //   key <keycode|name> [cmd,shift,alt,ctrl]
 //   type <text> [interval_ms]          one keycode per char (US ANSI layout)
 //   wheel x y <dy> <count> <hz>        pixel scroll events at a fixed rate
+//   drag <hz> x0,y0 x1,y1 ...          press at the first point, drag through the others at
+//                                      hz, release at the last (hold=<ms> before moving,
+//                                      default 100): a live resize from a window's corner
 //   clock
 // `click` and `key` take `hold=<ms>` anywhere after the command: how long the button or key
 // stays down (default 30 ms for click, 8 ms for key; calibration probes with 300 ms to tell
@@ -223,6 +231,42 @@ func input(_ args: [String], ok: (Int) -> Bool = { _ in true }) throws -> [Strin
 			at += interval
 		}
 		return ["t": t, "down": t, "up": ups]
+	case "drag":
+		guard a.count >= 4 else { fail("drag <hz> x0,y0 x1,y1 ...") }
+		let hz = d(1)
+		let pts: [CGPoint] = a[2...].map { p in
+			let xy = p.split(separator: ",").compactMap { Double($0) }
+			guard xy.count == 2 else { fail("drag: point \(p) is not x,y") }
+			return CGPoint(x: xy[0], y: xy[1])
+		}
+		let step = UInt64(1e9 / hz)
+		if !ok(0) { throw Refused(posted: [], at: 0) }
+		var t: [UInt64] = [mouse(.mouseMoved, pts[0].x, pts[0].y)]
+		usleep(16_000)
+		let dn = mouse(.leftMouseDown, pts[0].x, pts[0].y)
+		t.append(dn)
+		// Held before moving, as a hand does.
+		usleep(UInt32((hold_ms ?? 100) * 1000))
+		var at = now_ns() + step
+		var last = pts[0]
+		for (i, p) in pts.dropFirst().enumerated() {
+			sleep_until(at)
+			// The full check costs a window-list copy: every 30th event. Never leave the button down.
+			if i % 30 == 29 && !ok(i) {
+				t.append(mouse(.leftMouseUp, last.x, last.y))
+				throw Refused(posted: t, at: i)
+			}
+			let e = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left)
+			e?.setIntegerValueField(.mouseEventDeltaX, value: Int64((p.x - last.x).rounded()))
+			e?.setIntegerValueField(.mouseEventDeltaY, value: Int64((p.y - last.y).rounded()))
+			t.append(post(e))
+			last = p
+			at += step
+		}
+		sleep_until(at)
+		let up = mouse(.leftMouseUp, last.x, last.y)
+		t.append(up)
+		return ["t": t, "down": dn, "up": up]
 	case "wheel":
 		let (x, y, dy, count, hz) = (d(1), d(2), Int32(d(3)), Int(d(4)), d(5))
 		let step = UInt64(1e9 / hz)
@@ -402,6 +446,91 @@ func record(_ wid: Int, _ seconds: Double, _ path: String, _ scale: Double) asyn
 	}
 }
 
+/// `drive frames`: every complete frame's pixels, rows packed (`<out>.raw`), and a JSON line
+/// per frame (`<out>.json`): its times and status, the buffer's size, where its pixels start
+/// in the raw file, and ScreenCaptureKit's rectangles for it: the window's content in the
+/// buffer (`content_rect`), and the window on screen in points (`screen_rect`), from the same
+/// composited frame as the pixels.
+final class FrameRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+	let meta: FileHandle, raw: FileHandle
+	var offset: UInt64 = 0
+	var frames = 0, complete = 0
+	init(meta: FileHandle, raw: FileHandle) { self.meta = meta; self.raw = raw }
+
+	func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+		let arrival = now_ns()
+		guard type == .screen,
+			let atts = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+			let info = atts.first,
+			let code = info[.status] as? Int, let status = SCFrameStatus(rawValue: code)
+		else { return }
+		frames += 1
+		let names: [SCFrameStatus: String] = [.complete: "complete", .idle: "idle", .blank: "blank", .suspended: "suspended", .started: "started", .stopped: "stopped"]
+		var m: [String: Any] = [
+			"arrival_ns": arrival,
+			"display_ns": (info[.displayTime] as? UInt64).map(ticks_to_ns) ?? 0,
+			"status": names[status] ?? "\(code)",
+		]
+		for (key, name) in [(SCStreamFrameInfo.contentRect, "content_rect"), (.screenRect, "screen_rect"), (.boundingRect, "bounding_rect")] {
+			if let d = info[key] as? NSDictionary, let r = CGRect(dictionaryRepresentation: d) {
+				m[name] = ["x": r.origin.x, "y": r.origin.y, "w": r.width, "h": r.height]
+			}
+		}
+		if let v = info[.contentScale] as? NSNumber { m["content_scale"] = v.doubleValue }
+		if let v = info[.scaleFactor] as? NSNumber { m["scale_factor"] = v.doubleValue }
+		if status == .complete, let px = CMSampleBufferGetImageBuffer(sb) {
+			complete += 1
+			CVPixelBufferLockBaseAddress(px, .readOnly)
+			let w = CVPixelBufferGetWidth(px), h = CVPixelBufferGetHeight(px), row = CVPixelBufferGetBytesPerRow(px)
+			let base = CVPixelBufferGetBaseAddress(px)!.assumingMemoryBound(to: UInt8.self)
+			var data = Data(count: w * h * 4)
+			data.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
+				for y in 0..<h { memcpy(dst.baseAddress! + y * w * 4, base + y * row, w * 4) }
+			}
+			CVPixelBufferUnlockBaseAddress(px, .readOnly)
+			raw.write(data)
+			m["w"] = w
+			m["h"] = h
+			m["offset"] = offset
+			offset += UInt64(data.count)
+		}
+		meta.write((json(m) + "\n").data(using: .utf8)!)
+	}
+
+	func stream(_ stream: SCStream, didStopWithError error: Error) { fail("capture stopped: \(error)") }
+}
+
+func capture_frames(_ wid: Int, _ seconds: Double, _ path: String, _ scale: Double) async {
+	guard CGPreflightScreenCaptureAccess() else { fail("no Screen Recording permission") }
+	do {
+		let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+		guard let win = content.windows.first(where: { $0.windowID == CGWindowID(wid) }) else { fail("window \(wid) not shareable/on screen") }
+		let display = CGDisplayCopyDisplayMode(CGMainDisplayID())
+		let hz = (display?.refreshRate ?? 0) > 0 ? display!.refreshRate : 60
+		let cfg = SCStreamConfiguration()
+		// The window's size now, which a live resize that shrinks it starts from.
+		cfg.width = max(16, Int(win.frame.width * scale))
+		cfg.height = max(16, Int(win.frame.height * scale))
+		cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(hz.rounded()))
+		cfg.queueDepth = 8
+		cfg.pixelFormat = kCVPixelFormatType_32BGRA
+		cfg.showsCursor = false
+		cfg.ignoreShadowsSingleWindow = true
+		for ext in ["json", "raw"] { FileManager.default.createFile(atPath: "\(path).\(ext)", contents: nil) }
+		guard let meta = FileHandle(forWritingAtPath: "\(path).json"), let raw = FileHandle(forWritingAtPath: "\(path).raw") else { fail("cannot write \(path).*") }
+		let rec = FrameRecorder(meta: meta, raw: raw)
+		let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: win), configuration: cfg, delegate: rec)
+		try stream.addStreamOutput(rec, type: .screen, sampleHandlerQueue: DispatchQueue(label: "capture", qos: .userInteractive))
+		try await stream.startCapture()
+		out(["started": now_ns(), "hz": hz, "width": cfg.width, "height": cfg.height, "window": ["w": win.frame.width, "h": win.frame.height]])
+		try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+		try await stream.stopCapture()
+		out(["stopped": now_ns(), "frames": rec.frames, "complete": rec.complete])
+	} catch {
+		fail("capture: \(error)")
+	}
+}
+
 // MARK: frontmost
 
 /// Both have to agree: the app AppKit calls frontmost (fresh only while the
@@ -568,6 +697,12 @@ case "record":
 	// SIGTERM ends the recording early, with the file complete up to the last frame.
 	signal(SIGTERM) { _ in exit(0) }
 	Task { await record(wid, secs, args[3], scale); exit(0) }
+	RunLoop.main.run()
+case "frames":
+	guard args.count >= 4, let wid = Int(args[1]), let secs = Double(args[2]) else { fail("frames <windowid> <seconds> <out> [scale]") }
+	let scale = args.count > 4 ? Double(args[4]) ?? 0.5 : 0.5
+	signal(SIGTERM) { _ in exit(0) }
+	Task { await capture_frames(wid, secs, args[3], scale); exit(0) }
 	RunLoop.main.run()
 case "launch":
 	guard args.count >= 2 else { fail("launch <exe> [args...]") }
