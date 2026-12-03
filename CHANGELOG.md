@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### An animation that ends starts no transition
+
+- **An overlay that animates in stops drawing when its animation ends.**
+  Tailwind's `duration-*` sets `transition-duration` and leaves
+  `transition-property` at `all`, so when a tw-animate-css animation ended
+  (`animate-in duration-100`, as on every shadcn Dialog, Popover, Select and
+  Tooltip), the style pass that dropped it started a second, invisible
+  transition of `opacity`, `transform` and `filter`, from the animation's
+  last frame to the element's own value. The New issue dialog drew for
+  100 ms more after each open. A browser starts none: an animation that has
+  ended adds nothing to the style a transition starts from. Fixed in Sepal's
+  copy of blitz-dom (change 16 in its `PATCH.md`); a change of the
+  element's own value in the pass an animation ends still transitions, now
+  from the element's value rather than the animation's last frame. Not
+  covered: an animation whose last keyframe differs from the element's
+  value and that has no fill still transitions from that keyframe.
+
 ### Forms
 
 - **A form can be submitted.** A click on a submit button (a `<button>`
