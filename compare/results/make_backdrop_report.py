@@ -30,13 +30,16 @@ KINDS = ['wrong_size', 'stretched', 'blank', 'other']
 
 
 def runs(sessions):
-    out = []
+    """The sessions' runs; a later session's runs of a scenario and build replace an earlier's."""
+    by = {}
     for s in sessions:
+        mine = defaultdict(list)
         for line in (RAW / s / 'runs.jsonl').read_text().splitlines():
             r = json.loads(line)
             if r.get('status') == 'ok' and not r.get('warmup'):
-                out.append(r)
-    return out
+                mine[(r['scenario'], r['build'])].append(r)
+        by.update(mine)
+    return [r for rs in by.values() for r in rs]
 
 
 def cell(values, digits=0):
@@ -138,12 +141,34 @@ NOTES = """## Notes
   (2.0x), CPU 3,573 -> 4,514 ms (+26%), the same frames. Every scroll frame draws
   what is under the header again and blurs it (sigma 16, three downscales). Graphics
   memory +33 MB, peak +38 MB.
-- **Memory is about 2.7x the kept textures.** A full-window overlay's two textures are
-  32 MB at 2400x1600 (beneath 2400x1600, blurred 2480x1680); the header's 5.2 MB
-  (2144x272 and 2088x352). Measured with the dialog open: +88 MB; with the header:
-  +33 MB. Not broken down here. A likely part is vello_gpu's own layer textures
-  for the blur's filter layer (its input at the blurred texture's size, and its
-  downscaled copies), which it keeps from frame to frame.
+- **Where the memory goes** (`backdrop::tests::memory_of_a_blur`, a probe drawing a
+  2400x1600 window through the window's code, run by hand). At rest a blur holds its
+  kept textures and nothing else: 3 s after the last frame, a dialog's process holds
+  69 MB of graphics and a header's 43, as their kept textures are 32 and 5.3 MB. While
+  frames are drawn, each blur also makes vello_gpu's two intermediate textures for
+  its filter layer, at the blurred input's size with padding (2544x1740, 35.4 MB, for
+  the dialog; 2088x512, 8.6 MB, for the header), which the next window frame drops
+  (vello_gpu shrinks them when a frame needs under a quarter of their area), and the
+  Metal driver keeps freed memory 1-3 s before giving it back. That is the harness's
+  +88 and +33 MB: kept textures, one blur's intermediates, and what the driver still
+  holds. Nothing leaks. Scrolling under a header makes and drops the two textures
+  every frame.
+- **Scenario 8's footprint is taken with the dialog just closed:** the first frame
+  without the overlay comes 107 ms after the issue is created, after its exit
+  animation, and lets the kept textures go; the footprint follows 7 ms later, before
+  the driver gives the memory back. Scenario 12 waits 400 ms after each Escape, and
+  ends 11 MB over main's. During that exit animation something under the overlay
+  changes every frame (19 commands, after the new issue is added; not traced
+  further), so each of its six frames draws most of the window again under the
+  overlay and blurs it.
+- **Scrolling under the header draws what is under it twice:** once into the kept
+  texture the blur reads, once into the window's frame, where the frosted header
+  then covers it. In the probe (`cpu_of_scrolling_under_a_header`) a frame costs
+  this thread 7.1 ms against 5.5 with a plain header: drawing it again 1.0 ms, the
+  blur 0.34 ms, the window's frame 0.3 ms more. Drawing the frame's commands before
+  the header into the window first and copying that region into the kept texture
+  would save most of the 1.0 ms of the 1.6 ms extra, so up to about 60% of the +26%
+  CPU, less a second render of the rest of the frame and a texture copy. Not done.
 
 ### Live resize (scenarios 13-15)
 
@@ -174,11 +199,15 @@ NOTES = """## Notes
   checked.
 - **With the list scrolled under the frosted header (15)** 17-28% of frames differ,
   the same kinds.
-- **The blur costs during a resize:** with the dialog open GPU 323-336 -> 947 ms and a
-  peak 85 MB higher; with the frosted header GPU 248-299 -> 740 ms. `set_size` lets
-  the kept textures go, so every frame of a live resize makes them again and blurs in
-  full.
+- **The blur's cost during a resize:** a window that changes size changes everything
+  under a full-window overlay, so each frame of a live resize blurs in full. Before
+  this PR's last change `set_size` also let the kept textures go and each frame made
+  them again: with the dialog open 323-336 -> 947 ms of GPU over the drag
+  (backdrop-resize-1). The textures are kept now while the layer fits in them:
+  344 -> 674 ms (backdrop-resize-2, the table above), the peak still 77 MB over, as
+  vello_gpu's intermediates come and go every frame. With the frosted header (15,
+  before the change) GPU 248-299 -> 740 ms.
 """
 
 if __name__ == '__main__':
-    main(sys.argv[1:] or ['backdrop-perf-1', 'backdrop-perf-f1', 'backdrop-resize-1', 'backdrop-resize-f1'], NOTES)
+    main(sys.argv[1:] or ['backdrop-perf-1', 'backdrop-perf-f1', 'backdrop-resize-1', 'backdrop-resize-f1', 'backdrop-resize-2'], NOTES)

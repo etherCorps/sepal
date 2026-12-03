@@ -19,10 +19,15 @@ Approach X below, in four steps, each stopped for Shivam's look:
    header (`compare/harness/frosted-header.patch`, bench only), and a live
    resize, each with memory.
 
-All four are done (anyrender_vello_hybrid change 14, its `PATCH.md`). Open,
-for Shivam: graphics memory with a blur is about 2.7x the kept textures
-(not broken down), and a live resize makes the textures again on every
-frame (`set_size` lets them go).
+All four are done (anyrender_vello_hybrid change 14, its `PATCH.md`), and
+after them: textures kept across a resize while the layer fits, the blur
+rounded with `border-radius`, and where its memory goes (at rest only the
+kept textures; while drawing, vello_gpu's two intermediate textures per
+blur, dropped by the next frame, and what the Metal driver keeps 1-3 s).
+Not done, reported: those intermediates are made and dropped every frame
+while something under a blur changes (scrolling under a header), and what
+is under a header is drawn twice a frame (about 1.0 of the 1.6 ms the blur
+adds to a frame); both in `compare/results/backdrop-filter.md`.
 
 **Live resize flickers, in every build since 0.3.0-alpha.1 at least**
 (scenarios 13-15 in `compare/harness/run.mjs`, judged frame by frame by
