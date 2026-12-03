@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Animated overlays draw cheaper
+
+- **A filter that draws nothing makes no filter layer.** tw-animate-css's
+  `enter` and `exit` keyframes write `filter: blur(var(--tw-enter-blur, 0))`,
+  so the overlay and the content of every shadcn Dialog, Popover, Select and
+  Tooltip were filter layers while they animated in and out: two filter
+  passes a frame each, for a blur of 0. The window's renderer now draws such
+  a layer without its filter (Sepal's copy of anyrender_vello_hybrid, change
+  13); a blur of any radius above 0 is drawn as before, and the element
+  keeps its stacking context.
+
 ### An animation that ends starts no transition
 
 - **An overlay that animates in stops drawing when its animation ends.**

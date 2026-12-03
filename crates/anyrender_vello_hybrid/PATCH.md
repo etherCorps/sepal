@@ -2,7 +2,7 @@
 
 This is the crates.io source of `anyrender_vello_hybrid` 0.11.0 (MIT OR
 Apache-2.0, https://github.com/DioxusLabs/anyrender), the renderer Blitz draws
-windows with, with twelve changes. `crates/host/Cargo.toml` swaps it in through
+windows with, with thirteen changes. `crates/host/Cargo.toml` swaps it in through
 `[patch.crates-io]`. All are marked `sepal patch`.
 
 ## The changes
@@ -226,10 +226,31 @@ took 39.5 ms instead of 52.8, and the window was visible 15 ms sooner. That
 is more than the device and the pipelines took inside `resume` when timed
 there (~8.5 ms); the rest was not broken down.
 
+**13. A filter that draws nothing makes no filter layer.** `src/filters.rs`,
+`draws_filter` (exported), used by `convert_filter` and by `src/damage.rs`
+(`is_filter_layer`, `grouping_only`). tw-animate-css's `enter` and `exit`
+keyframes write `filter: blur(var(--tw-enter-blur, 0))`, so every element
+they animate (the overlay and the content of every shadcn Dialog, Popover,
+Select and Tooltip) was a filter layer for as long as it animated: two filter
+passes a frame each, and for damage tracking a unit that a change anywhere
+in it repainted whole. A blur of radius 0 and an offset of (0, 0) draw
+nothing, and neither does a filter this renderer cannot draw (it draws a
+filter's first node only, and no colour matrices); `draws_filter` says no
+for those, and the layer is pushed without its filter. blitz-paint still
+pushes the layer, so the element keeps its stacking context (and its
+opacity); with damage tracking, a layer left with alpha 1 and nothing else
+is drawn as a clip (change 11). Tests: `filters::tests` and
+`damage::tests::a_filter_that_draws_nothing_makes_no_filter_layer` here
+(`cargo test -p anyrender_vello_hybrid --lib` in `crates/host`), and in
+`crates/host/tests/animations.rs` an enter animation that draws no filter, a
+blur-in that draws one in every frame until its radius reaches 0, and a
+`z-index: -1` child of a `blur(0)` element that still paints over its
+background (on the CPU, and on the GPU where there is one).
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
-`cargo:patched=12`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=13`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-anyrender-vello-hybrid"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_ANYRENDER_VELLO_HYBRID_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock
