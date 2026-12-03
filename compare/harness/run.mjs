@@ -942,7 +942,7 @@ async function live_resize(run) {
 	await run.check_window();
 	const hz = (await drive.cmd('machine')).displays.find((d) => d.main)?.refresh_hz || 60;
 	fs.mkdirSync(run.resize_dir, { recursive: true });
-	const capture = path.join(os.tmpdir(), `resize-${process.pid}-${run.key}`);
+	const capture = path.join(os.tmpdir(), `resize-${process.pid}-${run.run_key}`);
 	const proc = spawn(DRIVE, ['frames', String(win.id), '600', capture, String(cfg.scale)], { stdio: ['ignore', 'pipe', 'pipe'] });
 	let err = '';
 	proc.stderr.on('data', (d) => (err += d));
@@ -998,21 +998,21 @@ async function live_resize(run) {
 		refs.at(-1).to_ns = back.t[0];
 		await sleep(800);
 		await stop();
-		const plan_file = path.join(run.resize_dir, `${run.key}.plan.json`);
-		fs.writeFileSync(plan_file, json({ key: run.key, titlebar_pt: run.titlebar, live: { from_ns: r.down, to_ns: to }, refs, examples: cfg.examples }));
+		const plan_file = path.join(run.resize_dir, `${run.run_key}.plan.json`);
+		fs.writeFileSync(plan_file, json({ key: run.run_key, titlebar_pt: run.titlebar, live: { from_ns: r.down, to_ns: to }, refs, examples: cfg.examples }));
 		const { stdout } = await exec(path.join(HARNESS, 'bin/resize-frames'), [capture, plan_file, run.resize_dir], { maxBuffer: 1 << 28 });
 		const judged = JSON.parse(stdout);
-		fs.writeFileSync(path.join(run.resize_dir, `${run.key}.frames.json`), json(judged));
+		fs.writeFileSync(path.join(run.resize_dir, `${run.run_key}.frames.json`), json(judged));
 		const { frames, ...counts } = judged;
 		return {
 			drag: { events: points.length, hz, seconds: (r.up - r.down) / 1e9, sizes: sizes.length, gpu_ns: g1 - g0, usage: usage_delta(u0, u1), footprint_after: after },
-			judged: { ...counts, file: path.relative(RESULTS, path.join(run.resize_dir, `${run.key}.frames.json`)) }
+			judged: { ...counts, file: path.relative(RESULTS, path.join(run.resize_dir, `${run.run_key}.frames.json`)) }
 		};
 	} finally {
 		await stop();
 		if (!plan.keep_frames) fs.rmSync(`${capture}.raw`, { force: true });
-		if (fs.existsSync(`${capture}.json`)) fs.renameSync(`${capture}.json`, path.join(run.resize_dir, `${run.key}.capture.json`));
-		if (plan.keep_frames && fs.existsSync(`${capture}.raw`)) fs.renameSync(`${capture}.raw`, path.join(run.resize_dir, `${run.key}.capture.raw`));
+		if (fs.existsSync(`${capture}.json`)) fs.renameSync(`${capture}.json`, path.join(run.resize_dir, `${run.run_key}.capture.json`));
+		if (plan.keep_frames && fs.existsSync(`${capture}.raw`)) fs.renameSync(`${capture}.raw`, path.join(run.resize_dir, `${run.run_key}.capture.raw`));
 	}
 }
 
@@ -1047,7 +1047,7 @@ async function run_one(build, size, n, { calib, record_dir, key, log_dir, breakd
 		rec.wall_exec = app.wall_exec;
 		rec.clock_offset = offset;
 		const run = new Run(app, calib);
-		run.key = key;
+		run.run_key = key; // not `key`: that is Run's key press
 		run.resize_dir = path.join(log_dir ?? os.tmpdir(), '..', 'resize');
 		let result;
 		if (sc.startup) {
