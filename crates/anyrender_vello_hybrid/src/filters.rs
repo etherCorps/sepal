@@ -3,14 +3,6 @@ use std::sync::Arc;
 use anyrender::filters::{EdgeMode, Filter, FilterEffect};
 use vello_common::filter_effects::FilterPrimitive;
 
-/// sepal patch: whether this renderer draws CSS backdrop filters. It does
-/// not (`VelloHybridScenePainter::push_layer` ignores them), so a layer whose only
-/// filter is a backdrop filter draws exactly like one without. Damage tracking
-/// (`damage::is_filter_layer`) and drawing such a layer as a clip
-/// (`damage::grouping_only`) rely on it; both have to change when backdrop
-/// filters are drawn.
-pub(crate) const BACKDROP_FILTERS_DRAWN: bool = false;
-
 /// sepal patch: whether `filter` changes what this renderer draws. Only its
 /// first node is drawn (`convert_filter`), and a blur of radius 0 or an
 /// offset of (0, 0) leaves the pixels as they are: tw-animate-css's `enter`

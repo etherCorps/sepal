@@ -8,7 +8,7 @@
 //                                                           harness sees (window, procs, memory,
 //                                                           stamped lines), quit
 //   node compare/harness/run.mjs scenario <build> <n> [size] [--record]
-//        [--idle seconds] [--focus-ax]                      one measured run of scenario n, printed
+//        [--idle seconds] [--focus-ax] [--keep-frames]      one measured run of scenario n, printed
 //   node compare/harness/run.mjs run --preset quick|full [--session <name>] [--builds a,b]
 //        [--sizes 1000,10000] [--scenarios 1,5] [--runs n] [--warmup n] [--config plan.json]
 //        [--versions file.json] [--no-record] [--idle seconds] [--focus-ax]
@@ -20,6 +20,9 @@
 //                                                           every few seconds while left alone
 //   node compare/harness/run.mjs breakdown <build> [size]   scenario 9 with footprint categories and
 //                                                           vmmap --summary at mounted+5 s and at the end
+//
+// Scenarios 13-15 (a live resize) record the window's frames (`drive frames`) and judge each
+// one (`bin/resize-frames`, from resize_frames.swift); `--keep-frames` keeps the raw pixels.
 //
 // Builds are found by bundle id in compare/builds/*.app (blitz, blitzv8, tauri, gpuix, and the
 // diagnostic blitzdiag / blitzv8diag, which a session runs only if named);
@@ -75,7 +78,11 @@ const DEFAULTS = {
 	focus_ax: false,
 	show_all_mark: '^(show-all|shown)', // what clicking Show all must produce (scenario 9)
 	title: 'Bench task 1', // scenario 8: 12 chars
-	search: 'deploy cac'
+	search: 'deploy cac',
+	// Scenarios 13-15: the window's bottom-right corner, grabbed `grab` points inside it, dragged
+	// in and out `cycles` times, `steps` events each way of `step` points, at the display's rate;
+	// then each size it passed through held by AX for `settle_ms`, for a reference frame.
+	live_resize: { grab: 2, step: { x: 4, y: 3 }, steps: 50, cycles: 3, scale: 0.5, settle_ms: 300, refs_max: 160, examples: 3 }
 };
 const LONG = new Set([1, 2, 3, 4, 9]); // cool-down group: start-up, idle, scroll
 
@@ -91,6 +98,17 @@ const COLUMNS = {
 	'com.compare.tracker.blitzc': { name: 'blitzc', kind: 'blitz' },
 	'com.compare.tracker.blitzd': { name: 'blitzd', kind: 'blitz' },
 	'com.compare.tracker.blitze': { name: 'blitze', kind: 'blitz' },
+	// Backdrop-filter, step 4 (compare/builds/make-backdrop.sh): the branch's host with the blur
+	// on and off, main's, and 0.3.0-alpha.1's (its own host and Tracker); `bff-` with
+	// compare/harness/frosted-header.patch applied.
+	'com.compare.tracker.bfon': { name: 'bf-on', kind: 'blitz' },
+	'com.compare.tracker.bfoff': { name: 'bf-off', kind: 'blitz', env: { SEPAL_BACKDROP: '0' } },
+	'com.compare.tracker.bfmain': { name: 'bf-main', kind: 'blitz' },
+	'com.compare.tracker.bfalpha1': { name: 'bf-alpha1', kind: 'blitz' },
+	'com.compare.tracker.bffon': { name: 'bff-on', kind: 'blitz' },
+	'com.compare.tracker.bffoff': { name: 'bff-off', kind: 'blitz', env: { SEPAL_BACKDROP: '0' } },
+	'com.compare.tracker.bffmain': { name: 'bff-main', kind: 'blitz' },
+	'com.compare.tracker.bffalpha1': { name: 'bff-alpha1', kind: 'blitz' },
 	// Diagnostic only (blitz-dom's log-phase-times): never measured.
 	'com.compare.tracker.blitzdiag': { name: 'blitzdiag', kind: 'blitz' },
 	'com.compare.tracker.blitzv8diag': { name: 'blitzv8diag', kind: 'blitz' }
@@ -136,7 +154,7 @@ async function find_builds() {
 		builds.dev = { name: 'dev', kind: 'blitz', app: null, id, exe: host, args: [dist], version: 'repo' };
 	}
 	for (const b of Object.values(builds)) {
-		b.env = b.kind === 'blitz' ? { SEPAL_TRACE: '1' } : {};
+		b.env = b.kind === 'blitz' ? { SEPAL_TRACE: '1', ...b.env } : {};
 	}
 	return builds;
 }
@@ -885,6 +903,21 @@ const SCENARIOS = {
 		}
 		run.win = run.current; // back to the original size; check_window compares against this
 	} },
+	13: { name: 'live resize: drag the corner in and out', run: (run) => live_resize(run) },
+	14: { name: 'live resize with the New issue dialog open', async run(run) {
+		await run.click('nav-new');
+		await sleep(600); // opened, its animation over
+		return live_resize(run);
+	} },
+	// With compare/harness/frosted-header.patch, rows under the frosted header.
+	15: { name: 'live resize with the list scrolled 400 px', async run(run) {
+		const list = run.rect('list');
+		const { hz, down_sign } = plan.wheel;
+		await run.check_window();
+		await run.post('wheel 400 px', 'wheel', run.origin.x + list.x + list.w / 2, run.origin.y + list.y + list.h / 2, down_sign * 100, 4, hz);
+		await sleep(800);
+		return live_resize(run);
+	} },
 	// Not one of PLAN.md's: the New issue dialog's animation (100 ms in, 100 ms out) and
 	// nothing else, so that the counters (CPU, GPU, frames) over the span are what it costs.
 	12: { name: 'open and close the New issue dialog ten times', async run(run) {
@@ -896,6 +929,92 @@ const SCENARIOS = {
 		}
 	} }
 };
+
+/**
+ * Drag the window's corner in and out while `drive frames` records it, then hold the window at
+ * each size it passed through (AX) for a reference frame, back to where it was, and judge every
+ * frame of the drag against the reference of its size (`bin/resize-frames`).
+ */
+async function live_resize(run) {
+	const cfg = plan.live_resize;
+	const { app, win } = run;
+	await ensure_front(app);
+	await run.check_window();
+	const hz = (await drive.cmd('machine')).displays.find((d) => d.main)?.refresh_hz || 60;
+	fs.mkdirSync(run.resize_dir, { recursive: true });
+	const capture = path.join(os.tmpdir(), `resize-${process.pid}-${run.run_key}`);
+	const proc = spawn(DRIVE, ['frames', String(win.id), '600', capture, String(cfg.scale)], { stdio: ['ignore', 'pipe', 'pipe'] });
+	let err = '';
+	proc.stderr.on('data', (d) => (err += d));
+	const started = await new Promise((resolve) => {
+		createInterface({ input: proc.stdout }).once('line', (l) => resolve(JSON.parse(l)));
+		proc.once('exit', () => resolve(null));
+	});
+	if (!started) throw new Abort(`frame capture did not start: ${err.trim()}`);
+	const stop = async () => {
+		if (proc.exitCode === null) proc.kill('SIGTERM');
+		await new Promise((r) => (proc.exitCode !== null ? r() : proc.once('exit', r)));
+	};
+	try {
+		await sleep(400);
+		const gx = win.x + win.w - cfg.grab, gy = win.y + win.h - cfg.grab;
+		const points = [];
+		for (let c = 0; c < cfg.cycles; c++) {
+			for (let i = c === 0 ? 0 : 1; i <= 2 * cfg.steps; i++) {
+				const k = i <= cfg.steps ? i : 2 * cfg.steps - i;
+				points.push(`${(gx - k * cfg.step.x).toFixed(1)},${(gy - k * cfg.step.y).toFixed(1)}`);
+			}
+		}
+		const pids = (await owned(app)).map((p) => p.pid);
+		const u0 = await usage(pids);
+		const g0 = await gpu_time(pids);
+		const r = await drive.cmd('as', app.pid, 'drag', hz, ...points);
+		if (r.refused) throw new Abort(`input refused (drag): ${r.refused}`);
+		const g1 = await gpu_time(pids);
+		const u1 = await usage(pids);
+		run.inputs.push({ what: `drag ${points.length} events at ${hz} Hz`, t: r.down, down: r.down, up: r.up });
+		const to = r.up + 600e6;
+		await sleep(600);
+		const after = await footprint(pids);
+		// Every size the window had during the drag, largest first.
+		const metas = fs
+			.readFileSync(`${capture}.json`, 'utf8')
+			.split('\n')
+			.filter(Boolean)
+			.map((l) => JSON.parse(l))
+			.filter((m) => m.screen_rect && m.display_ns >= r.down && m.display_ns <= to);
+		const key = (m) => `${Math.round(m.screen_rect.w)}x${Math.round(m.screen_rect.h)}`;
+		const sizes = [...new Set(metas.map(key))].map((k) => k.split('x').map(Number)).filter(([w, h]) => w !== win.w || h !== win.h);
+		if (!sizes.length) throw new Abort(`the corner drag at ${gx},${gy} resized nothing (grab ${cfg.grab} pt inside the corner)`);
+		sizes.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+		const refs = [];
+		for (const [w, h] of sizes.slice(0, cfg.refs_max)) {
+			const a = await drive.cmd('resize', app.pid, w, h);
+			if (refs.length) refs.at(-1).to_ns = a.t[0];
+			refs.push({ w, h, from_ns: a.t[0] });
+			await sleep(cfg.settle_ms);
+		}
+		const back = await drive.cmd('resize', app.pid, win.w, win.h);
+		refs.at(-1).to_ns = back.t[0];
+		await sleep(800);
+		await stop();
+		const plan_file = path.join(run.resize_dir, `${run.run_key}.plan.json`);
+		fs.writeFileSync(plan_file, json({ key: run.run_key, titlebar_pt: run.titlebar, live: { from_ns: r.down, to_ns: to }, refs, examples: cfg.examples }));
+		const { stdout } = await exec(path.join(HARNESS, 'bin/resize-frames'), [capture, plan_file, run.resize_dir], { maxBuffer: 1 << 28 });
+		const judged = JSON.parse(stdout);
+		fs.writeFileSync(path.join(run.resize_dir, `${run.run_key}.frames.json`), json(judged));
+		const { frames, ...counts } = judged;
+		return {
+			drag: { events: points.length, hz, seconds: (r.up - r.down) / 1e9, sizes: sizes.length, gpu_ns: g1 - g0, usage: usage_delta(u0, u1), footprint_after: after },
+			judged: { ...counts, file: path.relative(RESULTS, path.join(run.resize_dir, `${run.run_key}.frames.json`)) }
+		};
+	} finally {
+		await stop();
+		if (!plan.keep_frames) fs.rmSync(`${capture}.raw`, { force: true });
+		if (fs.existsSync(`${capture}.json`)) fs.renameSync(`${capture}.json`, path.join(run.resize_dir, `${run.run_key}.capture.json`));
+		if (plan.keep_frames && fs.existsSync(`${capture}.raw`)) fs.renameSync(`${capture}.raw`, path.join(run.resize_dir, `${run.run_key}.capture.raw`));
+	}
+}
 
 function summary(xs) {
 	if (!xs.length) return null;
@@ -928,6 +1047,8 @@ async function run_one(build, size, n, { calib, record_dir, key, log_dir, breakd
 		rec.wall_exec = app.wall_exec;
 		rec.clock_offset = offset;
 		const run = new Run(app, calib);
+		run.run_key = key; // not `key`: that is Run's key press
+		run.resize_dir = path.join(log_dir ?? os.tmpdir(), '..', 'resize');
 		let result;
 		if (sc.startup) {
 			sampler = top_sampler([app.pid]);
@@ -1273,6 +1394,7 @@ function args_of(argv) {
 		else if (a === '--focus-ax') out.focus_ax = true;
 		else if (a === '--breakdown') out.breakdown = true;
 		else if (a === '--interleave') out.interleave = true;
+		else if (a === '--keep-frames') out.keep_frames = true;
 		else if (a.startsWith('--')) out[a.slice(2)] = argv[++i];
 		else out._.push(a);
 	}
@@ -1293,6 +1415,7 @@ async function session(opts, builds) {
 	if (opts.record === false) plan.record = false;
 	if (opts.env) plan.env = opts.env;
 	if (opts.interleave) plan.interleave = true;
+	if (opts.keep_frames) plan.keep_frames = true;
 	plan.builds = list_of(opts.builds, String) ?? plan.builds ?? ['blitz', 'blitzv8', 'tauri', 'gpuix'].filter((b) => builds[b]);
 	for (const b of plan.builds) if (!builds[b]) throw new Error(`no build ${b} (found: ${Object.keys(builds).join(', ')})`);
 	for (const s of plan.sizes) if (!fs.existsSync(path.join(FIXTURES, `issues-${s}.json`))) throw new Error(`no fixture for ${s}`);
@@ -1454,6 +1577,7 @@ async function main() {
 		} else if (cmd === 'scenario') {
 			const [b, n, size = 1000] = rest;
 			if (opts.idle) plan.idle_s = Number(opts.idle); // shorter idle scenarios, for trying them
+			if (opts.keep_frames) plan.keep_frames = true;
 			if (opts.focus_ax) plan.focus_ax = true;
 			const build = builds[b] ?? die(`no build ${b}`);
 			const file = path.join(RESULTS, 'raw', 'calibration', `calibration-${b}-${size}.json`);

@@ -7,6 +7,36 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## backdrop-filter, drawn by composition (3 Dec 2026, branch `backdrop-filter`, PR #38)
+
+Approach X below, in four steps, each stopped for Shivam's look:
+1. Kept textures and a full-window blur, against a CPU reference.
+2. Re-blurring only what changed.
+3. Drawn in the window: textures the size of each layer grown by the reach,
+   every eligible layer, damage grown by the reach, `SEPAL_BACKDROP=0`.
+4. Measured (`compare/results/backdrop-filter.md`): scenario 12 before and
+   after, typing in the open dialog, scrolling the issue list under a frosted
+   header (`compare/harness/frosted-header.patch`, bench only), and a live
+   resize, each with memory.
+
+All four are done (anyrender_vello_hybrid change 14, its `PATCH.md`), and
+after them: textures kept across a resize while the layer fits, the blur
+rounded with `border-radius`, and where its memory goes (at rest only the
+kept textures; while drawing, vello_gpu's two intermediate textures per
+blur, dropped by the next frame, and what the Metal driver keeps 1-3 s).
+Not done, reported: those intermediates are made and dropped every frame
+while something under a blur changes (scrolling under a header), and what
+is under a header is drawn twice a frame (about 1.0 of the 1.6 ms the blur
+adds to a frame); both in `compare/results/backdrop-filter.md`.
+
+**Live resize flickers, in every build since 0.3.0-alpha.1 at least**
+(scenarios 13-15 in `compare/harness/run.mjs`, judged frame by frame by
+`compare/harness/resize_frames.swift`): 25-50% of a corner drag's frames
+show the next size's frame scaled to the window's current size. The app
+presents the frame for the size the window is about to have before the
+window has it. Next, after #38, on a branch of its own: find the cause, report
+before fixing, then fix and record again (Shivam, 3 Dec).
+
 ## The dialog's filter layers: sized, fixed, and backdrop-filter scoped (3 Dec 2026)
 
 Branch `blur-sizing`, PR #37: a sizing run, then the fix Shivam asked for

@@ -12,13 +12,17 @@ use anyrender::{Paint, PaintRef, PaintScene};
 use kurbo::{Affine, Rect, Shape};
 use std::sync::OnceLock;
 
+use crate::backdrop::Found;
+
 /// More edits than this between two frames: repaint everything.
 const MAX_EDITS: usize = 500;
 /// Damage covering more than this share of the window: repaint everything.
 const MAX_SHARE: f64 = 0.5;
 /// Damage is grown to multiples of these: vello_common's wide tile (256 x 4).
-const ALIGN_X: f64 = 256.0;
-const ALIGN_Y: f64 = 4.0;
+/// change 14: also for what changes under a backdrop layer.
+pub(crate) const ALIGN: (f64, f64) = (256.0, 4.0);
+const ALIGN_X: f64 = ALIGN.0;
+const ALIGN_Y: f64 = ALIGN.1;
 
 /// Whether windows repaint only what changed: on unless `SEPAL_DAMAGE=0`.
 pub(crate) fn enabled() -> bool {
@@ -56,6 +60,9 @@ pub(crate) struct DamageTracker {
     bounds: Vec<Rect>,
     size: (u32, u32),
     valid: bool,
+    /// change 14: the frame's backdrop layers, each with what changed under
+    /// it since the last frame (`None`: anything).
+    backdrops: Vec<(Found, Option<Rect>)>,
 }
 
 impl DamageTracker {
@@ -68,14 +75,21 @@ impl DamageTracker {
     /// returns what has to be repainted. `bounds` (one per command) is filled in.
     pub(crate) fn update(&mut self, commands: Vec<RenderCommand>, size: (u32, u32)) -> Damage {
         let bounds = visible_bounds(&commands);
-        let damage = if !self.valid || self.size != size {
+        let window = Rect::new(0.0, 0.0, f64::from(size.0), f64::from(size.1));
+        let found = if crate::backdrop::enabled() {
+            crate::backdrop::find(&commands, &bounds, window)
+        } else {
+            Vec::new()
+        };
+        let (damage, under) = if !self.valid || self.size != size {
             if trace() {
                 eprintln!("[trace] damage: full repaint (first frame, or the target is new)");
             }
-            Damage::Full
+            (Damage::Full, vec![None; found.len()])
         } else {
-            self.diff(&commands, &bounds, size)
+            self.diff(&commands, &bounds, window, &found)
         };
+        self.backdrops = found.into_iter().zip(under).collect();
         self.commands = commands;
         self.bounds = bounds;
         self.size = size;
@@ -83,24 +97,27 @@ impl DamageTracker {
         damage
     }
 
+    /// change 14: the backdrop layers of the frame just recorded, each with
+    /// what changed under it since the last frame (`None`: anything), for
+    /// `backdrop::Backdrops::update`.
+    pub(crate) fn backdrops(&self) -> &[(Found, Option<Rect>)] {
+        &self.backdrops
+    }
+
     /// The commands of the frame just recorded, and their visible bounds.
     pub(crate) fn current(&self) -> (&[RenderCommand], &[Rect]) {
         (&self.commands, &self.bounds)
     }
 
-    fn diff(&self, commands: &[RenderCommand], bounds: &[Rect], size: (u32, u32)) -> Damage {
-        let mut region = Rect::ZERO;
-        let mut add = |r: Rect| {
-            if r.area() > 0.0 {
-                region = if region.area() > 0.0 { region.union(r) } else { r };
-            }
-        };
-        // A texture registered by the app can change without its command changing.
-        for (command, r) in commands.iter().zip(bounds) {
-            if uses_resource(command) {
-                add(*r);
-            }
-        }
+    /// What has to be repainted, and for each backdrop layer in `found`
+    /// what changed under it.
+    fn diff(
+        &self,
+        commands: &[RenderCommand],
+        bounds: &[Rect],
+        window: Rect,
+        found: &[Found],
+    ) -> (Damage, Vec<Option<Rect>>) {
         // Commands that cannot draw (empty box: clipped away, or NaN geometry, which
         // never compares equal) are left out of the comparison.
         let drawing = |commands: &[RenderCommand], bounds: &[Rect]| -> Vec<usize> {
@@ -113,7 +130,7 @@ impl DamageTracker {
             if trace() {
                 eprintln!("[trace] damage: full repaint (over {MAX_EDITS} commands changed of {})", new.len());
             }
-            return Damage::Full;
+            return (Damage::Full, vec![None; found.len()]);
         };
         if trace() {
             eprintln!(
@@ -123,28 +140,39 @@ impl DamageTracker {
                 unmatched_new.len()
             );
         }
-        for i in unmatched_old {
-            add(self.bounds[old_at[i]]);
+        // What changed, as (index, where): in the last frame, and in this one.
+        let gone: Vec<(usize, Rect)> = unmatched_old.into_iter().map(|i| (old_at[i], self.bounds[old_at[i]])).collect();
+        let mut added: Vec<(usize, Rect)> = unmatched_new.into_iter().map(|i| (new_at[i], bounds[new_at[i]])).collect();
+        // A texture registered by the app can change without its command changing.
+        added.extend((0..commands.len()).filter(|&i| uses_resource(&commands[i])).map(|i| (i, bounds[i])));
+        let before = |changes: &[(usize, Rect)], index: usize| {
+            changes.iter().filter(|&&(i, _)| i < index).fold(Rect::ZERO, |region, &(_, r)| union(region, r))
+        };
+        let region = union(before(&gone, usize::MAX), before(&added, usize::MAX));
+        // change 14: a backdrop layer shows what is painted before it
+        // blurred, so a change there shows in the layer as far as the blur
+        // reaches. Its own drawing changes what is beneath a later one.
+        let last: Vec<Found> = self.backdrops.iter().map(|(f, _)| *f).collect();
+        let mut under = Vec::with_capacity(found.len());
+        let mut shown: Vec<Rect> = Vec::with_capacity(found.len());
+        for (f, m) in found.iter().zip(crate::backdrop::pair(&last, found)) {
+            let Some(m) = m else {
+                // New, or moved: drawn in full.
+                under.push(None);
+                shown.push(f.area);
+                continue;
+            };
+            let changed = [before(&gone, last[m].index), before(&added, f.index)]
+                .into_iter()
+                .chain(shown.iter().copied())
+                .fold(Rect::ZERO, union);
+            let changed = grow_to_filters(changed, &commands[..f.index], &bounds[..f.index]);
+            under.push(Some(changed));
+            shown.push(f.parts(window, changed).1.intersect(f.area));
         }
-        for i in unmatched_new {
-            add(bounds[new_at[i]]);
-        }
-        // A filter's output anywhere depends on its whole layer: a region that cuts
-        // one would draw it from part of what it filters. Grow to whole layers.
-        loop {
-            let grown = commands.iter().zip(bounds).fold(region, |region, (command, r)| {
-                if is_filter_layer(command) && region.intersect(*r).area() > 0.0 {
-                    region.union(*r)
-                } else {
-                    region
-                }
-            });
-            if grown == region {
-                break;
-            }
-            region = grown;
-        }
-        let target = Rect::new(0.0, 0.0, f64::from(size.0), f64::from(size.1));
+        let region = shown.into_iter().fold(region, union);
+        let region = grow_to_filters(region, commands, bounds);
+        let target = window;
         let region = Rect::new(
             (region.x0 / ALIGN_X).floor() * ALIGN_X,
             (region.y0 / ALIGN_Y).floor() * ALIGN_Y,
@@ -152,28 +180,61 @@ impl DamageTracker {
             (region.y1 / ALIGN_Y).ceil() * ALIGN_Y,
         )
         .intersect(target);
-        if region.area() <= 0.0 {
+        let damage = if region.area() <= 0.0 {
             Damage::None
         } else if region.area() > target.area() * MAX_SHARE {
             Damage::Full
         } else {
             Damage::Rect(region)
+        };
+        (damage, under)
+    }
+}
+
+/// Both, where either is empty or not.
+fn union(a: Rect, b: Rect) -> Rect {
+    match (a.area() > 0.0, b.area() > 0.0) {
+        (true, true) => a.union(b),
+        (true, false) => a,
+        (false, _) => b,
+    }
+}
+
+/// A filter's output anywhere depends on its whole layer: a region that cuts
+/// one would draw it from part of what it filters. Grown to whole layers.
+fn grow_to_filters(mut region: Rect, commands: &[RenderCommand], bounds: &[Rect]) -> Rect {
+    loop {
+        let grown = commands.iter().zip(bounds).fold(region, |region, (command, r)| {
+            if is_filter_layer(command) && region.intersect(*r).area() > 0.0 {
+                region.union(*r)
+            } else {
+                region
+            }
+        });
+        if grown == region {
+            return region;
         }
+        region = grown;
     }
 }
 
 /// Draws the commands that touch `region` (with their layers), moved so that the
-/// region's corner is the scene's (0, 0).
+/// region's corner is the scene's (0, 0). The layers of `backdrops` (change 14)
+/// start with their blurred backdrop, drawn inside them so that a layer's
+/// opacity applies to it. Returns how many layers are left open: drawing only
+/// the commands before a backdrop layer leaves its ancestors open.
 pub(crate) fn replay(
     painter: &mut impl PaintScene,
     commands: &[RenderCommand],
     bounds: &[Rect],
     region: Rect,
-) {
+    backdrops: &[crate::backdrop::Draw],
+) -> usize {
     let to_region = Affine::translate((-region.x0, -region.y0));
     let as_clip = grouping_only(commands);
     // Layers that miss the region, with everything in them, are left out.
     let mut skipped = 0usize;
+    let mut open = 0usize;
     for (i, (command, r)) in commands.iter().zip(bounds).enumerate() {
         let hits = r.intersect(region).area() > 0.0;
         match command {
@@ -182,31 +243,37 @@ pub(crate) fn replay(
                     skipped += 1;
                     continue;
                 }
+                open += 1;
                 if as_clip[i] {
                     painter.push_clip_layer(c.fill, to_region * c.transform, &c.clip);
-                    continue;
+                } else {
+                    painter.push_layer(
+                        c.fill,
+                        c.blend,
+                        c.alpha,
+                        to_region * c.transform,
+                        &c.clip,
+                        c.filter.clone(),
+                        c.backdrop_filter.clone(),
+                    );
                 }
-                painter.push_layer(
-                    c.fill,
-                    c.blend,
-                    c.alpha,
-                    to_region * c.transform,
-                    &c.clip,
-                    c.filter.clone(),
-                    c.backdrop_filter.clone(),
-                );
+                if let Some(backdrop) = backdrops.iter().find(|b| b.index == i) {
+                    backdrop.paint(painter, to_region, c, commands.get(i + 1));
+                }
             }
             RenderCommand::PushClipLayer(c) => {
                 if skipped > 0 || !hits {
                     skipped += 1;
                     continue;
                 }
+                open += 1;
                 painter.push_clip_layer(c.fill, to_region * c.transform, &c.clip);
             }
             RenderCommand::PopLayer => {
                 if skipped > 0 {
                     skipped -= 1;
                 } else {
+                    open = open.saturating_sub(1);
                     painter.pop_layer();
                 }
             }
@@ -247,18 +314,20 @@ pub(crate) fn replay(
             ),
         }
     }
+    open
 }
 
 /// For each command, whether it is a layer that only groups, which `replay`
 /// draws as a clip, without a layer texture (change 11): opaque, normal
-/// blending, no filter this renderer draws (a backdrop filter is not drawn,
-/// `filters::BACKDROP_FILTERS_DRAWN`), and nothing inside it blended other than
-/// normally. Such a group composites exactly like its contents drawn directly,
+/// blending, no filter this renderer draws, and nothing inside it blended other
+/// than normally. A backdrop filter does not count (change 14): its blurred
+/// backdrop is drawn first inside the clip, which at opacity 1 is the same.
+/// Such a group composites exactly like its contents drawn directly,
 /// except for a blended child, which blends with what the group drew if there
 /// is a group and with everything beneath if there is not. vello_gpu sizes its
 /// layer texture for the largest layer of a frame; a dialog overlay, a layer
 /// only because of its backdrop filter, made it window-sized.
-fn grouping_only(commands: &[RenderCommand]) -> Vec<bool> {
+pub(crate) fn grouping_only(commands: &[RenderCommand]) -> Vec<bool> {
     let normal = peniko::BlendMode::default();
     let mut out = vec![false; commands.len()];
     let mut open: Vec<usize> = Vec::new();
@@ -272,8 +341,7 @@ fn grouping_only(commands: &[RenderCommand]) -> Vec<bool> {
                 }
                 out[i] = c.alpha == 1.0
                     && c.blend == normal
-                    && !c.filter.as_deref().is_some_and(crate::filters::draws_filter)
-                    && !(crate::filters::BACKDROP_FILTERS_DRAWN && c.backdrop_filter.is_some());
+                    && !c.filter.as_deref().is_some_and(crate::filters::draws_filter);
                 open.push(i);
             }
             RenderCommand::PushClipLayer(_) => open.push(i),
@@ -382,14 +450,12 @@ pub(crate) fn unmatched<T: PartialEq>(
 /// A layer with a CSS filter that this renderer draws (`filters::draws_filter`:
 /// not `blur(0)`, which draws nothing): blitz-paint widens its clip by how far
 /// the filter reaches (blur, drop-shadow offsets), and what it draws anywhere in
-/// there can depend on any command inside it. A backdrop filter counts only when this
-/// renderer draws it (`filters::BACKDROP_FILTERS_DRAWN`): until then the layer
-/// draws as if it had none, and a dialog overlay with one made every change
-/// while the dialog was open a full repaint.
+/// there can depend on any command inside it. A backdrop filter does not make
+/// one (change 14): what it shows is kept blurred whole, and a change beneath
+/// grows by the blur's reach (`DamageTracker::diff`), not to the layer; as a
+/// unit, a dialog overlay made every change under it a full repaint.
 fn is_filter_layer(command: &RenderCommand) -> bool {
-    matches!(command, RenderCommand::PushLayer(c)
-        if c.filter.as_deref().is_some_and(crate::filters::draws_filter)
-            || (crate::filters::BACKDROP_FILTERS_DRAWN && c.backdrop_filter.is_some()))
+    matches!(command, RenderCommand::PushLayer(c) if c.filter.as_deref().is_some_and(crate::filters::draws_filter))
 }
 
 /// Where each command can change pixels, in device space: its shape's box (grown
@@ -533,8 +599,7 @@ mod tests {
     /// A layer that only groups is drawn as a clip (change 11), except where
     /// that would change pixels: a child blended with something other than
     /// normal blends with whatever is beneath, and inside a layer that is only
-    /// what the layer itself drew. Drawn on the GPU (`render_to_rgba`); skipped
-    /// without one.
+    /// what the layer itself drew. Drawn on the GPU; skipped without one.
     #[test]
     fn a_group_with_a_blended_child_keeps_its_layer() {
         use anyrender::PaintScene;
@@ -545,7 +610,10 @@ mod tests {
 
         // Over a yellow page, a group (the outer layer, with a backdrop filter
         // as a dialog overlay has) holding a blue square blended with multiply.
-        let draw = |group_alpha: f32, child_blend: BlendMode| {
+        let Some(mut off) = crate::offscreen::Offscreen::for_tests() else {
+            return;
+        };
+        let draw = |off: &mut crate::offscreen::Offscreen, group_alpha: f32, child_blend: BlendMode| {
             let mut scene = anyrender::Scene::new();
             let backdrop = Arc::new(Filter::linear_list([FilterEffect::blur(2.0)].into_iter()));
             scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(250, 200, 0), None, &Rect::new(0.0, 0.0, 64.0, 64.0));
@@ -557,15 +625,12 @@ mod tests {
             let commands = scene.commands;
             let bounds = super::visible_bounds(&commands);
             let region = Rect::new(0.0, 0.0, 64.0, 64.0);
-            crate::render_to_rgba(64, 64, |painter| super::replay(painter, &commands, &bounds, region))
+            off.render(64, 64, |painter| { super::replay(painter, &commands, &bounds, region, &[]); }).unwrap()
         };
         // The group kept as a layer: alpha just under 1, which nothing draws as a clip.
         let kept = 1.0 - f32::EPSILON;
         for (name, blend) in [("normal", BlendMode::default()), ("multiply", BlendMode::from(Mix::Multiply))] {
-            let (Ok(as_drawn), Ok(as_layer)) = (draw(1.0, blend), draw(kept, blend)) else {
-                eprintln!("skipped, no GPU");
-                return;
-            };
+            let (as_drawn, as_layer) = (draw(&mut off, 1.0, blend), draw(&mut off, kept, blend));
             let differ = as_drawn
                 .chunks(4)
                 .zip(as_layer.chunks(4))
