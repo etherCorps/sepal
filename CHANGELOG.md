@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### `backdrop-filter: blur()` in a window
+
+- **Frosted glass is drawn.** The window's renderer now draws
+  `backdrop-filter` when it is a blur (Tailwind's `backdrop-blur-*`), which
+  Blitz leaves to its Skia backend: what is painted before the element is
+  kept in a texture, blurred into another, and drawn inside the element, so
+  its opacity fades the blur in and out, as a browser does, and the edges of
+  the window are mirrored, as Chrome's are. The textures cover the element
+  grown by the blur's reach, not the window, and go when the element does.
+  A change beneath it repaints only as far as the blur reaches. Every
+  backdrop layer of a frame is drawn (a frosted header under a dialog's
+  overlay included), but not one inside an opacity, filter, blend mode or
+  another backdrop layer, and nothing in screenshots. `SEPAL_BACKDROP=0`
+  turns it off. Sepal's copy of anyrender_vello_hybrid, change 14.
+
 ### Animated overlays draw cheaper
 
 - **A filter that draws nothing makes no filter layer.** tw-animate-css's

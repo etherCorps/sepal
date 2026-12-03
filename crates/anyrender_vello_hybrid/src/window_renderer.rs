@@ -54,7 +54,8 @@ fn depth_texture(device: &wgpu::Device, width: u32, height: u32) -> Option<Textu
 
 /// sepal patch (damage): draws `region` of the recorded frame (in device
 /// pixels) into `target` over what is there, or, with `full` (a texture and its
-/// depth buffer), all of it into that texture instead.
+/// depth buffer), all of it into that texture instead. With the blurred
+/// backdrops of `backdrops` (change 14).
 #[allow(clippy::too_many_arguments)]
 fn draw_region(
     state: &mut ActiveRenderState,
@@ -63,6 +64,7 @@ fn draw_region(
     atlas_page: (u16, u16),
     commands: &[anyrender::recording::RenderCommand],
     bounds: &[kurbo::Rect],
+    backdrops: &[crate::backdrop::Draw],
     region: kurbo::Rect,
     target: &TextureView,
     bindings: &TextureBindings,
@@ -93,7 +95,7 @@ fn draw_region(
             texture_bindings: &mut state.texture_bindings,
             device_handle: &state.render_surface.device_handle,
         };
-        crate::damage::replay(&mut painter, commands, bounds, region, None);
+        crate::damage::replay(&mut painter, commands, bounds, region, backdrops);
     }
     state
         .renderer
@@ -136,6 +138,7 @@ fn verify_frame(
     atlas_page: (u16, u16),
     commands: &[anyrender::recording::RenderCommand],
     bounds: &[kurbo::Rect],
+    backdrops: &[crate::backdrop::Draw],
     kept: &TextureView,
     bindings: &TextureBindings,
 ) {
@@ -162,7 +165,7 @@ fn verify_frame(
     let full_view = full.create_view(&TextureViewDescriptor::default());
     let everything = kurbo::Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
     draw_region(
-        state, scene, cache, atlas_page, commands, bounds, everything, kept, bindings,
+        state, scene, cache, atlas_page, commands, bounds, backdrops, everything, kept, bindings,
         Some(&full_view),
     );
     let row = width as usize * 4;
@@ -252,6 +255,8 @@ struct ActiveRenderState {
     /// over, and how it gets to the surface (`SurfaceCopy`).
     /// The kept frame is `None` while let go when idle (`release_if_idle`).
     kept: Option<(SurfaceCopy, Option<Kept>)>,
+    /// sepal patch (change 14): the textures backdrop layers are drawn from.
+    backdrops: crate::backdrop::Backdrops,
     render_surface: SurfaceRenderer<'static>,
 }
 
@@ -635,9 +640,9 @@ impl VelloHybridWindowRenderer {
     }
 
     /// sepal patch (idle): if no frame was presented for `after`, let go of
-    /// the kept frame and the depth buffer (15 MB each at 2400x1600); the next
-    /// frame makes them again and is drawn in full. Returns whether they were
-    /// let go.
+    /// the kept frame and the depth buffer (15 MB each at 2400x1600), and
+    /// the backdrop layers' textures (change 14); the next frame makes them
+    /// again and is drawn in full. Returns whether they were let go.
     pub fn release_if_idle(&mut self, after: std::time::Duration) -> bool {
         let RenderState::Active(state) = &mut self.render_state else {
             return false;
@@ -649,6 +654,7 @@ impl VelloHybridWindowRenderer {
         if let Some((_, kept)) = &mut state.kept {
             *kept = None;
         }
+        state.backdrops.release(&mut state.texture_bindings);
         // wgpu frees a texture once no submission still to be cleaned up holds it.
         let _ = state.render_surface.device().poll(wgpu::PollType::Poll);
         self.released = true;
@@ -921,6 +927,7 @@ impl WindowRenderer for VelloHybridWindowRenderer {
                     resources,
                     depth_texture_view,
                     kept,
+                    backdrops: Default::default(),
                     render_surface,
                     texture_bindings: FxHashMap::default(),
                     own_textures: FxHashMap::default(),
@@ -978,6 +985,9 @@ impl WindowRenderer for VelloHybridWindowRenderer {
                 if let Some((copy, kept)) = &mut active.kept {
                     *kept = Some(copy.kept(active.render_surface.device(), width, height));
                 }
+                // change 14: they cover the layers inside the window; the next
+                // frame makes them for its size.
+                active.backdrops.release(&mut active.texture_bindings);
             };
         }
     }
@@ -1056,6 +1066,8 @@ impl WindowRenderer for VelloHybridWindowRenderer {
         let mut target_init = TargetInit::Clear(ClearSettings::default());
         // sepal patch (damage): whether to check the frame.
         let mut verify = false;
+        // sepal patch (change 14): the blurred backdrops the frame is drawn with.
+        let mut draws = Vec::new();
         if let (Some(tracker), Some(mut recording)) = (self.damage.as_mut(), recording) {
             let commands = std::mem::take(&mut recording.commands);
             self.recording = recording;
@@ -1063,6 +1075,32 @@ impl WindowRenderer for VelloHybridWindowRenderer {
             if crate::damage::trace() {
                 eprintln!("[trace] damage: {damage:?}");
             }
+            // change 14: the backdrop layers' textures, drawn again where
+            // what is beneath them changed, each in a submit of its own
+            // before this frame's. Also when nothing on screen changed: a
+            // change can reach a texture and not the layer.
+            let atlas_page = self.config.render_settings.memory_settings.image_atlas_config.atlas_size;
+            let mut canvas = crate::backdrop::Canvas {
+                renderer: &mut state.renderer,
+                resources: &mut state.resources,
+                device_handle: &render_surface.device_handle,
+                cache: &mut self.cached_images,
+                own_textures: &mut state.own_textures,
+                texture_bindings: &mut state.texture_bindings,
+                atlas_page,
+                format: DEFAULT_TEXTURE_FORMAT,
+            };
+            let window = kurbo::Rect::new(0., 0., width as f64, height as f64);
+            let (commands, bounds) = tracker.current();
+            draws = match state.backdrops.update(&mut canvas, &mut self.scene, window, commands, bounds, tracker.backdrops()) {
+                Ok(draws) => draws,
+                Err(error) => {
+                    // Drawn without; the next frame starts over, in full.
+                    eprintln!("backdrop-filter: {error}");
+                    tracker.invalidate();
+                    Vec::new()
+                }
+            };
             self.skipped = matches!(damage, crate::damage::Damage::None);
             let region = match damage {
                 // Nothing on screen changed: the window keeps the last frame. Presenting
@@ -1100,7 +1138,7 @@ impl WindowRenderer for VelloHybridWindowRenderer {
                 device_handle: &render_surface.device_handle,
             };
             let (commands, bounds) = tracker.current();
-            crate::damage::replay(&mut scene_painter, commands, bounds, region, None);
+            crate::damage::replay(&mut scene_painter, commands, bounds, region, &draws);
         }
         state.renderer.set_root_offset(root_offset);
 
@@ -1170,6 +1208,7 @@ impl WindowRenderer for VelloHybridWindowRenderer {
                     atlas_page,
                     commands,
                     bounds,
+                    &draws,
                     &texture_view,
                     &texture_bindings,
                 );

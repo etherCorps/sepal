@@ -1,0 +1,39 @@
+Backdrop-filter step 4 only. Not applied; never commit it applied.
+
+A frosted header for the bench Tracker: the page header and the filter bar
+of every issue list become an overlay, `bg-background/70 backdrop-blur`
+(8 px), and the list runs up under them (a 92 px spacer: the header's 48
+and the filter bar's one line of 44), so its rows scroll under the blur.
+Blitz has no `position: sticky`; an absolutely placed overlay over a
+scroll box looks and draws the same. Build the Tracker with it for both
+columns of the scrolling measurement:
+
+    git apply compare/harness/frosted-header.patch
+    VITE_BENCH=1 pnpm --filter tracker build
+    git apply -R compare/harness/frosted-header.patch
+
+diff --git a/examples/tracker/src/lib/list/IssueList.svelte b/examples/tracker/src/lib/list/IssueList.svelte
+index ca9aed1..9d71745 100644
+--- a/examples/tracker/src/lib/list/IssueList.svelte
++++ b/examples/tracker/src/lib/list/IssueList.svelte
+@@ -239,6 +239,8 @@
+ {/snippet}
+ 
+ <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
++	<!-- Bench only (compare/harness/frosted-header.patch): the list scrolls under these. -->
++	<div data-testid="frosted-header" class="bg-background/70 absolute inset-x-0 top-0 z-10 backdrop-blur">
+ 	<PageHeader {title} count={shown === total ? count(total) : `${count(shown)} of ${count(total)}`} />
+ 
+ 	<!--
+@@ -276,8 +278,11 @@
+ 			</div>
+ 		{/if}
+ 	</div>
++	</div>
+ 
+ 	<div data-testid="list" class="min-h-0 flex-1 overflow-y-scroll" {@attach track} onscroll={() => (scroll_top = list?.scrollTop ?? 0)}>
++		<!-- Bench only: the header and the filter bar's one line, 48 + 44 px. -->
++		<div class="h-[92px]"></div>
+ 		{#if shown === 0}
+ 			<div data-testid="empty" class="flex flex-col items-center gap-3 pt-[120px]">
+ 				<p class="text-foreground text-[14px] font-medium">

@@ -91,18 +91,20 @@ any of them changes the filter's output past their own boxes (a drop shadow
 whose colour changed left its old shadow behind). A region that touches such a
 layer grows to all of it, since drawing part of a filter's input gives a
 different output at the cut (a hover next to a shadow erased the part of the
-shadow inside the region). A backdrop filter counts only while this renderer
-draws backdrop filters, which it does not (`filters::BACKDROP_FILTERS_DRAWN`):
-until then such a layer draws as if it had no filter, and counting it made
-every change under the Tracker's dialog overlay (`backdrop-blur-xs` over the
-whole window) a full repaint.
+shadow inside the region). A backdrop filter does not make such a unit
+(change 14): what a backdrop layer shows is kept blurred whole, and a change
+beneath it grows by the blur's reach into the layer instead; as a unit, every
+change under the Tracker's dialog overlay (`backdrop-blur-xs` over the whole
+window) was a full repaint.
 
 Partial frames rely on an opaque base colour: the region is drawn
 `SrcOver` the last frame, starting with the base colour's fill, which covers
 what was there. A window with a transparent base colour would blend the new
 region over the old one; it would have to clear the region first. Partial frames draw without
 the depth buffer (clearing and storing a window-sized one costs more than the
-overdraw it saves there). `SEPAL_DAMAGE=0` turns it off;
+overdraw it saves there). `SEPAL_DAMAGE=0` turns it off, and with it
+backdrop filters (change 14), which are drawn from the recorded frame;
+`SEPAL_BACKDROP=0` draws no backdrop filters and keeps damage tracking;
 `SEPAL_TRACE=1` prints each frame's damage.
 
 Measured on the Tracker (release, 1200x800 at 2x, GPU time from the driver's
@@ -182,9 +184,11 @@ after it repaints correctly (captures match `SEPAL_DAMAGE=0`).
 
 **11. A layer that only groups is drawn as a clip.** `src/damage.rs`,
 `grouping_only`, used by `replay`: a layer with alpha 1, normal blending, no
-filter this renderer draws (backdrop filters are not drawn at all) and nothing
-inside it blended other than normally composites exactly like its contents
-drawn directly, so it is pushed as a clip path, without a layer. A child with a
+filter this renderer draws and nothing inside it blended other than normally
+composites exactly like its contents drawn directly, so it is pushed as a clip
+path, without a layer. A backdrop filter does not stop it (change 14): the
+blurred backdrop is drawn first inside the clip, which at alpha 1 is the
+same. A child with a
 blend mode is what makes the difference: in a group it blends with what the
 group drew, without one with everything beneath (`a_group_with_a_blended_child_
 keeps_its_layer`: a multiply child over a coloured page, 1,024 of 1,024 pixels
@@ -199,8 +203,10 @@ Tracker's dialog overlay, a layer only because it has `backdrop-filter`, made
 it 2400x1600 (15 MB) for as long as the dialog was open. Window captures with
 the dialog open are identical before and after (0 pixels differ).
 
-This and change 6's rule for backdrop filters rely on one check,
-`filters::BACKDROP_FILTERS_DRAWN`; both go away when backdrop filters are drawn.
+Until change 14 this and change 6 counted a backdrop filter only while one
+check, `filters::BACKDROP_FILTERS_DRAWN`, said backdrop filters were drawn.
+Change 14 draws them by composition, which needs neither rule, and the check
+is gone.
 
 Measured against the code before it, interleaved (compare harness, 1,000
 issues, 3 runs each): New issue dialog 123 -> 78 ms GPU, 350 -> 326 ms CPU;
@@ -253,16 +259,25 @@ opened and closed ten times, interleaved, 3 runs each, GPU from the driver;
 5.0 -> 2.9-3.0 ms of GPU, 18.5 -> 12.8 command buffers, no filter pass; the
 scenario 960 -> 676 ms of GPU; the app's peak footprint 395 -> 359 MB.
 
-**14. `backdrop-filter`, drawn by composition** (in progress on branch
-`backdrop-filter`; not drawn in a window yet). `src/backdrop.rs` (new),
-`damage::replay` (a backdrop to draw at its layer; returns the layers it
-left open), and `src/offscreen.rs` (split into `Offscreen`, which tests draw
-through the same `backdrop::Canvas` as the window). vello_gpu has no
-backdrop filters, so what is painted before a backdrop layer is drawn into
-a texture of its own, blurred into another larger than the window by the
-blur's reach (`backdrop::reach`, from vello's own blur plan), filled there
-with the first one mirrored, and drawn at the start of the layer, inside
-it, so the layer's opacity fades it as in a browser. Checked against a
+**14. `backdrop-filter`, drawn by composition.** `src/backdrop.rs` (new),
+`src/damage.rs` (`DamageTracker::diff` and `backdrops`, `replay`'s blurred
+backdrops, `grouping_only`, `is_filter_layer`), `src/window_renderer.rs`
+(`render`, `set_size`, `release_if_idle`, `draw_region`, `verify_frame`),
+`src/filters.rs` (`BACKDROP_FILTERS_DRAWN`, gone), and `src/offscreen.rs`
+(split into `Offscreen`, which tests draw through the same
+`backdrop::Canvas` as the window, in RGBA or the window's BGRA). vello_gpu
+has no backdrop filters, so for each backdrop layer what is painted before
+it is drawn into a texture of its own, blurred into another that reaches
+past it by the blur's reach (`backdrop::reach`, from vello's own blur
+plan), filled past the window's edges with the first one mirrored, and
+drawn at the start of the layer, inside it, so the layer's opacity fades it
+as in a browser. Drawn: a layer whose backdrop filter's first function is a
+blur, with normal blending and no filter of its own that draws, inside
+layers that only clip or group (`backdrop::find`). One inside an opacity
+below 1, a filter, a blend mode or another backdrop layer (a backdrop root
+in a browser) is drawn without its backdrop, as before; so is everything
+with `SEPAL_BACKDROP=0`, and without damage tracking (`SEPAL_DAMAGE=0`),
+whose recorded frame this needs. Checked against a
 Gaussian blur on the CPU with mirrored edges
 (`backdrop::tests::a_backdrop_blur_matches_a_reference_with_mirrored_edges`:
 1.6/255 at most, 0.27 on average, at opacity 1 and 0.5).
@@ -282,10 +297,52 @@ repaint's to the bit, but for the antialiased edge off the grid, 1/255
 apart, as in damage tracking's own partial repaints. Without the clip layer
 the part is 23/255 off, with a clip path 27, off the grid 2.
 
+In a window (`backdrop::Backdrops`, from `render` after the frame is
+recorded and diffed, each texture drawn in a submit of its own before the
+frame's): every eligible layer is drawn, each from what is painted before
+it, earlier backdrops included. Its textures cover the layer, not the
+window (`Found::areas`): the blurred one the layer inside the window, on
+the blur's grid, grown by the reach; the other that grown once more, inside
+the window, on damage's grid. A frosted header of 48 px at 2x
+(`backdrop-blur`, sigma 16, reach 80) keeps 2400x184 and 2560x264 (about
+4.5 MB) instead of two window-sized textures (about 33 MB). A layer is the
+same from frame to frame if its area and blur are (`backdrop::pair`); a new
+or moved one gets new textures, drawn in full, and the textures of layers
+gone are let go (a dialog that closes). `set_size` and `release_if_idle`
+let all of them go; the next frame makes them again, for its size. The
+textures are made in the renderer's format, which its pipelines are made
+for (BGRA in a window): a texture of another format cannot be drawn into,
+"wgpu error: Validation Error".
+
+Damage (`DamageTracker::diff`): what changed before a layer (commands gone
+before it in the last frame, new before it in this one, an earlier backdrop
+layer's drawing, all grown to whole filter layers) is what its first
+texture draws again, aligned as damage is; the blurred one is drawn again
+over that change grown by the reach, on the blur's grid, and that part of
+the layer is repainted. A change painted after the layer, or out of the
+blur's reach, repaints only its own box. A backdrop layer is no filter
+unit (change 6) and does not stop a group being drawn as a clip (change
+11).
+
+Tests (`backdrop::tests`, through a `Window` that draws as `render`
+does): a header along the top edge and a card in the middle keep textures
+of their own size and come out within 1.9/255 of a CPU Gaussian blur of the
+whole window, mirrored at its edges; a header and a dialog overlay in one
+frame within 1.7/255, the overlay's backdrop being the page with the header
+frosted, and after a change under the header the frame drawn in part is the
+fresh window's to the bit; resizing with the overlay open, in BGRA, lets
+both textures go at once, makes them at the new size and draws as a fresh
+window of that size, to the bit; a frame without the overlay lets its
+textures go; damage reaches 40 px into a card from a box 20 px from it, and
+not at all from a box 90 px away or painted after the card. GPU tests say
+"skipped, no GPU" without one and "skipped, software GPU" on llvmpipe,
+lavapipe or WARP (`Offscreen::for_tests`), where tolerances measured here
+need not hold.
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
-`cargo:patched=15`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=16`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-anyrender-vello-hybrid"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_ANYRENDER_VELLO_HYBRID_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock

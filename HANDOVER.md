@@ -7,6 +7,19 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## backdrop-filter, drawn by composition (3 Dec 2026, branch `backdrop-filter`, PR #38)
+
+Approach X below, in four steps, each stopped for Shivam's look:
+1. Kept textures and a full-window blur, against a CPU reference.
+2. Re-blurring only what changed.
+3. Drawn in the window: textures the size of each layer grown by the reach,
+   every eligible layer, damage grown by the reach, `SEPAL_BACKDROP=0`.
+4. Next: scenario 12 before and after, typing in the open dialog, and
+   scrolling the issue list under a frosted header (added to the bench
+   Tracker for the measurement only), each with memory.
+
+Steps 1-3 are done (anyrender_vello_hybrid change 14, its `PATCH.md`).
+
 ## The dialog's filter layers: sized, fixed, and backdrop-filter scoped (3 Dec 2026)
 
 Branch `blur-sizing`, PR #37: a sizing run, then the fix Shivam asked for
