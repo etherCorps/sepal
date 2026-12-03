@@ -64,8 +64,8 @@ no patched crate.
   say nothing about why. What an app without the DOM layer does not get
   is the form's methods and properties. It costs every app 5.4 KB of its
   minified bundle (a page with one field: 145,047 to 150,483 bytes).
-- **`input`, `click` and `keydown` are always listened for** (accepted, if
-  small; measured). Without `input` a field's `value` was only true when
+- **`input`, `click` and `keydown` are always listened for** (accepted on
+  2 Dec at the 4.6 µs measured below). Without `input` a field's `value` was only true when
   the page listened itself. One key press in a text field, from the host
   getting the key to the end of the turn the app handled it in (Blitz's
   edit, the dispatches, the app's listener, its ops applied; no layout),
@@ -93,7 +93,12 @@ no patched crate.
   not move it, as in a browser a submit moves no default; a successful
   one under `use:enhance` or remote `form()` is followed by SvelteKit's
   own `reset()`, which does. It cannot be dropped at the submit itself:
-  that reset comes after, and would find nothing to put back.
+  that reset comes after, and would find nothing to put back. So an app
+  that takes a submit itself and never resets goes back, on a later
+  reset, to what was there before the first edit, not to what it
+  submitted; left as it is (Shivam, 2 Dec): a browser does the same.
+  A control with `defaultValue` or `defaultChecked` goes to that
+  instead (kept, 2 Dec).
 - **A reset sends no `input` event** (the first build sent one that did
   not bubble, to each control it put back; not accepted, and gone). Every
   `oninput` on the control would have run. What was asked, and found:

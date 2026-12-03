@@ -614,8 +614,9 @@ A `<form>` does what it does on the web, with or without `dom: true`:
   (every one of a `multiple`), and the submitting button's own name and
   value. A control that is disabled or has no name sends nothing.
 - **`reset`** comes from a reset button and from `reset()`. Unless a
-  listener cancels it, every control the user changed goes back to what it
-  held before, and `bind:value` follows.
+  listener cancels it, a control with `defaultValue` or `defaultChecked`
+  goes back to that, every other control the user changed goes back to
+  what it held before, and `bind:value` follows.
 
 With `dom: true`, and so in every SvelteKit app, a form also has
 `requestSubmit(submitter)`, `submit()`, `reset()`, `elements`, `length`,
