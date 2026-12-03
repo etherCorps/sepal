@@ -93,7 +93,7 @@ fn draw_region(
             texture_bindings: &mut state.texture_bindings,
             device_handle: &state.render_surface.device_handle,
         };
-        crate::damage::replay(&mut painter, commands, bounds, region);
+        crate::damage::replay(&mut painter, commands, bounds, region, None);
     }
     state
         .renderer
@@ -1100,7 +1100,7 @@ impl WindowRenderer for VelloHybridWindowRenderer {
                 device_handle: &render_surface.device_handle,
             };
             let (commands, bounds) = tracker.current();
-            crate::damage::replay(&mut scene_painter, commands, bounds, region);
+            crate::damage::replay(&mut scene_painter, commands, bounds, region, None);
         }
         state.renderer.set_root_offset(root_offset);
 

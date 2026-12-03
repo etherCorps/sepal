@@ -2,7 +2,7 @@
 
 This is the crates.io source of `anyrender_vello_hybrid` 0.11.0 (MIT OR
 Apache-2.0, https://github.com/DioxusLabs/anyrender), the renderer Blitz draws
-windows with, with thirteen changes. `crates/host/Cargo.toml` swaps it in through
+windows with, with fourteen changes. `crates/host/Cargo.toml` swaps it in through
 `[patch.crates-io]`. All are marked `sepal patch`.
 
 ## The changes
@@ -253,10 +253,24 @@ opened and closed ten times, interleaved, 3 runs each, GPU from the driver;
 5.0 -> 2.9-3.0 ms of GPU, 18.5 -> 12.8 command buffers, no filter pass; the
 scenario 960 -> 676 ms of GPU; the app's peak footprint 395 -> 359 MB.
 
+**14. `backdrop-filter`, drawn by composition** (in progress on branch
+`backdrop-filter`; not drawn in a window yet). `src/backdrop.rs` (new),
+`damage::replay` (a backdrop to draw at its layer; returns the layers it
+left open), and `src/offscreen.rs` (split into `Offscreen`, which tests draw
+through the same `backdrop::Canvas` as the window). vello_gpu has no
+backdrop filters, so what is painted before a backdrop layer is drawn into
+a texture of its own, blurred into another larger than the window by the
+blur's reach (`backdrop::reach`, from vello's own blur plan), filled there
+with the first one mirrored, and drawn at the start of the layer, inside
+it, so the layer's opacity fades it as in a browser. Checked against a
+Gaussian blur on the CPU with mirrored edges
+(`backdrop::tests::a_backdrop_blur_matches_a_reference_with_mirrored_edges`:
+1.6/255 at most, 0.27 on average, at opacity 1 and 0.5).
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
-`cargo:patched=13`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=14`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-anyrender-vello-hybrid"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_ANYRENDER_VELLO_HYBRID_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock

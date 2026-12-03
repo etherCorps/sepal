@@ -163,17 +163,22 @@ impl DamageTracker {
 }
 
 /// Draws the commands that touch `region` (with their layers), moved so that the
-/// region's corner is the scene's (0, 0).
+/// region's corner is the scene's (0, 0). With `backdrop` (change 14), its
+/// layer starts with the blurred backdrop, drawn inside it so that the layer's
+/// opacity applies to it. Returns how many layers are left open: drawing only
+/// the commands before a backdrop layer leaves its ancestors open.
 pub(crate) fn replay(
     painter: &mut impl PaintScene,
     commands: &[RenderCommand],
     bounds: &[Rect],
     region: Rect,
-) {
+    backdrop: Option<&crate::backdrop::Draw>,
+) -> usize {
     let to_region = Affine::translate((-region.x0, -region.y0));
     let as_clip = grouping_only(commands);
     // Layers that miss the region, with everything in them, are left out.
     let mut skipped = 0usize;
+    let mut open = 0usize;
     for (i, (command, r)) in commands.iter().zip(bounds).enumerate() {
         let hits = r.intersect(region).area() > 0.0;
         match command {
@@ -182,31 +187,37 @@ pub(crate) fn replay(
                     skipped += 1;
                     continue;
                 }
+                open += 1;
                 if as_clip[i] {
                     painter.push_clip_layer(c.fill, to_region * c.transform, &c.clip);
-                    continue;
+                } else {
+                    painter.push_layer(
+                        c.fill,
+                        c.blend,
+                        c.alpha,
+                        to_region * c.transform,
+                        &c.clip,
+                        c.filter.clone(),
+                        c.backdrop_filter.clone(),
+                    );
                 }
-                painter.push_layer(
-                    c.fill,
-                    c.blend,
-                    c.alpha,
-                    to_region * c.transform,
-                    &c.clip,
-                    c.filter.clone(),
-                    c.backdrop_filter.clone(),
-                );
+                if let Some(backdrop) = backdrop.filter(|b| b.index == i) {
+                    backdrop.paint(painter, to_region, c);
+                }
             }
             RenderCommand::PushClipLayer(c) => {
                 if skipped > 0 || !hits {
                     skipped += 1;
                     continue;
                 }
+                open += 1;
                 painter.push_clip_layer(c.fill, to_region * c.transform, &c.clip);
             }
             RenderCommand::PopLayer => {
                 if skipped > 0 {
                     skipped -= 1;
                 } else {
+                    open = open.saturating_sub(1);
                     painter.pop_layer();
                 }
             }
@@ -247,6 +258,7 @@ pub(crate) fn replay(
             ),
         }
     }
+    open
 }
 
 /// For each command, whether it is a layer that only groups, which `replay`
@@ -258,7 +270,7 @@ pub(crate) fn replay(
 /// is a group and with everything beneath if there is not. vello_gpu sizes its
 /// layer texture for the largest layer of a frame; a dialog overlay, a layer
 /// only because of its backdrop filter, made it window-sized.
-fn grouping_only(commands: &[RenderCommand]) -> Vec<bool> {
+pub(crate) fn grouping_only(commands: &[RenderCommand]) -> Vec<bool> {
     let normal = peniko::BlendMode::default();
     let mut out = vec![false; commands.len()];
     let mut open: Vec<usize> = Vec::new();
@@ -557,7 +569,7 @@ mod tests {
             let commands = scene.commands;
             let bounds = super::visible_bounds(&commands);
             let region = Rect::new(0.0, 0.0, 64.0, 64.0);
-            crate::render_to_rgba(64, 64, |painter| super::replay(painter, &commands, &bounds, region))
+            crate::render_to_rgba(64, 64, |painter| { super::replay(painter, &commands, &bounds, region, None); })
         };
         // The group kept as a layer: alpha just under 1, which nothing draws as a clip.
         let kept = 1.0 - f32::EPSILON;
