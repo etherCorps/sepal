@@ -267,10 +267,25 @@ Gaussian blur on the CPU with mirrored edges
 (`backdrop::tests::a_backdrop_blur_matches_a_reference_with_mirrored_edges`:
 1.6/255 at most, 0.27 on average, at opacity 1 and 0.5).
 
+A change underneath is drawn into the first texture over its region only,
+aligned as damage is (`damage::ALIGN`), and blurred again over that region
+grown by the reach (`Kept::reblur`): from an input grown by the reach once
+more, with origins on the blur's downscaled grid, in an isolated clip layer
+of vello_gpu's own (`Scene::push_clip_layer`), which clips the blur's output
+and not its input. A clip path (anyrender's `push_clip_layer`) is drawn
+again inside a filter layer and cuts its input; vello_gpu draws a filter's
+input only 3 sigma past the scene (24 px for sigma 8, against a reach of
+40). `backdrop::tests::a_partial_reblur_equals_a_full_one`: for a change in
+the middle, one at the window's edge and one off the pixel grid, the blur
+of a part equals the whole blur's to the bit; the first texture is the full
+repaint's to the bit, but for the antialiased edge off the grid, 1/255
+apart, as in damage tracking's own partial repaints. Without the clip layer
+the part is 23/255 off, with a clip path 27, off the grid 2.
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
-`cargo:patched=14`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=15`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-anyrender-vello-hybrid"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_ANYRENDER_VELLO_HYBRID_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use anyrender::filters::{Filter, FilterEffect};
 use anyrender::recording::{LayerCommand, RenderCommand};
 use anyrender::{PaintRef, PaintScene, ResourceId};
-use kurbo::{Affine, Rect};
+use kurbo::{Affine, Rect, Shape};
 use peniko::{BlendMode, Extend, Fill, ImageBrush, ImageSampler};
 use rustc_hash::FxHashMap;
 use vello_common::TextureId;
@@ -233,7 +233,9 @@ impl Kept {
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba8Unorm,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        // The tests read them back.
+                        | if cfg!(test) { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() },
                     view_formats: &[],
                 })
                 .create_view(&TextureViewDescriptor::default())
@@ -252,59 +254,99 @@ impl Kept {
         bindings.remove(&self.blurred_id);
     }
 
-    /// Draws everything before the backdrop layer into `beneath`, and all of
-    /// it, mirrored past the window's edges, blurred into `blurred`.
-    pub(crate) fn blur_all(
+    /// Draws what is before the backdrop layer into `beneath` where it
+    /// `changed` (device pixels of the window; all of it for a first frame),
+    /// and blurs again what that changes (`reblur`). Drawn over what is kept
+    /// (`SrcOver`), as damage tracking draws the window, which needs the
+    /// page opaque: the window's base colour.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn blur(
         &self,
         canvas: &mut Canvas<'_>,
         scene: &mut Scene,
         commands: &[RenderCommand],
         bounds: &[Rect],
         found: Found,
+        changed: Rect,
     ) -> Result<(), String> {
-        let window = Rect::new(0.0, 0.0, f64::from(self.size.0), f64::from(self.size.1));
+        let changed = self.align(changed, crate::damage::ALIGN);
+        if changed.area() <= 0.0 {
+            return Ok(());
+        }
         let before = found.index;
-        canvas.draw(
-            scene,
-            &self.beneath,
-            self.size,
-            window,
-            TargetInit::Clear(ClearSettings::default()),
-            Some(self.beneath_id),
-            |painter| {
-                let open = crate::damage::replay(painter, &commands[..before], &bounds[..before], window, None);
-                for _ in 0..open {
-                    painter.pop_layer();
-                }
-            },
-        )?;
+        let init = self.init(changed);
+        canvas.draw(scene, &self.beneath, self.size, changed, init, Some(self.beneath_id), |painter| {
+            let open = crate::damage::replay(painter, &commands[..before], &bounds[..before], changed, None);
+            for _ in 0..open {
+                painter.pop_layer();
+            }
+        })?;
+        self.reblur(canvas, scene, found.sigma, changed)
+    }
+
+    /// Blurs `beneath` into `blurred` again where `changed` reaches: grown by
+    /// the reach.
+    ///
+    /// A part is blurred from its own input grown by the reach once more,
+    /// with origins on the blur's downscaled grid, so it comes out as the
+    /// whole blur would: same input, same grid. Only the part is written:
+    /// vello_gpu draws a filter's input just 3 sigma past the scene (its
+    /// `source_padding`), short of the reach, so the scene is the grown input
+    /// and an isolated clip layer of vello_gpu's own, which clips the
+    /// filter's output and not its input (a clip path would be drawn again
+    /// inside the filter), keeps the rest.
+    fn reblur(&self, canvas: &mut Canvas<'_>, scene: &mut Scene, sigma: f32, changed: Rect) -> Result<(), String> {
+        let grid = f64::from(1u32 << GaussianBlur::new(sigma, EdgeMode::None).n_decimations);
+        // In `blurred`'s pixels, which are the window's moved by the margin.
         let margin = f64::from(self.margin);
+        let window_part = self.align(changed.inflate(margin, margin), (grid, grid));
+        let init = self.init(window_part);
+        let output = window_part + kurbo::Vec2::new(margin, margin);
+        let input = output.inflate(margin, margin);
         let size = (self.size.0 + 2 * self.margin, self.size.1 + 2 * self.margin);
-        let all = Rect::new(0.0, 0.0, f64::from(size.0), f64::from(size.1));
+        let scene_rect = Rect::from_origin_size((0.0, 0.0), input.size());
         let mirrored = ImageBrush {
             image: self.beneath_id,
             sampler: ImageSampler { x_extend: Extend::Reflect, y_extend: Extend::Reflect, ..Default::default() },
         };
-        let blur = Arc::new(Filter::linear_list([FilterEffect::blur(found.sigma)].into_iter()));
-        canvas.draw(
-            scene,
-            &self.blurred,
-            size,
-            all,
-            TargetInit::Clear(ClearSettings::default()),
-            Some(self.blurred_id),
-            |painter| {
-                painter.push_layer(Fill::NonZero, BlendMode::default(), 1.0, Affine::IDENTITY, &all, Some(blur), None);
-                painter.fill(
-                    Fill::NonZero,
-                    Affine::IDENTITY,
-                    PaintRef::Resource(mirrored),
-                    Some(Affine::translate((margin, margin))),
-                    &all,
-                );
-                painter.pop_layer();
-            },
-        )
+        let blur = Arc::new(Filter::linear_list([FilterEffect::blur(sigma)].into_iter()));
+        // Blurring everything writes past the window only into the margin,
+        // which nothing reads.
+        let clip = matches!(init, TargetInit::SrcOver);
+        canvas.draw(scene, &self.blurred, size, input, init, Some(self.blurred_id), |painter| {
+            if clip {
+                painter.scene.set_transform(Affine::IDENTITY);
+                painter.scene.push_clip_layer(&(output - input.origin().to_vec2()).to_path(0.1));
+            }
+            painter.push_layer(Fill::NonZero, BlendMode::default(), 1.0, Affine::IDENTITY, &scene_rect, Some(blur), None);
+            painter.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                PaintRef::Resource(mirrored),
+                Some(Affine::translate((margin - input.x0, margin - input.y0))),
+                &scene_rect,
+            );
+            painter.pop_layer();
+            if clip {
+                painter.scene.pop_layer();
+            }
+        })
+    }
+
+    /// `r` grown to multiples of `x` and `y`, inside the window.
+    fn align(&self, r: Rect, (x, y): (f64, f64)) -> Rect {
+        let window = Rect::new(0.0, 0.0, f64::from(self.size.0), f64::from(self.size.1));
+        Rect::new((r.x0 / x).floor() * x, (r.y0 / y).floor() * y, (r.x1 / x).ceil() * x, (r.y1 / y).ceil() * y)
+            .intersect(window)
+    }
+
+    /// Cleared when all of the window is drawn again, drawn over otherwise.
+    fn init(&self, region: Rect) -> TargetInit<'static> {
+        if region.size() == kurbo::Size::new(f64::from(self.size.0), f64::from(self.size.1)) {
+            TargetInit::Clear(ClearSettings::default())
+        } else {
+            TargetInit::SrcOver
+        }
     }
 
     /// What `damage::replay` draws at the backdrop layer.
@@ -339,8 +381,16 @@ mod tests {
     /// The page with an overlay over all of it: `backdrop-filter: blur(sigma)`,
     /// a 10% black background and `opacity: alpha`.
     fn frame(alpha: f32, sigma: f32) -> Vec<RenderCommand> {
+        changed_frame(alpha, sigma, None)
+    }
+
+    /// `frame`, with an orange box on the page at `change`.
+    fn changed_frame(alpha: f32, sigma: f32, change: Option<Rect>) -> Vec<RenderCommand> {
         let mut scene = anyrender::Scene::new();
         page(&mut scene);
+        if let Some(change) = change {
+            scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(250, 150, 20), None, &change);
+        }
         let all = Rect::new(0.0, 0.0, f64::from(W), f64::from(H));
         let backdrop = Arc::new(Filter::linear_list([FilterEffect::blur(sigma)].into_iter()));
         scene.push_layer(Fill::NonZero, BlendMode::default(), alpha, Affine::IDENTITY, &all, None, Some(backdrop));
@@ -361,7 +411,7 @@ mod tests {
         let window = Rect::new(0.0, 0.0, f64::from(W), f64::from(H));
         {
             let (mut canvas, scene) = off.canvas();
-            kept.blur_all(&mut canvas, scene, commands, &bounds, found).unwrap();
+            kept.blur(&mut canvas, scene, commands, &bounds, found, window).unwrap();
             let draw = kept.draw(found);
             canvas
                 .draw(scene, &view, (W, H), window, TargetInit::Clear(ClearSettings::default()), None, |painter| {
@@ -490,6 +540,87 @@ mod tests {
             let off_edge = edges(&got).into_iter().map(|i| (f32::from(got[i]) - unmirrored[i]).abs()).fold(0.0, f32::max);
             eprintln!("alpha {alpha}: at the edges, {off_edge:.1} from a blur with nothing past them");
             assert!(off_edge > 10.0, "alpha {alpha}: the edges look unmirrored");
+        }
+    }
+
+    /// Step 2: after a change underneath, blurring again only the change grown
+    /// by the reach gives what blurring everything again gives: in the
+    /// middle, at the window's edge (mirrored), and for a box off the pixel
+    /// grid.
+    #[test]
+    fn a_partial_reblur_equals_a_full_one() {
+        let Ok(mut off) = Offscreen::new() else {
+            eprintln!("skipped, no GPU");
+            return;
+        };
+        // blur(4px) at 2x, as the Tracker's dialog: reach 40, a 4 px grid.
+        let sigma = 8.0;
+        let margin = reach(sigma);
+        let window = Rect::new(0.0, 0.0, f64::from(W), f64::from(H));
+        let device = off.device_handle.device.clone();
+        // `beneath` and the window's part of `blurred`, read back.
+        let read = |off: &Offscreen, kept: &Kept| -> (Vec<u8>, Vec<u8>) {
+            let beneath = off.read(kept.beneath.texture()).unwrap();
+            let blurred = off.read(kept.blurred.texture()).unwrap();
+            let row = (W + 2 * margin) as usize * 4;
+            let inside = (margin..margin + H)
+                .flat_map(|y| {
+                    let start = y as usize * row + margin as usize * 4;
+                    blurred[start..start + W as usize * 4].to_vec()
+                })
+                .collect();
+            (beneath, inside)
+        };
+        let largest = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(&x, &y)| x.abs_diff(y)).max().unwrap();
+        let old = changed_frame(1.0, sigma, None);
+        for (change, exact) in [
+            (Rect::new(80.0, 48.0, 96.0, 64.0), true),
+            (Rect::new(0.0, 60.0, 10.0, 70.0), true),
+            // Its edge at y = 101.3, drawn from the region's corner (y = 100),
+            // rounds 1/255 away from the same edge drawn from the window's:
+            // damage tracking's own rounding, which `SEPAL_DAMAGE=verify`
+            // allows up to 2. The blur passes it on, and adds nothing (below).
+            (Rect::new(151.5, 101.3, 160.2, 128.0), false),
+        ] {
+            let new = changed_frame(1.0, sigma, Some(change));
+            let (old_bounds, new_bounds) = (crate::damage::visible_bounds(&old), crate::damage::visible_bounds(&new));
+            let partial = Kept::new(&device, (W, H), margin, &mut off.bindings);
+            let full = Kept::new(&device, (W, H), margin, &mut off.bindings);
+            {
+                let (mut canvas, scene) = off.canvas();
+                partial.blur(&mut canvas, scene, &old, &old_bounds, find(&old).unwrap(), window).unwrap();
+            }
+            let (_, blurred_before) = read(&off, &partial);
+            {
+                let (mut canvas, scene) = off.canvas();
+                // The box moves the backdrop layer one command on.
+                let found = find(&new).unwrap();
+                partial.blur(&mut canvas, scene, &new, &new_bounds, found, change).unwrap();
+                full.blur(&mut canvas, scene, &new, &new_bounds, found, window).unwrap();
+            }
+            let (partial_beneath, partial_blurred) = read(&off, &partial);
+            let (full_beneath, full_blurred) = read(&off, &full);
+            // The blur alone: the full one blurred again where the change
+            // reaches, from the same `beneath`, comes out the same.
+            {
+                let (mut canvas, scene) = off.canvas();
+                full.reblur(&mut canvas, scene, sigma, change).unwrap();
+            }
+            let (_, blurred_again) = read(&off, &full);
+            partial.release(&mut off.bindings);
+            full.release(&mut off.bindings);
+            let moved = largest(&blurred_before, &full_blurred);
+            let beneath = largest(&partial_beneath, &full_beneath);
+            let blurred = largest(&partial_blurred, &full_blurred);
+            let again = largest(&blurred_again, &full_blurred);
+            eprintln!(
+                "change {change:?}: the blur moved up to {moved}; partial against full: beneath {beneath}, \
+                 blurred {blurred}; the blur alone {again}"
+            );
+            assert!(moved > 20, "the change does not show in the blur");
+            let allowed = if exact { 0 } else { 1 };
+            assert!(beneath <= allowed && blurred <= allowed, "a partial re-blur differs from a full one");
+            assert_eq!(again, 0, "a partial blur differs from the full one");
         }
     }
 

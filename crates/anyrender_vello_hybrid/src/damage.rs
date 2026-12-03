@@ -17,8 +17,10 @@ const MAX_EDITS: usize = 500;
 /// Damage covering more than this share of the window: repaint everything.
 const MAX_SHARE: f64 = 0.5;
 /// Damage is grown to multiples of these: vello_common's wide tile (256 x 4).
-const ALIGN_X: f64 = 256.0;
-const ALIGN_Y: f64 = 4.0;
+/// change 14: also for what changes under a backdrop layer.
+pub(crate) const ALIGN: (f64, f64) = (256.0, 4.0);
+const ALIGN_X: f64 = ALIGN.0;
+const ALIGN_Y: f64 = ALIGN.1;
 
 /// Whether windows repaint only what changed: on unless `SEPAL_DAMAGE=0`.
 pub(crate) fn enabled() -> bool {
