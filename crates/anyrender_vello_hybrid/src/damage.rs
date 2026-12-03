@@ -258,7 +258,7 @@ pub(crate) fn replay(
                     );
                 }
                 if let Some(backdrop) = backdrops.iter().find(|b| b.index == i) {
-                    backdrop.paint(painter, to_region, c);
+                    backdrop.paint(painter, to_region, c, commands.get(i + 1));
                 }
             }
             RenderCommand::PushClipLayer(c) => {

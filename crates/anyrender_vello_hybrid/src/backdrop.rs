@@ -30,7 +30,8 @@ use rustc_hash::FxHashMap;
 use vello_common::TextureId;
 use vello_common::filter::gaussian_blur::GaussianBlur;
 use vello_common::filter_effects::EdgeMode;
-use vello_common::paint::ImageId;
+use vello_common::geometry::RectU16;
+use vello_common::paint::{ImageId, ImageSource, PaintType};
 use vello_gpu::{ClearSettings, RenderSize, Renderer, Resources, Scene, TargetInit, TextureBindings};
 use wgpu::{CommandEncoderDescriptor, TextureView, TextureViewDescriptor};
 use wgpu_context::DeviceHandle;
@@ -265,16 +266,40 @@ pub(crate) struct Draw {
 }
 
 impl Draw {
-    /// Fills the layer's clip with the blurred backdrop, pixel for pixel
-    /// where it is on the screen.
-    pub(crate) fn paint(&self, painter: &mut impl PaintScene, to_region: Affine, layer: &LayerCommand) {
+    /// Fills the element's border box with the blurred backdrop, pixel for
+    /// pixel where it is on the screen. blitz-paint clips the layer to the
+    /// border box's bounding rectangle, so a rounded border box comes from the
+    /// layer's `first` command: the background colour's fill, or with
+    /// background images only their clip, when it covers the same box
+    /// (`background-clip: border-box`, the default). Without one, as for a
+    /// transparent background, the backdrop stays a rectangle.
+    pub(crate) fn paint(
+        &self,
+        painter: &mut impl PaintScene,
+        to_region: Affine,
+        layer: &LayerCommand,
+        first: Option<&RenderCommand>,
+    ) {
+        let border_box = |transform: Affine, path: &kurbo::BezPath| {
+            let (a, b) = (path.bounding_box(), layer.clip.bounding_box());
+            transform == layer.transform
+                && (a.x0 - b.x0).abs() < 0.5
+                && (a.y0 - b.y0).abs() < 0.5
+                && (a.x1 - b.x1).abs() < 0.5
+                && (a.y1 - b.y1).abs() < 0.5
+        };
+        let shape = match first {
+            Some(RenderCommand::Fill(f)) if border_box(f.transform, &f.shape) => &f.shape,
+            Some(RenderCommand::PushClipLayer(c)) if border_box(c.transform, &c.clip) => &c.clip,
+            _ => &layer.clip,
+        };
         let brush = ImageBrush { image: self.image, sampler: ImageSampler::default() };
         painter.fill(
             Fill::NonZero,
             to_region * layer.transform,
             PaintRef::Resource(brush),
             Some(layer.transform.inverse() * Affine::translate(self.origin.to_vec2())),
-            &layer.clip,
+            shape,
         );
     }
 }
@@ -290,9 +315,11 @@ impl Backdrops {
     /// Brings the textures up to the frame: for each of its backdrop
     /// layers, with what changed under it since the last frame (`None`:
     /// anything; `DamageTracker::backdrops`), draws what is beneath again
-    /// where it changed and blurs that again. Textures of layers gone are
-    /// let go, and a new layer's are made and drawn in full. Returns what
-    /// `damage::replay` draws the frame with.
+    /// where it changed and blurs that again. A layer that is not the last
+    /// frame's (new, moved, resized, or the window resized) is drawn in full,
+    /// into textures it does not outgrow: its own last frame's, or another
+    /// gone layer's; it gets new ones only when it does. Textures no layer
+    /// took are let go. Returns what `damage::replay` draws the frame with.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn update(
         &mut self,
@@ -306,15 +333,32 @@ impl Backdrops {
         let old_found: Vec<Found> = self.kept.iter().map(|k| k.found).collect();
         let new_found: Vec<Found> = layers.iter().map(|(f, _)| *f).collect();
         let pairs = pair(&old_found, &new_found);
+        let paired: Vec<usize> = pairs.iter().flatten().copied().collect();
         let mut old: Vec<Option<Kept>> = std::mem::take(&mut self.kept).into_iter().map(Some).collect();
         let mut draws = Vec::with_capacity(layers.len());
         let mut result = Ok(());
         for (&(found, changed), m) in layers.iter().zip(pairs) {
-            // Kept for another window size, a pair is let go below.
-            let reused = m.filter(|&m| old[m].as_ref().is_some_and(|k| k.window == window)).and_then(|m| old[m].take());
-            let (mut kept, changed) = match reused {
-                Some(kept) => (kept, changed),
-                None => (Kept::new(canvas, window, found), None),
+            let (mut kept, changed) = match m.and_then(|m| old[m].take()) {
+                Some(kept) if kept.window == window => (kept, changed),
+                // Its own, for another window size; or a gone layer's.
+                mine => {
+                    let spare = mine.or_else(|| {
+                        let i = (0..old.len()).find(|&i| !paired.contains(&i) && old[i].as_ref().is_some_and(|k| k.fits(window, found)))?;
+                        old[i].take()
+                    });
+                    match spare {
+                        Some(mut kept) if kept.fits(window, found) => {
+                            kept.refit(window, found);
+                            (kept, None)
+                        }
+                        other => {
+                            if let Some(kept) = other {
+                                kept.release(canvas.texture_bindings);
+                            }
+                            (Kept::new(canvas, window, found), None)
+                        }
+                    }
+                }
             };
             kept.found = found;
             result = kept.blur(canvas, scene, commands, bounds, &draws, changed);
@@ -334,8 +378,8 @@ impl Backdrops {
         Ok(draws)
     }
 
-    /// Lets go of every texture: the window's size changed, or it is idle.
-    /// The next frame makes them again and draws them in full.
+    /// Lets go of every texture: the window is idle. The next frame makes
+    /// them again and draws them in full.
     pub(crate) fn release(&mut self, bindings: &mut FxHashMap<ResourceId, TextureView>) {
         for kept in self.kept.drain(..) {
             kept.release(bindings);
@@ -344,12 +388,14 @@ impl Backdrops {
 }
 
 /// The two textures a backdrop layer is drawn from, kept from frame to frame.
+/// They may be larger than the layer needs (`refit`): what it uses starts at
+/// their (0, 0).
 struct Kept {
     /// The layer, as of the last frame drawn.
     found: Found,
     window: Rect,
     /// Where the blurred backdrop is kept, and what it is blurred from
-    /// (`Found::areas`), in the window's pixels: `beneath` covers the
+    /// (`Found::areas`), in the window's pixels: `beneath` holds the
     /// second; `blurred`, the first grown by the reach.
     shown: Rect,
     under: Rect,
@@ -393,6 +439,23 @@ impl Kept {
         Self { found, window, shown, under, beneath, blurred, beneath_id, blurred_id }
     }
 
+    /// Whether `found` in a window `window` fits in these textures.
+    fn fits(&self, window: Rect, found: Found) -> bool {
+        let (shown, under) = found.areas(window);
+        let r = found.reach();
+        let blurred = shown.inflate(r, r).size();
+        let fit = |view: &TextureView, s: kurbo::Size| s.width <= f64::from(view.texture().width()) && s.height <= f64::from(view.texture().height());
+        fit(&self.beneath, under.size()) && fit(&self.blurred, blurred)
+    }
+
+    /// These textures, for `found` in a window `window`, which `fits`. What
+    /// they hold is not its: it is drawn in full next.
+    fn refit(&mut self, window: Rect, found: Found) {
+        (self.shown, self.under) = found.areas(window);
+        self.window = window;
+        self.found = found;
+    }
+
     /// Takes the textures out of `bindings`; they go when the GPU is done with them.
     fn release(self, bindings: &mut FxHashMap<ResourceId, TextureView>) {
         bindings.remove(&self.beneath_id);
@@ -429,7 +492,7 @@ impl Kept {
         }
         let before = self.found.index;
         let init = if under == self.under { TargetInit::Clear(ClearSettings::default()) } else { TargetInit::SrcOver };
-        let size = (self.under.width() as u32, self.under.height() as u32);
+        let size = (self.beneath.texture().width(), self.beneath.texture().height());
         let at = under - self.under.origin().to_vec2();
         canvas.draw(scene, &self.beneath, size, at, init, Some(self.beneath_id), |painter| {
             let open = crate::damage::replay(painter, &commands[..before], &bounds[..before], under, draws);
@@ -461,18 +524,19 @@ impl Kept {
         let to_blurred = Vec2::new(r - self.shown.x0, r - self.shown.y0);
         let output = part + to_blurred;
         let input = output.inflate(r, r);
-        let size = self.shown.inflate(r, r).size();
-        let size = (size.width as u32, size.height as u32);
+        let size = (self.blurred.texture().width(), self.blurred.texture().height());
         let scene_rect = Rect::from_origin_size((0.0, 0.0), input.size());
         let whole = part == self.shown;
         let init = if whole { TargetInit::Clear(ClearSettings::default()) } else { TargetInit::SrcOver };
         // The scene's (0, 0) is the window's `input.origin() - to_blurred`;
-        // `beneath`'s, the window's `self.under.origin()`. Mirrored past its
-        // edges, which are the window's wherever the input crosses them.
-        let mirrored = ImageBrush {
-            image: self.beneath_id,
+        // `beneath`'s, the window's `self.under.origin()`. Mirrored past the
+        // edges of what it holds (not of the texture, which may be larger),
+        // which are the window's wherever the input crosses them.
+        let held = RectU16 { x0: 0, y0: 0, x1: self.under.width() as u16, y1: self.under.height() as u16 };
+        let mirrored = PaintType::Image(ImageBrush {
+            image: ImageSource::external_texture(TextureId(self.beneath_id.into_ffi()), held, true),
             sampler: ImageSampler { x_extend: Extend::Reflect, y_extend: Extend::Reflect, ..Default::default() },
-        };
+        });
         let to_scene = Affine::translate(self.under.origin() - input.origin() + to_blurred);
         let blur = Arc::new(Filter::linear_list([FilterEffect::blur(self.found.sigma)].into_iter()));
         canvas.draw(scene, &self.blurred, size, input, init, Some(self.blurred_id), |painter| {
@@ -483,7 +547,11 @@ impl Kept {
                 painter.scene.push_clip_layer(&(output - input.origin().to_vec2()).to_path(0.1));
             }
             painter.push_layer(Fill::NonZero, BlendMode::default(), 1.0, Affine::IDENTITY, &scene_rect, Some(blur), None);
-            painter.fill(Fill::NonZero, Affine::IDENTITY, PaintRef::Resource(mirrored), Some(to_scene), &scene_rect);
+            painter.scene.set_transform(Affine::IDENTITY);
+            painter.scene.set_fill_rule(Fill::NonZero);
+            painter.scene.set_paint(mirrored);
+            painter.scene.set_paint_transform(to_scene);
+            painter.scene.fill_path(&scene_rect.to_path(0.1));
             painter.pop_layer();
             if !whole {
                 painter.scene.pop_layer();
@@ -571,20 +639,29 @@ mod tests {
             self.size = (w, h);
             self.target = off.target(w, h);
             self.tracker.invalidate();
-            self.backdrops.release(&mut off.bindings);
         }
 
         fn draw(&mut self, off: &mut Offscreen, commands: Vec<RenderCommand>) -> Vec<u8> {
+            self.draw_only(off, commands);
+            off.read(&self.target).unwrap()
+        }
+
+        /// `draw`, without reading the frame back. Returns how long the
+        /// backdrops' textures and the frame took, on this thread.
+        fn draw_only(&mut self, off: &mut Offscreen, commands: Vec<RenderCommand>) -> (std::time::Duration, std::time::Duration) {
             let damage = self.tracker.update(commands, self.size);
             let window = whole(self.size.0, self.size.1);
             let view = self.target.create_view(&TextureViewDescriptor::default());
             {
                 let (mut canvas, scene) = off.canvas();
                 let (commands, bounds) = self.tracker.current();
+                let began = std::time::Instant::now();
                 let draws = self
                     .backdrops
                     .update(&mut canvas, scene, window, commands, bounds, self.tracker.backdrops())
                     .unwrap();
+                let update = began.elapsed();
+                let began = std::time::Instant::now();
                 let (region, init) = match damage {
                     Damage::None => (Rect::ZERO, TargetInit::SrcOver),
                     Damage::Full => (window, TargetInit::Clear(ClearSettings::default())),
@@ -597,8 +674,8 @@ mod tests {
                         })
                         .unwrap();
                 }
+                (update, began.elapsed())
             }
-            off.read(&self.target).unwrap()
         }
 
         fn texture_sizes(&self) -> Vec<((u32, u32), (u32, u32))> {
@@ -872,11 +949,13 @@ mod tests {
         window.backdrops.release(&mut off.bindings);
     }
 
-    /// Resizing the window with a dialog open lets the textures go at once
-    /// (`set_size`); the next frame makes them for the new size and draws
-    /// as a fresh window of that size does. In the window's format, BGRA,
-    /// which the renderer's pipelines are made for: textures of another
-    /// format cannot be drawn into.
+    /// Resizing the window with a dialog open keeps the textures while the
+    /// layer fits in them, and draws as a fresh window of the new size does:
+    /// what the textures hold past the layer is not read, and the blur
+    /// mirrors at the window's edges, not the larger texture's. A layer that
+    /// outgrows them gets new ones, and the old ones go. In the window's
+    /// format, BGRA, which the renderer's pipelines are made for: textures of
+    /// another format cannot be drawn into.
     #[test]
     fn resizing_with_a_dialog_open() {
         let Some(mut off) = Offscreen::for_tests_in(wgpu::TextureFormat::Bgra8Unorm) else {
@@ -888,19 +967,59 @@ mod tests {
             frosted(&mut scene, 1.0, 8.0, whole(w, h));
             scene.commands
         };
+        let fresh = |off: &mut Offscreen, (w, h): (u32, u32)| {
+            let mut window = Window::new(off, (w, h));
+            let pixels = window.draw(off, at(w, h));
+            window.backdrops.release(&mut off.bindings);
+            pixels
+        };
         let mut window = Window::new(&off, (W, H));
         window.draw(&mut off, at(W, H));
-        assert_eq!(window.texture_sizes(), vec![((W, H), (W + 80, H + 80))]);
-        assert_eq!(off.bindings.len(), 2);
-        let (w, h) = (160, 100);
-        window.resize(&mut off, (w, h));
-        assert_eq!(off.bindings.len(), 0, "the textures outlive the window's size");
-        let got = window.draw(&mut off, at(w, h));
-        assert_eq!(window.texture_sizes(), vec![((w, h), (w + 80, h + 80))]);
-        assert_eq!(off.bindings.len(), 2);
-        let fresh = Window::new(&off, (w, h)).draw(&mut off, at(w, h));
-        assert_eq!(largest(&got, &fresh), 0, "after a resize, the frame differs from a fresh window's");
+        let first = vec![((W, H), (W + 80, H + 80))];
+        assert_eq!(window.texture_sizes(), first);
+        // Smaller, back, then larger than the textures.
+        for ((w, h), sizes) in [((160, 100), &first), ((W, H), &first), ((224, 144), &vec![((224, 144), (304, 224))])] {
+            window.resize(&mut off, (w, h));
+            let got = window.draw(&mut off, at(w, h));
+            assert_eq!(&window.texture_sizes(), sizes, "at {w}x{h}");
+            assert_eq!(off.bindings.len(), 2, "at {w}x{h}: textures left behind");
+            let differs = largest(&got, &fresh(&mut off, (w, h)));
+            eprintln!("at {w}x{h}: textures {:?}, {differs} from a fresh window", window.texture_sizes());
+            assert_eq!(differs, 0, "at {w}x{h}, the frame differs from a fresh window's");
+        }
         window.backdrops.release(&mut off.bindings);
+    }
+
+    /// A frosted card with rounded corners: the blur is clipped to them, as
+    /// in a browser. blitz-paint clips the layer to the card's bounding
+    /// rectangle; the rounded shape comes from the background's fill.
+    #[test]
+    fn a_rounded_card_is_blurred_inside_its_corners() {
+        let Some(mut off) = Offscreen::for_tests() else {
+            return;
+        };
+        let (card, sigma) = (Rect::new(48.0, 32.0, 144.0, 96.0), 8.0);
+        let mut scene = anyrender::Scene::new();
+        page(&mut scene, W, H);
+        let backdrop = Arc::new(Filter::linear_list([FilterEffect::blur(sigma)].into_iter()));
+        scene.push_layer(Fill::NonZero, BlendMode::default(), 1.0, Affine::IDENTITY, &card, None, Some(backdrop));
+        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgba8(0, 0, 0, 26), None, &card.to_rounded_rect(16.0));
+        scene.pop_layer();
+        let got = Window::new(&off, (W, H)).draw(&mut off, scene.commands);
+        let page = page_pixels(&mut off, W, H);
+        let blurred = composite(&page, &gaussian(&page, W, sigma, true), 1.0, W, card);
+        let at = |x: u32, y: u32| ((y * W + x) * 4) as usize;
+        let off_by = |want: &dyn Fn(usize) -> f32, x: u32, y: u32| (0..3).map(|c| (f32::from(got[at(x, y) + c]) - want(at(x, y) + c)).abs()).fold(0.0, f32::max);
+        // Outside the corner's arc: the page, not blurred.
+        let corner = off_by(&|i| f32::from(page[i]), 50, 34);
+        // As a rectangle it would be blurred there.
+        let square = (0..3).map(|c| (f32::from(page[at(50, 34) + c]) - blurred[at(50, 34) + c]).abs()).fold(0.0, f32::max);
+        // Inside: blurred, at the middle and at the middle of the left edge.
+        let (middle, edge) = (off_by(&|i| blurred[i], 96, 64), off_by(&|i| blurred[i], 50, 64));
+        eprintln!("corner {corner:.1} from the page ({square:.1} as a rectangle); inside {middle:.1} and {edge:.1} from the blur");
+        assert!(square > 10.0, "the test cannot tell a rounded corner from a square one");
+        assert!(corner <= 1.0, "the corner is blurred: {corner:.1} from the page");
+        assert!(middle <= 3.0 && edge <= 3.0, "inside, {middle:.1} and {edge:.1} from the blur");
     }
 
     /// The textures go with the layer: a frame without it lets them go.
@@ -953,6 +1072,147 @@ mod tests {
         assert_eq!(damage(far, false).0, Damage::Rect(Rect::new(256.0, 448.0, 512.0, 464.0)));
         // Painted after the layer: on top of it, not beneath.
         assert_eq!(damage(near, true), (Damage::Rect(Rect::new(256.0, 448.0, 512.0, 464.0)), Some(Rect::ZERO)));
+    }
+
+    /// This process's graphics memory, in MB, from `footprint`: the
+    /// categories the compare harness counts as the GPU's.
+    fn graphics_mb() -> f64 {
+        let out = std::process::Command::new("footprint").args(["-f", "bytes", "-p", &std::process::id().to_string()]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| l.contains("IOAccelerator") || l.contains("IOSurface") || l.contains("(graphics)"))
+            .filter_map(|l| l.split_whitespace().next()?.parse::<f64>().ok())
+            .sum::<f64>()
+            / 1e6
+    }
+
+    /// Where a blur's memory goes, at the Tracker's window size: what each
+    /// step of a dialog's and a header's life adds to this process's
+    /// graphics memory. A probe, run by hand on a Mac:
+    /// `cargo test -p anyrender_vello_hybrid --lib memory -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn memory_of_a_blur() {
+        let Some(mut off) = Offscreen::for_tests_in(wgpu::TextureFormat::Bgra8Unorm) else {
+            return;
+        };
+        let (w, h) = (2400, 1600);
+        let frame = |layer: Option<(Rect, f32)>, change: f64| {
+            let mut scene = anyrender::Scene::new();
+            page(&mut scene, w, h);
+            fill(&mut scene, Color::from_rgb8(250, 150, 20), Rect::new(600.0 + change, 400.0, 700.0 + change, 500.0));
+            if let Some((area, sigma)) = layer {
+                frosted(&mut scene, 1.0, sigma, area);
+            }
+            scene.commands
+        };
+        let mut window = Window::new(&off, (w, h));
+        let step = |off: &mut Offscreen, window: &mut Window, what: &str, commands: Vec<RenderCommand>| {
+            window.draw_only(off, commands);
+            off.device_handle.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let textures: f64 = window.backdrops.kept.iter().map(|k| {
+                let t = |v: &TextureView| f64::from(v.texture().width() * v.texture().height() * 4) / 1e6;
+                t(&k.beneath) + t(&k.blurred)
+            }).sum();
+            eprintln!("{:>52}: graphics {:7.1} MB, kept textures {textures:5.1} MB", what, graphics_mb());
+        };
+        let overlay = Some((whole(w, h), 8.0));
+        let header = Some((Rect::new(480.0, 0.0, 2400.0, 184.0), 16.0));
+        step(&mut off, &mut window, "page", frame(None, 0.0));
+        step(&mut off, &mut window, "page again", frame(None, 0.0));
+        step(&mut off, &mut window, "dialog overlay: blurred in full", frame(overlay, 0.0));
+        step(&mut off, &mut window, "dialog overlay: nothing changed", frame(overlay, 0.0));
+        step(&mut off, &mut window, "dialog overlay: a box moves under it", frame(overlay, 8.0));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        step(&mut off, &mut window, "dialog overlay: open 3 s, nothing changed", frame(overlay, 8.0));
+        step(&mut off, &mut window, "dialog closed", frame(None, 8.0));
+        step(&mut off, &mut window, "dialog closed, a frame later", frame(None, 16.0));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        step(&mut off, &mut window, "dialog closed, 3 s later", frame(None, 24.0));
+        step(&mut off, &mut window, "header: blurred in full", frame(header, 24.0));
+        step(&mut off, &mut window, "header: a box moves under it", frame(header, 32.0));
+        // Scrolling: what is under the header changes every frame.
+        let rows = |shift: f64| {
+            let mut scene = anyrender::Scene::new();
+            page(&mut scene, w, h);
+            for i in 0..40 {
+                let y = f64::from(i) * 72.0 - shift;
+                fill(&mut scene, Color::from_rgb8(30, 30, 30), Rect::new(560.0, y, 2200.0, y + 24.0));
+            }
+            frosted(&mut scene, 1.0, 16.0, Rect::new(480.0, 0.0, 2400.0, 184.0));
+            scene.commands
+        };
+        for n in 1..=30 {
+            window.draw_only(&mut off, rows(f64::from(n) * 12.0));
+        }
+        step(&mut off, &mut window, "header: after 30 frames of scrolling under it", rows(372.0));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        step(&mut off, &mut window, "header: 3 s after scrolling, nothing changed", rows(372.0));
+        step(&mut off, &mut window, "header gone", frame(None, 32.0));
+        window.backdrops.release(&mut off.bindings);
+    }
+
+    /// What a frame of scrolling under a frosted header costs this thread,
+    /// in parts: the window's frame, what is under the header drawn again,
+    /// and its blur. A probe, run by hand on a Mac:
+    /// `cargo test -p anyrender_vello_hybrid --lib cpu_of -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn cpu_of_scrolling_under_a_header() {
+        let Some(mut off) = Offscreen::for_tests_in(wgpu::TextureFormat::Bgra8Unorm) else {
+            return;
+        };
+        let (w, h) = (2400, 1600);
+        let header = Rect::new(480.0, 0.0, 2400.0, 184.0);
+        // Rows of text-like strokes scrolled up by `shift`; the header frosted or plain.
+        let rows = |shift: f64, frosted_header: bool| {
+            let mut scene = anyrender::Scene::new();
+            page(&mut scene, w, h);
+            for i in 0..60 {
+                let y = f64::from(i) * 48.0 - shift % 48.0;
+                for k in 0..40 {
+                    let x = 560.0 + f64::from(k) * 44.0;
+                    let mut path = kurbo::BezPath::new();
+                    path.move_to((x, y + 12.0));
+                    path.curve_to((x + 10.0, y), (x + 20.0, y + 30.0), (x + 34.0, y + 14.0));
+                    scene.stroke(&kurbo::Stroke::new(2.0), Affine::IDENTITY, Color::from_rgb8(30, 30, 30), None, &path);
+                }
+            }
+            if frosted_header {
+                frosted(&mut scene, 1.0, 16.0, header);
+            } else {
+                scene.push_layer(Fill::NonZero, BlendMode::default(), 1.0, Affine::IDENTITY, &header, None, None);
+                fill(&mut scene, Color::from_rgba8(255, 255, 255, 180), header);
+                scene.pop_layer();
+            }
+            scene.commands
+        };
+        for frosted_header in [false, true] {
+            let mut window = Window::new(&off, (w, h));
+            window.draw_only(&mut off, rows(0.0, frosted_header));
+            let (mut update, mut main, mut reblur) = (std::time::Duration::ZERO, std::time::Duration::ZERO, std::time::Duration::ZERO);
+            let frames = 60;
+            for n in 1..=frames {
+                let (u, m) = window.draw_only(&mut off, rows(f64::from(n) * 6.0, frosted_header));
+                update += u;
+                main += m;
+                if let Some(k) = window.backdrops.kept.first() {
+                    // The blur alone, again: what the update spent on it.
+                    let (mut canvas, scene) = off.canvas();
+                    let began = std::time::Instant::now();
+                    k.reblur(&mut canvas, scene, k.shown).unwrap();
+                    reblur += began.elapsed();
+                }
+                off.device_handle.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            }
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3 / f64::from(frames);
+            eprintln!(
+                "{}: a frame {:.2} ms; the window's frame {:.2}, the backdrop {:.2} (its blur alone {:.2}, so drawing what is under it again {:.2})",
+                if frosted_header { "frosted header" } else { "plain header" },
+                ms(update + main), ms(main), ms(update), ms(reblur), ms(update.saturating_sub(reblur))
+            );
+            window.backdrops.release(&mut off.bindings);
+        }
     }
 
     #[test]

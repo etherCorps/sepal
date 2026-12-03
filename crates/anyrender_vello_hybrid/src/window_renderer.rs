@@ -985,9 +985,6 @@ impl WindowRenderer for VelloHybridWindowRenderer {
                 if let Some((copy, kept)) = &mut active.kept {
                     *kept = Some(copy.kept(active.render_surface.device(), width, height));
                 }
-                // change 14: they cover the layers inside the window; the next
-                // frame makes them for its size.
-                active.backdrops.release(&mut active.texture_bindings);
             };
         }
     }

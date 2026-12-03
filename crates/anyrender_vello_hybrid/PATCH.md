@@ -306,13 +306,25 @@ the blur's grid, grown by the reach; the other that grown once more, inside
 the window, on damage's grid. A frosted header of 48 px at 2x
 (`backdrop-blur`, sigma 16, reach 80) keeps 2400x184 and 2560x264 (about
 4.5 MB) instead of two window-sized textures (about 33 MB). A layer is the
-same from frame to frame if its area and blur are (`backdrop::pair`); a new
-or moved one gets new textures, drawn in full, and the textures of layers
-gone are let go (a dialog that closes). `set_size` and `release_if_idle`
-let all of them go; the next frame makes them again, for its size. The
-textures are made in the renderer's format, which its pipelines are made
-for (BGRA in a window): a texture of another format cannot be drawn into,
-"wgpu error: Validation Error".
+same from frame to frame if its area and blur are (`backdrop::pair`). A
+new, moved or resized one (the window resized) is drawn in full into
+textures it does not outgrow, its own or a gone layer's (`Kept::fits`,
+`refit`), and gets new ones only when it does; textures no layer took are
+let go (a dialog that closes), and `release_if_idle` lets all of them go.
+Textures larger than their layer hold it from (0, 0), and the blur reads
+`beneath` as that sub-rectangle (`ImageSource::external_texture`'s
+region), so its mirroring is at the window's edges, not the texture's:
+read whole, a shrunk window came out 68/255 off at its edges. The textures
+are made in the renderer's format, which its pipelines are made for (BGRA
+in a window): a texture of another format cannot be drawn into, "wgpu
+error: Validation Error".
+
+The blurred backdrop fills the element's border box. blitz-paint clips the
+layer to the border box's bounding rectangle, so the rounded box comes from
+the layer's first command (`Draw::paint`): the background colour's fill,
+or with background images only their clip, when it covers the same box
+(`background-clip: border-box`, the default). An element with a
+transparent background and no image keeps a rectangular backdrop.
 
 Damage (`DamageTracker::diff`): what changed before a layer (commands gone
 before it in the last frame, new before it in this one, an earlier backdrop
@@ -330,10 +342,12 @@ of their own size and come out within 1.9/255 of a CPU Gaussian blur of the
 whole window, mirrored at its edges; a header and a dialog overlay in one
 frame within 1.7/255, the overlay's backdrop being the page with the header
 frosted, and after a change under the header the frame drawn in part is the
-fresh window's to the bit; resizing with the overlay open, in BGRA, lets
-both textures go at once, makes them at the new size and draws as a fresh
-window of that size, to the bit; a frame without the overlay lets its
-textures go; damage reaches 40 px into a card from a box 20 px from it, and
+fresh window's to the bit; resizing with the overlay open, in BGRA,
+smaller, back and larger, keeps the textures until the layer outgrows them
+and draws as a fresh window of each size, to the bit; a rounded frosted
+card is blurred inside its corners and not outside (0/255 from the page at
+a corner, where a rectangle is 107 off); a frame without the overlay lets
+its textures go; damage reaches 40 px into a card from a box 20 px from it, and
 not at all from a box 90 px away or painted after the card. GPU tests say
 "skipped, no GPU" without one and "skipped, software GPU" on llvmpipe,
 lavapipe or WARP (`Offscreen::for_tests`), where tolerances measured here
@@ -344,16 +358,26 @@ harness, interleaved, 3 runs; `SEPAL_BACKDROP=0` on the same binary draws as
 main to within the spread): the New issue dialog opened and closed ten times
 649 -> 932 ms of GPU, CPU +17%, peak footprint 358 -> 434 MB; scrolling the
 whole list under a frosted 92 px header 647 -> 1,300 ms of GPU, CPU +26%;
-typing in the open dialog blurs nothing again. With the dialog open, graphics
-memory is 88 MB over main's, against 32 MB of kept textures: not broken down
-yet. A live resize lets the textures go on every `set_size`, so each of its
-frames makes them again and blurs in full: with the dialog open 330 -> 947 ms
-of GPU over a 4 s drag.
+typing in the open dialog blurs nothing again.
+
+Where the memory goes (`backdrop::tests::memory_of_a_blur`, a probe run by
+hand, 2400x1600): at rest a blur holds its kept textures and nothing else
+(after 3 s, a dialog's 69 MB of graphics against a header's 43, as 32 MB
+against 5.3 of textures). While frames are drawn, each blur adds vello_gpu's
+two intermediate textures for its filter layer, at the blurred input's size
+with padding (2544x1740, 35.4 MB, for a dialog; 2088x512, 8.6 MB, for a
+header), which the next window frame drops (vello_gpu shrinks them when a
+frame needs a quarter of the area), and the Metal driver holds freed memory
+1-3 s before giving it back. Scrolling under a header makes and drops those
+two textures every frame. In the probe a frame of that scrolling costs this
+thread 7.1 ms against 5.5 with a plain header: drawing what is under it
+again about 1.0 ms, the blur 0.34, the window's frame 0.3
+(`cpu_of_scrolling_under_a_header`).
 
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
-`cargo:patched=16`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=17`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-anyrender-vello-hybrid"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_ANYRENDER_VELLO_HYBRID_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock

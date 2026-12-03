@@ -1639,9 +1639,9 @@ each refresh is also printed to stderr.
   with an opacity below 1, a `filter` or a blend mode, or inside another
   backdrop layer, is not blurred yet; nor is anything in screenshots (the
   CPU renderer), with `SEPAL_DAMAGE=0`, or with `SEPAL_BACKDROP=0`. The blur
-  fills the element's border box as a rectangle: `border-radius` does not
-  round it. Blitz draws no transform as a group, so a transformed element's
-  backdrop is blurred, at its scale.
+  is rounded with `border-radius` when the element has a background colour
+  or image; with neither it is a rectangle. Blitz draws no transform as a
+  group, so a transformed element's backdrop is blurred, at its scale.
 - One window. Packaging for macOS only; notarisation is implemented but has never been run. Dev reload resets state (no HMR).
 - The Svelte custom renderer API shipped in 5.59.0 and is days old. Blitz and
   the renderer crates are pinned to exact versions for the same reason.
