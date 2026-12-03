@@ -7,6 +7,54 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## The dialog that kept drawing (3 Dec 2026)
+
+Branch `dialog-draws`, tracker item `dialog-draws-too-long` (session
+`raf-1`, scenario 12): the New issue dialog drew for about 280 ms after its
+100 ms animation, on each open and each Escape.
+
+**Cause.** Stylo, not Bits UI and not the app. When tw-animate-css's
+`enter` ends, the next style pass drops it, and Stylo's Servo path takes
+the element's old style as the before-change style. That style still holds
+the animation's last frame (opacity 0.9977, `scale(0.99989)`, `blur(0)`).
+Tailwind's `duration-100` sets `transition-duration` and leaves
+`transition-property` at `all`, so the overlay and the content each started
+a 100 ms transition, from 107 to 207 ms after the click. The rest of the
+280 ms is real: the shadcn Button's `transition-all` (Tailwind's default
+150 ms) fades its hover colour on open, and its focus ring, then its hover
+colour, after Escape.
+
+**Fix.** blitz-dom change 16 (`crates/blitz-dom/PATCH.md`, tests in
+`crates/host/tests/animations.rs`). Not fixed upstream on 3 Dec. The issue
+for servo/stylo is drafted at the end of the PR's description, not filed:
+Shivam reads it first. Servo's own driver was read, not run.
+
+**Measured** (`compare/results/dialog-draws.md`, session `dialog-1`, with
+the GPU probe in `compare/harness/gpu-probe.patch`):
+
+- From 107 to 207 ms after opening: 7.7 frames and 44 ms of GPU a cycle
+  before, 4.3 frames and 3.8 ms after.
+- Over ten cycles: frames 408 -> 367, GPU 1,330 -> 951 ms, CPU
+  2,585 -> 2,227 ms.
+- While the overlay is up, the button's fade repaints a 512 x 80 px strip
+  (1% of the window).
+
+**What is left** (88% of the GPU time per cycle) is the 16-17 frames of the
+enter and exit animations:
+
+- They are full repaints by right (the overlay's opacity covers the
+  window), at about 5.1 ms each.
+- Each submits 18-19 command buffers, 3.6 of them filter passes. Those come
+  from tw-animate-css's `filter: blur(var(--tw-enter-blur, 0))`, a 0 px blur
+  drawn as a filter layer.
+
+**Also found:** one full repaint per close comes from the damage code
+widening a change that alters no pixel. Bits UI's scroll lock takes
+`overflow: hidden` off `<body>`. `visible_bounds` gives the removed clip
+layer's push and pop the whole clip, which is the window, so the repaint
+goes over `MAX_SHARE`. It costs 1.7 ms of GPU against 0.3 ms for a strip.
+That is the next job, not this one.
+
 ## Forms (2 Dec 2026)
 
 Branch `forms`, tracker item `dom-form-submit`. Forms can be submitted from
@@ -64,8 +112,8 @@ no patched crate.
   say nothing about why. What an app without the DOM layer does not get
   is the form's methods and properties. It costs every app 5.4 KB of its
   minified bundle (a page with one field: 145,047 to 150,483 bytes).
-- **`input`, `click` and `keydown` are always listened for** (accepted, if
-  small; measured). Without `input` a field's `value` was only true when
+- **`input`, `click` and `keydown` are always listened for** (accepted on
+  2 Dec at the 4.6 µs measured below). Without `input` a field's `value` was only true when
   the page listened itself. One key press in a text field, from the host
   getting the key to the end of the turn the app handled it in (Blitz's
   edit, the dispatches, the app's listener, its ops applied; no layout),
@@ -93,7 +141,12 @@ no patched crate.
   not move it, as in a browser a submit moves no default; a successful
   one under `use:enhance` or remote `form()` is followed by SvelteKit's
   own `reset()`, which does. It cannot be dropped at the submit itself:
-  that reset comes after, and would find nothing to put back.
+  that reset comes after, and would find nothing to put back. So an app
+  that takes a submit itself and never resets goes back, on a later
+  reset, to what was there before the first edit, not to what it
+  submitted; left as it is (Shivam, 2 Dec): a browser does the same.
+  A control with `defaultValue` or `defaultChecked` goes to that
+  instead (kept, 2 Dec).
 - **A reset sends no `input` event** (the first build sent one that did
   not bubble, to each control it put back; not accepted, and gone). Every
   `oninput` on the control would have run. What was asked, and found:
@@ -702,7 +755,7 @@ always `crates/host`, so the patches always applied.
 
 With per-app builds, the top level is the app's `native/` crate. Without the
 patch lines, it compiles against the stock crates and quietly loses what each
-`PATCH.md` lists: the fifteen changes to `blitz-dom`, the twelve to
+`PATCH.md` lists: the sixteen changes to `blitz-dom`, the twelve to
 `anyrender_vello_hybrid` (the glyph atlas, damage tracking), the GPU
 memory fixes in `vello_gpu` (two) and `wgpu-hal` (three; without them the
 first blit costs about 80 MB of driver memory), and the Map and Set hash in

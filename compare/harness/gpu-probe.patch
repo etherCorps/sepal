@@ -1,0 +1,77 @@
+GPU probe for compare/ sessions. Not applied; never commit it applied.
+
+Prints each Metal command buffer's GPU start and end, in seconds on the
+host clock (mach_absolute_time, the clock of the harness's log lines),
+with its label, under SEPAL_GPU_PROBE=1:
+
+    [probe-gpu] <start> <end> <label>
+
+compare/results/make_dialog_report.py reads these lines to split GPU time
+by phase. GPUStartTime is read with msg_send! because objc2-metal gates it
+behind a feature this build does not enable.
+
+Session dialog-1, again (before: main; after: a branch; one host each):
+    git apply compare/harness/gpu-probe.patch
+    cargo build --profile dist --features screenshot --manifest-path crates/host/Cargo.toml
+    cp crates/host/target/dist/calyx compare/builds/hosts/calyx-quickjs-<name>
+    git apply -R compare/harness/gpu-probe.patch
+  for each column (blitz with main's host, blitzb with the branch's):
+    VITE_BENCH=1 pnpm --filter tracker build, copy examples/tracker/dist to
+    compare/builds/dist-<column>, set app.json's id to
+    com.compare.tracker.<column>, then in compare/builds:
+    hosts/calyx-quickjs-<name> --bundle dist-<column> out-<column>
+    mv out-<column>/Tracker.app Tracker-<column>.app
+  and run:
+    node compare/harness/run.mjs run --preset quick --session dialog-1 \
+        --builds blitz,blitzb --scenarios 12 --interleave --no-record \
+        --env SEPAL_GPU_PROBE=1
+    python3 compare/results/make_dialog_report.py dialog-1 > compare/results/dialog-draws.md
+
+--- a/crates/wgpu-hal/src/metal/mod.rs
++++ b/crates/wgpu-hal/src/metal/mod.rs
+@@ -816,6 +816,7 @@
+                 if cmd_buffer.empty {
+                     continue;
+                 }
++                probe_gpu(&cmd_buffer.raw);
+                 cmd_buffer.raw.commit();
+                 // One command buffer per `end_encoding` call moves from the
+                 // "created but not yet submitted" bucket into the submitted
+@@ -828,6 +829,7 @@
+             }
+ 
+             if let Some(raw) = extra_command_buffer {
++                probe_gpu(&raw);
+                 raw.commit();
+             }
+             Ok(())
+@@ -853,6 +855,7 @@
+                 command_buffer.presentDrawable(&texture.drawable);
+             }
+ 
++            probe_gpu(&command_buffer);
+             command_buffer.commit();
+ 
+             if texture.present_with_transaction {
+@@ -1453,4 +1456,21 @@
+     Ios,
+     Tvos,
+     VisionOs,
++}
++
++/// Probe, never committed (compare/harness/gpu-probe.patch): under
++/// SEPAL_GPU_PROBE, print each command buffer's GPU start and end, in
++/// seconds on the host clock (mach_absolute_time), with its label.
++fn probe_gpu(raw: &ProtocolObject<dyn MTLCommandBuffer>) {
++    if std::env::var_os("SEPAL_GPU_PROBE").is_none() {
++        return;
++    }
++    let block = block2::RcBlock::new(|cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
++        let cb = unsafe { cb.as_ref() };
++        let start: f64 = unsafe { objc2::msg_send![cb, GPUStartTime] };
++        let end: f64 = unsafe { objc2::msg_send![cb, GPUEndTime] };
++        let label = cb.label().map(|l| l.to_string()).unwrap_or_default();
++        std::eprintln!("[probe-gpu] {start:.6} {end:.6} {label}");
++    });
++    unsafe { raw.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
+ }

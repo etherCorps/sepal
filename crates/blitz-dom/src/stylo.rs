@@ -21,6 +21,7 @@ use selectors::{
 use style::CaseSensitivityExt;
 use style::animation::AnimationSetKey;
 use style::animation::AnimationState;
+use style::properties::longhands::animation_fill_mode::computed_value::single_value::T as AnimationFillMode;
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::bloom::each_relevant_element_hash;
 use style::color::AbsoluteColor;
@@ -186,6 +187,30 @@ impl crate::document::BaseDocument {
 
                 if animation.state == AnimationState::Running && animation.has_ended(now) {
                     animation.state = AnimationState::Finished;
+                    // sepal patch 16: an animation that ends must not start
+                    // transitions. The traversal drops it from the new style,
+                    // and Stylo starts transitions from the old one, which
+                    // still holds its last frame: an element with a
+                    // `transition-duration` (Tailwind's `duration-*` sets
+                    // one) then transitions from that frame to its own value.
+                    // The spec's before-change style has animations "updated
+                    // to the current time", where one that ended adds nothing.
+                    // Filled forwards for this one pass, its end keyframe is
+                    // what the before-change style gets instead (for a
+                    // keyframe it does not write, the element's own value),
+                    // and `is_new` marks it so that `animation_rule` leaves it
+                    // out of the new style. Undone after the traversal.
+                    if key.pseudo_element.is_none() {
+                        let filled = match animation.fill_mode {
+                            AnimationFillMode::None => Some(AnimationFillMode::Forwards),
+                            AnimationFillMode::Backwards => Some(AnimationFillMode::Both),
+                            _ => None,
+                        };
+                        if let Some(fill) = filled {
+                            animation.fill_mode = fill;
+                            animation.is_new = true;
+                        }
+                    }
                 }
             }
 
@@ -245,6 +270,16 @@ impl crate::document::BaseDocument {
         for set in sets.values_mut() {
             set.clear_canceled_animations();
             for animation in set.animations.iter_mut() {
+                // sepal patch 16: one filled for the pass it ended in, still
+                // here because its element was not restyled, gets its own fill
+                // back. (The traversal drops the ones it restyles.)
+                if animation.is_new && animation.state == AnimationState::Finished {
+                    animation.fill_mode = match animation.fill_mode {
+                        AnimationFillMode::Forwards => AnimationFillMode::None,
+                        AnimationFillMode::Both => AnimationFillMode::Backwards,
+                        other => other,
+                    };
+                }
                 animation.is_new = false;
             }
             for transition in set.transitions.iter_mut() {
@@ -896,11 +931,29 @@ impl<'a> TElement for BlitzNode<'a> {
         context: &SharedStyleContext,
     ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
         let opaque = TNode::opaque(&TElement::as_node(self));
-        context.animations.get_animation_declarations(
-            &AnimationSetKey::new_for_non_pseudo(opaque),
-            context.current_time_for_animations,
-            self.guard(),
-        )
+        let key = AnimationSetKey::new_for_non_pseudo(opaque);
+        let now = context.current_time_for_animations;
+        // sepal patch 16: an animation that ended in this pass is filled
+        // forwards for it only so that transitions start from its end (see
+        // `resolve_stylist`); the new style must not have it.
+        let ended = |animation: &style::animation::Animation| {
+            animation.is_new && animation.state == AnimationState::Finished
+        };
+        let sets = context.animations.sets.read();
+        let set = sets.get(&key)?;
+        let map = if set.animations.iter().any(ended) {
+            style::animation::ElementAnimationSet {
+                animations: set.animations.iter().filter(|a| !ended(a)).cloned().collect(),
+                transitions: Vec::new(),
+                dirty: false,
+            }
+            .get_value_map_for_active_animations(now)
+        } else {
+            set.get_value_map_for_active_animations(now)
+        }?;
+        Some(Arc::new(self.guard().wrap(
+            PropertyDeclarationBlock::from_animation_value_map(&map),
+        )))
     }
 
     fn transition_rule(

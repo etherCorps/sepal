@@ -1,7 +1,7 @@
 # Patched copy of blitz-dom 0.3.0-beta.4
 
 This is the crates.io source of `blitz-dom` 0.3.0-beta.4 (MIT OR Apache-2.0,
-https://github.com/DioxusLabs/blitz) with fifteen changes. `crates/host/Cargo.toml`
+https://github.com/DioxusLabs/blitz) with sixteen changes. `crates/host/Cargo.toml`
 swaps it in through `[patch.crates-io]`.
 
 ## The changes
@@ -193,10 +193,49 @@ debug build: the Tracker's list column hides behind the detail pane in a
 narrow window, the rows' labels change, and V8 collects the old ones
 (`ops::tests::a_node_freed_below_a_hidden_box_is_not_a_layout_child`).
 
+**16. An animation that ends starts no transitions.** `src/stylo.rs`, in
+`resolve_stylist` (before and after the traversal) and `animation_rule`.
+When an animation ends, the next style pass drops it from the element's
+style, and Stylo's Servo path starts transitions from the element's old
+style (`ElementAnimationSet::update_transitions_for_new_style`, with
+`apply_active_animations` on top). That style was computed in the last pass
+while the animation ran, so it still holds the animation's last frame, and an
+element with a `transition-duration` transitions from it to its own value.
+The CSS Transitions spec has animations in the before-change style "updated
+to the current time", where one that has ended without a fill adds nothing,
+so a browser starts none. Tailwind's `duration-*` sets `transition-duration`
+and leaves `transition-property` at `all`, so every shadcn overlay that
+animates in with tw-animate-css (`animate-in duration-100`) ran a second,
+invisible 100 ms transition of `opacity`, `transform` and `filter` after its
+animation: the Tracker's New issue dialog drew for 100 ms more after each
+open (tracker item dialog-draws-too-long).
+
+Now an animation that ends in a pass, with `animation-fill-mode` `none` or
+`backwards`, is filled `forwards` (`both`) for that pass only, and its
+`is_new` is set to mark it. Stylo's `apply_active_animations` then puts its
+end keyframe in the before-change style: for a keyframe the animation does
+not write (tw-animate-css's `enter` has only `from`), the element's own value.
+`animation_rule` leaves marked animations out of the new style, so a change
+that lands in the same pass still transitions, from the element's old
+value. The traversal drops the animation; one that is still there after it
+(its element was not restyled) gets its own fill back. `is_new` is otherwise
+only reset here: Servo's script reads it for events, Blitz does not.
+
+What it does not cover: an animation whose last keyframe is not the
+element's value and that has no fill still starts a transition, from that
+keyframe (the spec starts none). That needs the before-change style computed
+without the animation, in Stylo. `crates/host/tests/animations.rs` has the
+tests: a from-only animation and a from-and-to one that ends on the element's
+value end with no transition, `forwards` and `both` still hold their last
+keyframe, and a class change in the pass an animation ends still transitions,
+from 1, not from the animation's last frame (0.933 before this change).
+Neither Stylo main nor Blitz main had changed this on 3 Dec 2026, and Servo's
+own driver (`animation_manager.rs`) finishes animations the same way.
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
-`cargo:patched=15`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=16`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-blitz-dom"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_BLITZ_DOM_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock
@@ -219,5 +258,5 @@ code without a word. The first revision, 15, was the count of changes on
 ## Updating
 
 Do not edit anything else here. To move to a new blitz-dom version, replace the
-directory with that version's source and reapply the fifteen changes (search for
+directory with that version's source and reapply the sixteen changes (search for
 `sepal patch`).
