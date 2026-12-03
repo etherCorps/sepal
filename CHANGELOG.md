@@ -1,5 +1,58 @@
 # Changelog
 
+## Unreleased
+
+### Forms
+
+- **A form can be submitted.** A click on a submit button (a `<button>`
+  without a `type`, `<input type="submit">`), on one outside the form that
+  names it with `form="id"`, and Enter in a field send the form a
+  cancelable `submit` event with the button as `event.submitter`. Enter
+  presses the form's first submit button; a form without one is submitted
+  when it has a single field. A reset button sends `reset` and puts back
+  what the user typed and ticked. In every app, with or without the DOM
+  layer. Before, no `submit` or `reset` event was ever sent.
+- **`new FormData(form, submitter)` reads the form:** text fields,
+  textareas, selects (`multiple` too), checkboxes and radio buttons when
+  ticked, hidden fields, and the submitting button's own name and value;
+  nothing for a control that is disabled or has no name. It returned an
+  empty `FormData`.
+- **The DOM layer has what SvelteKit's forms read:** `cloneNode()` on
+  every node; a form's `requestSubmit()`, `submit()`, `reset()`,
+  `elements`, `length`, `method`, `action`, `enctype`, `target` and
+  `noValidate`; a button's `formAction`, `formMethod`, `formEnctype`,
+  `formTarget` and `formNoValidate`; a control's `form`, `name` and
+  `type`; and `SubmitEvent`. SvelteKit's router takes a GET form and
+  navigates, and `use:enhance` takes a POST form: both threw on
+  `HTMLFormElement.prototype.cloneNode`.
+- **A checkbox's `checked` follows the user.** After a click it kept what
+  the attribute said, and `value` read `"true"` or `"false"`. A checkbox
+  or radio button without a `value` has `on`, `:checked` in a selector
+  matches what is ticked now, and a control's `value` follows typing when
+  the page has no `input` listener of its own.
+- **A reset puts back what the user changed.** A control goes to its
+  `defaultValue` or `defaultChecked` when it has one, and otherwise to what
+  it held before the user's first edit since the last reset; one that
+  nobody edited is left as it is. `bind:value` follows, as in a browser,
+  and no `input` event is sent.
+- **Two warnings, each once per form.** A form whose controls have
+  `required`, `pattern`, `min`, `max`, `step`, `minlength` or `maxlength`
+  is submitted as it is: Sepal does not enforce them yet, and says so
+  unless the form has `novalidate`. And a submit that no listener takes
+  loads nothing, where a browser would load the form's `action`.
+- Not there, see the README's "Forms": validation, a list for a
+  `<select>`, file inputs.
+
+### Breaking: a node's `type` and `name` are `kind` and `tag`
+
+`BlitzNode`, what an attachment, an action or `bind:this` hands over, had
+`type` (`'element'`, `'text'`, …) and `name` (the element's name). An
+`<input>` has a `type` and a `name` of its own, which SvelteKit reads, so
+the node's are now `kind` and `tag`. Code that read `node.type ===
+'element'` or `node.name` has to change. `nodeName` is as before. With the
+DOM layer, `type` and `name` are now the DOM's (`'checkbox'`, the `name`
+attribute), and `nodeType`, `tagName` and `localName` are as before.
+
 ## 0.3.0-alpha.1 (2 Dec 2026)
 
 ### An app's host takes `sepal` from crates.io

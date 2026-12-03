@@ -37,6 +37,8 @@ const value = '<script>let v = $state("");</script><input class="a" bind:value={
 const value_out = await rewrite(value);
 assert.equal((value_out.match(/value=\{v\}/g) ?? []).length, 2);
 assert.equal((value_out.match(/addEventListener\('input'/g) ?? []).length, 2);
+// And a handler for its form's reset, which sends no event (src/forms.js).
+assert.equal((value_out.match(/__node\.__on_reset = __input;/g) ?? []).length, 2);
 assert.ok(compiles(value_out));
 
 // Bindings the host has nothing behind still compile, and say so when the element is created.

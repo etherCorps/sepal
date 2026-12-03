@@ -5,7 +5,8 @@
 //
 //   bind:this={x}     the node is assigned to `x` while the element exists
 //   bind:value={x}    on <input>, <textarea>, <select>: `value={x}`, and `x`
-//                     follows the element's `input` events
+//                     follows the element's `input` events, and its form's
+//                     reset (`__on_reset`, which forms.js calls)
 //   anything else     compiles, and warns when the element is created that
 //                     the binding does nothing
 //
@@ -50,7 +51,8 @@ function replacement(tag, name, target, file) {
 		return (
 			`value={${target}} ` +
 			`{@attach (__node) => { const __input = () => { ${target} = __node.value; }; ` +
-			`__node.addEventListener('input', __input); return () => __node.removeEventListener('input', __input); }}`
+			`__node.addEventListener('input', __input); __node.__on_reset = __input; ` +
+			`return () => { __node.removeEventListener('input', __input); __node.__on_reset = undefined; }; }}`
 		);
 	}
 	const message = `sepal: bind:${name} on <${tag}> is not supported and does nothing (${file})`;

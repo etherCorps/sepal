@@ -590,6 +590,72 @@ Not there: IME, `:focus-within`, and a focus ring that knows whether a
 `focus()` call followed a click (it always shows). Clipboard shortcuts in a
 text field exist in Blitz but have not been tried.
 
+### Forms
+
+A `<form>` does what it does on the web, with or without `dom: true`:
+
+```svelte
+<form onsubmit={(event) => { event.preventDefault(); save(new FormData(event.currentTarget, event.submitter)); }}>
+	<input name="title" />
+	<button name="intent" value="save">Save</button>
+</form>
+```
+
+- **`submit`** goes to the form, cancelable, with the button as
+  `event.submitter`: from a click on a submit button (a `<button>` without
+  a `type`, `<input type="submit">`), from one outside the form that names
+  it with `form="id"`, and from Enter in a field. Enter presses the form's
+  first submit button; a form without one is submitted when it has a
+  single field. A disabled button submits nothing, and neither does a
+  click whose listener called `preventDefault()`.
+- **`new FormData(form, submitter)`** reads the form: text fields and
+  textareas as typed, hidden fields, checkboxes and radio buttons when
+  ticked (`on` without a `value`), the chosen options of a `<select>`
+  (every one of a `multiple`), and the submitting button's own name and
+  value. A control that is disabled or has no name sends nothing.
+- **`reset`** comes from a reset button and from `reset()`. Unless a
+  listener cancels it, every control the user changed goes back to what it
+  held before, and `bind:value` follows.
+
+With `dom: true`, and so in every SvelteKit app, a form also has
+`requestSubmit(submitter)`, `submit()`, `reset()`, `elements`, `length`,
+`method`, `action`, `enctype`, `target` and `noValidate`; a button has
+`formAction`, `formMethod`, `formEnctype`, `formTarget` and
+`formNoValidate`; a control has `form`, `name` and `type`; and every node
+has `cloneNode()`. That is what SvelteKit reads. Its router takes a GET
+form and navigates (`<form action="/search">` with a field `q` goes to
+`/search?q=…`, and nothing is loaded), and `use:enhance` takes a POST
+form. The request `use:enhance` then makes has nowhere to go: an app has
+no server yet (see "Server code: the stem").
+
+Not as in a browser:
+
+- **A submit that no listener takes does nothing.** A browser would load
+  the form's `action`; an app is not at an address that can be loaded.
+  The first time for each form, a warning says so and names the form.
+- **Nothing is validated**: `required`, `pattern`, `min`, `max`, `step`,
+  `minlength`, `maxlength` and `type="email"` do not stop a submit, and
+  there is no `checkValidity()`. A form whose controls have one of those
+  attributes is warned about once when it is submitted, unless it has
+  `novalidate` (or the button `formnovalidate`).
+- **A reset undoes what the user did**, not what the app did. A control
+  with `defaultValue` or `defaultChecked` goes back to that. Any other
+  goes back to what it held before the user's first edit since the last
+  reset, and one that nobody typed in or ticked is left as it is. Svelte
+  writes a control's current state as its attribute here (`value={x}`,
+  `checked={x}`), so `value` and `checked` cannot be the defaults they are
+  in a browser. No `input` event is sent for a reset: `bind:value` is
+  told directly, as Svelte tells its own bindings in a browser.
+- **The host draws no list for a `<select>`.** `FormData` sends the option
+  the app chose: the select's `value` as Svelte writes it, or the options
+  marked `selected`. Use a component (Bits UI's Select) for one the user
+  can open.
+- **A file input sends an empty file.** In a window the host opens a file
+  dialog for it and shows the name, but tells the page nothing. Use
+  `open()` from `sepal/dialog` and `sepal/fs`.
+- `fieldset[disabled]` does not disable what is inside it, an image button
+  sends no coordinates, and there is no `formdata` event.
+
 Out of the box none of it compiled, because every shadcn component has
 `bind:this={ref}` on its root element and Svelte refuses that for custom
 renderers. The preset rewrites element bindings before Svelte sees them
@@ -1259,6 +1325,7 @@ packages/sepal/           sepal: the runtime, the preset and the command
   src/shims.js            console, timers, queueMicrotask for a bare engine
   src/index.js            mount() and the host's entry points (globalThis.__sb)
   src/protocol.js         opcodes shared with the host
+  src/forms.js            what a form does: `submit` and `reset`, and `new FormData(form)`
   src/host-call.js        asking the host for work that takes time
   src/updater.js          check(), download(), install()
   src/web.js              the web platform's globals for every app: fetch.js, url.js, text.js, abort.js, streams, FormData
@@ -1319,7 +1386,8 @@ crates/host/              the `sepal` crate; its binary is calyx
   tests/bundle.rs         bundle layout, Info.plist, .icns contents
   tests/icons.rs          icon and image pixels, resource loading
   tests/sveltekit.rs      a SvelteKit app, by clicking through examples/sveltekit
-  tests/router_dom.rs     SvelteKit's router and Bits UI together (examples/router-dom-probe)
+  tests/router_dom.rs     SvelteKit's router and Bits UI together, and its forms (examples/router-dom-probe)
+  tests/forms.rs          forms without the DOM layer: submit, reset, FormData (examples/forms)
   tests/tracker/          the Tracker, a SvelteKit app, screen by screen
   tests/updater.rs        updates against a local server, tampering, the JS API
   tests/desktop.rs        desktop APIs from JS: fetch, files, permissions
@@ -1332,6 +1400,7 @@ crates/anyrender_vello_hybrid/   the window's renderer, 0.11.0, with two (see PA
 examples/counter/         Svelte 5 + Tailwind 4 + TypeScript example
 examples/shadcn/          shadcn-svelte components, and a probe for the ones that fail
 examples/sveltekit/       a SvelteKit app: links, goto, load, back
+examples/forms/           a form with a control of each kind, without the DOM layer
 examples/tracker/         the Tracker, a SvelteKit app with shadcn-svelte (the benchmark app)
 examples/quakes/          live earthquake feeds on a map, a SvelteKit app made from the starter
 examples/stem/            the stem's tests' fixture: a page and a hand-built _server/
@@ -1406,6 +1475,8 @@ Checked on Linux x86-64, in a sandbox with no display:
 | Exit animations: an Accordion slides shut and is hidden after, a Dialog is still on the page while it fades | `tests/shadcn.rs` |
 | Keyboard: Tab, Enter and Space on buttons, typing and editing keys in a bound input, a Select driven by arrows, Enter and Escape, a Dialog that traps Tab and returns the focus, focus ring for keyboard only | `tests/shadcn.rs`, `tests/counter.rs`, `test/dom.test.js` |
 | The same keys in a real window on macOS, scripted (`key`, `type` on stdin) and traced | `SEPAL_TRACE=1` with `--watch` |
+| Forms: `submit` from a click, from a button outside the form and from Enter, with its submitter; buttons that submit nothing; `FormData` for each kind of control; a reset that reaches the host's own text and ticks, twice in a row, with a bound field following and no `input` event; the two warnings, once per form | `tests/forms.rs` |
+| Forms under SvelteKit: a GET form navigates through the router, a cancelled one stays, `use:enhance` takes a POST form, `requestSubmit()` and `reset()` from a script | `tests/router_dom.rs`, `test/dom.test.js` |
 | An attribute change restyles descendants and siblings, with and without sibling selectors in play | `tests/restyle.rs` |
 | Children that are added, removed or moved are styled, and so is what depends on their position (`:first-child`, `:nth-child()`, `a + b`, `:empty`) | `tests/restyle.rs` |
 | `:has()`: follows an attribute, a child that arrives or leaves, and the focus, for a parent, an ancestor, what is under it, and siblings on either side | `tests/restyle.rs` |
@@ -1548,6 +1619,9 @@ each refresh is also printed to stderr.
   element bindings compile and warn that they do nothing.
 - Desktop APIs cover fetch, files, dialogs, clipboard, opening links and basic
   window control. See "Desktop APIs" for what is missing.
+- Forms are not validated, a submit that no listener takes does nothing
+  (each warned about once per form), a `<select>` has no list to open and
+  a file input sends nothing. See "Forms".
 - Images and other resources load from data: URLs and the app directory only; no network.
 - Measurements (`dom: true` only) leave out CSS transforms, and inside an
   event handler are as of the last layout. See "Measuring the page".

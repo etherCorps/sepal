@@ -7,6 +7,177 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## Forms (2 Dec 2026)
+
+Branch `forms`, tracker item `dom-form-submit`. Forms can be submitted from
+the page. After it, in this order: the dialog that keeps drawing, the CLI
+on `sv`, then 0.3.0.
+
+**What reads forms** (SvelteKit 3.4.0's client, Bits UI 2.21.0):
+
+- The router's `submit` listener (`client.js`): `event.defaultPrevented`,
+  `HTMLFormElement.prototype.cloneNode.call(event.target)` and the copy's
+  `target`, `method` and `action`; `event.submitter` and its `formTarget`,
+  `formMethod`, `hasAttribute('formaction')` and `formAction`; the form's
+  `data-sveltekit-*` attributes; `new FormData(form, submitter)` into
+  `new URLSearchParams(...)`; `preventDefault()` and `stopPropagation()`.
+  It takes GET forms to its own origin and nothing else.
+- `use:enhance` (`app/forms/client.js`): `HTMLElement.prototype.cloneNode`
+  for `method`, `action` and `enctype`; the submitter's `formMethod`,
+  `formAction` and `formEnctype` behind `hasAttribute`; `new FormData(form,
+  submitter)`; `instanceof File` on its values (dev);
+  `HTMLFormElement.prototype.reset.call(form)` after a success; and
+  `HTMLFormElement.prototype.addEventListener.call(form, 'submit', …)`.
+- Remote `form()` (`remote-functions/form.svelte.js`): the same on submit,
+  plus the submitter's `type`, `getAttribute('name')` and `value`; `input`
+  and `focusout` listeners on the form that read the target's `name`,
+  `type`, `tagName`, `value`, `checked`, `files` and `multiple`,
+  `querySelectorAll('[name="…"]')` and `option:checked`; a `reset`
+  listener that reads `new FormData(form)` a tick later; `isConnected`;
+  and `querySelector('button:not([type]), [type="submit"],
+  [type="image"]')` for the default button.
+- Bits UI: `HiddenInput` (under Checkbox, Switch, RadioGroup, RatingGroup,
+  Select, Combobox and the date and time fields) is an `<input>` with
+  `name`, `value`, `checked`, `required`, `disabled` and `form`; a Checkbox
+  with `type="submit"` calls `(input.form ?? input.closest('form'))
+  .requestSubmit()` on Enter. The calendar's month and year pickers are
+  native `<select>`s. Nothing calls `checkValidity()` or reads `validity`.
+
+**Where it is.** `packages/sepal/src/forms.js`, loaded by every app: the
+`submit` and `reset` events, the entry list, `FormData` made from a form.
+`dom.js` puts the DOM's names on it. `renderer.js` keeps `checked` true,
+remembers what each control held before the user's first edit, and calls
+`host_hooks.acted` after an event nobody cancelled. No Rust changed, and
+no patched crate.
+
+**Decisions, as Shivam settled them on 2 Dec:**
+
+- **In JavaScript, not in the host.** Blitz has its own form submission,
+  which ends in its navigation provider with a URL and a body: no form, no
+  submitter, and its implicit submission ignores the default button. A
+  script's `button.click()` and `requestSubmit()` have to submit too, and
+  never pass the host. So the host's part stays what it was: it sends the
+  click and the key.
+- **In every app, not only with the DOM layer** (accepted). `<form
+  onsubmit>` and `new FormData(event.currentTarget)` are plain Svelte, and
+  an `onsubmit` that never fires and a `FormData` that comes back empty
+  say nothing about why. What an app without the DOM layer does not get
+  is the form's methods and properties. It costs every app 5.4 KB of its
+  minified bundle (a page with one field: 145,047 to 150,483 bytes).
+- **`input`, `click` and `keydown` are always listened for** (accepted, if
+  small; measured). Without `input` a field's `value` was only true when
+  the page listened itself. One key press in a text field, from the host
+  getting the key to the end of the turn the app handled it in (Blitz's
+  edit, the dispatches, the app's listener, its ops applied; no layout),
+  release build, QuickJS, headless, 2,000 presses, twice each:
+
+  | | before | after |
+  |---|---|---|
+  | a page that listens to nothing | 2.5 µs (the key never entered JavaScript) | 7.3 µs |
+  | a field with `bind:value` | 19.0 µs | 23.5 µs |
+
+  So 4.6 µs a key press, from two more calls into JavaScript on the first
+  page (`keydown`, `input`) and one on the second.
+- **`BlitzNode.type` and `.name` became `kind` and `tag`** (accepted; a
+  breaking change, in the CHANGELOG as one). SvelteKit reads
+  `element.type` and `element.name`, and got `'element'` and `'input'`.
+- **A reset undoes the user's edits; it does not go back to `value` and
+  `checked`** (accepted). Tried the DOM's rule first: under remote
+  `form()` a ticked checkbox stayed ticked after a successful submit,
+  because Svelte had written `checked` as the attribute when the state
+  followed the click. What it goes back to is taken when the user first
+  edits a control and dropped by the reset, so the next edit takes it
+  anew: edit, reset, edit, reset returns to what was there after the
+  first reset, the app's writes in between included
+  (`each_reset_starts_from_what_was_there_after_the_last`). A submit does
+  not move it, as in a browser a submit moves no default; a successful
+  one under `use:enhance` or remote `form()` is followed by SvelteKit's
+  own `reset()`, which does. It cannot be dropped at the submit itself:
+  that reset comes after, and would find nothing to put back.
+- **A reset sends no `input` event** (the first build sent one that did
+  not bubble, to each control it put back; not accepted, and gone). Every
+  `oninput` on the control would have run. What was asked, and found:
+  - *Do bindings under the custom renderer go through Svelte's reset
+    code?* No. `bind:` on an element is a compile error with
+    `customRenderer` (`2-analyze/visitors/BindDirective.js`), so
+    `bind_value` and `listen_to_event_and_reset_event` are never in an
+    app. The only other caller of `add_form_reset_listener`,
+    `remove_input_defaults`, returns unless it is hydrating. And the
+    handler's key, `FORM_RESET_HANDLER`, is a `Symbol` private to Svelte.
+  - *Can reset feed it?* There is nothing of Svelte's to feed, but its
+    shape fits: what `bindings.js` writes for `bind:value` now leaves a
+    handler on the node (`__on_reset`), and `reset` in `forms.js` calls
+    each control's a microtask later. The same in an app with and without
+    the DOM layer. `defaultValue` and `defaultChecked` do reach a custom
+    renderer, as attributes of those names (`set_element_default_value`
+    in Svelte's `operations.js`), so a reset goes to them when a control
+    has one.
+  - *Was `derived_inert` on the spike this event?* No. It came from the
+    first version of the fixture added for the trial, where the remote
+    query was only called inside `{#await getNotes()}`. It printed before
+    the event existed, prints with the event's code removed, and prints
+    in a run where no reset had put anything back yet (the second click
+    on Send). Its stack is Svelte's batch `flush` → `is_dirty` →
+    `update_derived` → `execute_derived`: an effect checking a derived
+    whose own effect is gone. With the query at the component's top
+    level (`const notes = getNotes()`, `notes.current`) it does not
+    print.
+
+**The two questions, answered by Shivam on 2 Dec, both built:**
+
+1. Constraint validation: none for now, and no `checkValidity`. A form
+   whose controls have `required`, `pattern`, `min`, `max`, `step`,
+   `minlength` or `maxlength` is warned about once when it is submitted,
+   unless it has `novalidate` (or the button `formnovalidate`, with which
+   a browser does not validate either). Real validation is its own job,
+   once the host can show a message and style `:invalid`.
+2. A submit that no listener takes: a warning once per form, in every
+   build, GET and POST alike, naming the form. `form.submit()` from a
+   script is the same case. Nothing is loaded.
+
+**On `sk-server-spike`** (a local branch `spike-forms-trial` on top of it,
+with this work's runtime files and a remote form added to
+`examples/sk-server`; not merged, not pushed), QuickJS and V8 alike:
+
+- The form action from the page, the row the spike's report has as "no:
+  fix 6": a click on Send posts through `use:enhance`, the action runs on
+  the stem, and `form.got` shows on the page.
+- A remote `form()` with a valibot schema, a text field and a checkbox
+  through `fields.x.as(…)`: a short text comes back with its issue under
+  the field; a valid one runs, its `result` shows, the query it refreshes
+  updates on the page, and the form resets; an edit and a `reset()` after
+  that go back to the empty form; Enter in the field submits.
+- It found two bugs here, both fixed: a checkbox without a `value` read
+  `undefined` where the DOM says `on`, so SvelteKit's `input` listener
+  took the tick for false and Svelte unticked the box; and the reset
+  above.
+- The spike is 80 commits behind main: put this work's `dom.js` on it as a
+  patch, not as the file. Main's has no `navigator` (it moved to
+  `web.js`), and without one SvelteKit's router stops while it starts.
+
+**Found on the way:** `test/mock-host.js` ran apps with V8's own `console`,
+which a `vm` context has and which prints nowhere, so `shims.js` installed
+none and "no errors logged" in the two mock-host tests could not fail. The
+mock deletes it now; both tests pass with what the apps log in view.
+
+**Left out, and why:**
+
+- Validation: decided against for now (question 1 above).
+- `defaultValue` and `defaultChecked` as properties: a reset reads the
+  attributes; nothing was seen to read the properties.
+- A list for `<select>`: Blitz draws none, so only the app can choose.
+  `FormData` reads the choice; a reset leaves it alone.
+- File inputs: Blitz opens its own file dialog in a window and tells the
+  page nothing. Making them real means an event with the paths and a
+  `File` over `sepal/fs`, with a permission decision of its own.
+- `fieldset[disabled]`, the `formdata` event, image buttons' coordinates,
+  `form.elements` by name, `<label>` activating a submit button, and
+  `option:checked` (nothing can change a `<select>`).
+- A copy from `cloneNode()` holds what the attributes say, not what the
+  user typed since.
+- Setting `input.value` or `checked` as a property still only changes
+  JavaScript's side; it is how the layer was before.
+
 ## The stem's API: open (29 Nov 2026)
 
 **Decision (Shivam, 29 Nov):** the stem's app-facing API stays open. Two
@@ -3039,6 +3210,9 @@ feature to turn them off).
   passes; `documentation` stays on the README until a docs.rs page
   really builds.** Built in PR B ("The seeded lock and the docs.rs door,
   as built").
+  **2 Dec: 0.3.0-alpha.1's page built** (Shivam). `documentation` is
+  `https://docs.rs/sepal` from the next release on, and the crate's README
+  links it.
 
 ##### sepal-watch
 

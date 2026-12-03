@@ -242,3 +242,122 @@ fn a_click_in_a_select_list_picks() {
     assert_eq!(text(&doc, "#location"), "/b", "no navigation");
     assert_eq!(popups(&doc), 0);
 }
+
+/// Click a field and type into it.
+#[track_caller]
+fn fill(doc: &mut SvelteDocument, selector: &str, typed: &str) {
+    click(doc, selector);
+    doc.type_text(typed);
+    doc.settle();
+}
+
+fn eval(doc: &SvelteDocument, script: &str) -> String {
+    doc.js().eval_string(script).unwrap()
+}
+
+/// A GET form is the router's: SvelteKit's `submit` listener clones the
+/// form, reads `method` and `action` off the copy, builds the query from
+/// `new FormData(form, submitter)` and navigates. Nothing is loaded.
+#[test]
+fn a_get_form_navigates_through_the_router() {
+    let mut doc = load();
+    click(&mut doc, "#nav-forms");
+    assert_eq!(text(&doc, "#location"), "/forms");
+
+    // By its button, whose own name and value go with the field's.
+    fill(&mut doc, "#q", "green tea");
+    click(&mut doc, "#go");
+    doc.wait(0.1);
+    assert_eq!(text(&doc, "#location"), "/b?q=green+tea&via=button");
+    assert_eq!(text(&doc, "#title"), "Page B");
+
+    // By Enter in the field, which presses that button.
+    click(&mut doc, "#nav-forms");
+    fill(&mut doc, "#q", "x");
+    doc.press("Enter");
+    doc.settle();
+    doc.wait(0.1);
+    assert_eq!(text(&doc, "#location"), "/b?q=x&via=button");
+
+    // A listener of the form's own that cancels the submit keeps the page:
+    // the router leaves a prevented event alone.
+    click(&mut doc, "#nav-forms");
+    click(&mut doc, "#stay-go");
+    doc.wait(0.1);
+    assert_eq!(text(&doc, "#kept"), "1");
+    assert_eq!(text(&doc, "#location"), "/forms");
+}
+
+/// `use:enhance` attaches (it reads `method` off a clone of the form), and
+/// takes a POST form's submit: its callback gets the data, the button and
+/// the action. This app has no server, so the callback cancels the request.
+#[test]
+fn enhance_takes_a_post_form() {
+    let mut doc = load();
+    click(&mut doc, "#nav-forms");
+    fill(&mut doc, "#name", "Ada");
+    click(&mut doc, "#remember");
+    click(&mut doc, "#send");
+    doc.wait(0.1);
+    assert_eq!(
+        text(&doc, "#seen"),
+        "name=Ada&remember=on&intent=send by send to /forms?/save"
+    );
+    assert_eq!(text(&doc, "#location"), "/forms", "the router left it");
+}
+
+/// The form's methods, called by a script: `requestSubmit()` with and
+/// without a button, and `reset()` the way SvelteKit calls it.
+#[test]
+fn request_submit_and_reset_from_a_script() {
+    let mut doc = load();
+    click(&mut doc, "#nav-forms");
+    fill(&mut doc, "#name", "Ada");
+    click(&mut doc, "#remember");
+
+    eval(&doc, "document.querySelector('#post').requestSubmit(); ''");
+    doc.settle();
+    doc.wait(0.1);
+    assert_eq!(
+        text(&doc, "#seen"),
+        "name=Ada&remember=on by nothing to /forms?/save"
+    );
+    eval(
+        &doc,
+        "document.querySelector('#post').requestSubmit(document.querySelector('#send')); ''",
+    );
+    doc.settle();
+    doc.wait(0.1);
+    assert_eq!(
+        text(&doc, "#seen"),
+        "name=Ada&remember=on&intent=send by send to /forms?/save"
+    );
+    // A button of another form is refused, as is something that is no button.
+    assert_eq!(
+        eval(
+            &doc,
+            "const post = document.querySelector('#post');
+             const refused = (submitter) => { try { post.requestSubmit(submitter); return 'taken'; } catch (error) { return error.name; } };
+             refused(document.querySelector('#go')) + ' ' + refused(document.querySelector('#name'))"
+        ),
+        "NotFoundError TypeError"
+    );
+
+    eval(
+        &doc,
+        "HTMLFormElement.prototype.reset.call(document.querySelector('#post')); ''",
+    );
+    doc.settle();
+    doc.resolve();
+    assert_eq!(text(&doc, "#resets"), "1");
+    // The field is empty again in the host, and the box unticked: typing
+    // starts over, and one click ticks it.
+    fill(&mut doc, "#name", "x");
+    click(&mut doc, "#remember");
+    click(&mut doc, "#send");
+    doc.wait(0.1);
+    assert_eq!(
+        text(&doc, "#seen"),
+        "name=x&remember=on&intent=send by send to /forms?/save"
+    );
+}

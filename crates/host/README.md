@@ -66,9 +66,10 @@ lines. Two things follow:
 
 ## Documentation
 
+The API is on [docs.rs](https://docs.rs/sepal). How an app gets a host of
+its own, and how a plugin is written, is in the repository's README:
 [Your own host: `native/`](https://github.com/etherCorps/sepal#your-own-host-native)
-and [Plugins](https://github.com/etherCorps/sepal#plugins) in the
-repository's README.
+and [Plugins](https://github.com/etherCorps/sepal#plugins).
 
 The API is `App`, `Plugin`, `Call`, `Setup`, `Events`, `Emitted` and
 `Settings`. The crate's other modules are public for the host's own tests

@@ -4,6 +4,7 @@ import { mount as svelte_mount, unmount } from 'svelte';
 import renderer, { root, dispatch, take_batch, stats, keep_alive, host_hooks } from './renderer.js';
 import { settle_call, deliver_event } from './host-call.js';
 import './web.js';
+import './forms.js';
 
 /**
  * Mount a component into the window: into the page's `<body>`, or into

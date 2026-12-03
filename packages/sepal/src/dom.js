@@ -17,7 +17,8 @@ import { AbortController, AbortSignal } from './abort.js';
 import { TextDecoder, TextEncoder } from './text.js';
 import { lru } from './lru.js';
 import { URL, URLSearchParams } from './url.js';
-import renderer, { BlitzEvent, BlitzNode, add_listener, deliver, elements_named, head, host_hooks, html, lookup, outer_targets, remove_listener, request_focus, request_measure, root, scroll_state } from './renderer.js';
+import { check_submitter, control_type, controls, owner, reset, submit, untaken } from './forms.js';
+import renderer, { BlitzEvent, BlitzNode, add_listener, deliver, elements_named, head, host_hooks, html, lookup, outer_targets, remove_listener, request_focus, request_measure, root, scroll_state, text_of } from './renderer.js';
 
 const g = /** @type {any} */ (globalThis);
 const proto = /** @type {any} */ (BlitzNode.prototype);
@@ -96,8 +97,8 @@ function parse_selector(selector) {
 
 /** @param {any} node @param {Compound} compound */
 function matches_compound(node, compound) {
-	if (node.type !== 'element') return false;
-	if (compound.tag !== null && node.name.toLowerCase() !== compound.tag) return false;
+	if (node.kind !== 'element') return false;
+	if (compound.tag !== null && node.tag.toLowerCase() !== compound.tag) return false;
 	const attr = (/** @type {string} */ name) => node.attrs?.get(name) ?? null;
 	if (compound.id !== null && attr('id') !== compound.id) return false;
 	if (compound.classes.length > 0) {
@@ -118,7 +119,7 @@ function matches_compound(node, compound) {
 		if (alternatives.some(([inner]) => matches_compound(node, inner))) return false;
 	}
 	for (const pseudo of compound.pseudos) {
-		if (pseudo === 'disabled' ? attr('disabled') === null : pseudo === 'enabled' ? attr('disabled') !== null : pseudo === 'checked' ? !node.checked && attr('checked') === null : pseudo === 'focus' ? active !== node : pseudo === 'first-child' ? node.prev !== null && previous_element(node) !== null : false) {
+		if (pseudo === 'disabled' ? attr('disabled') === null : pseudo === 'enabled' ? attr('disabled') !== null : pseudo === 'checked' ? !node.checked : pseudo === 'focus' ? active !== node : pseudo === 'first-child' ? node.prev !== null && previous_element(node) !== null : false) {
 			return false;
 		}
 	}
@@ -127,7 +128,7 @@ function matches_compound(node, compound) {
 
 /** @param {any} node */
 const previous_element = (node) => {
-	for (let other = node.prev; other !== null; other = other.prev) if (other.type === 'element') return other;
+	for (let other = node.prev; other !== null; other = other.prev) if (other.kind === 'element') return other;
 	return null;
 };
 
@@ -175,10 +176,10 @@ function test_for(selector) {
 		const { tag, id } = one;
 		const [name] = one.classes;
 		const attr = one.attrs[0];
-		if (parts === 1 && tag !== null) test = (node) => node.type === 'element' && (node.name === tag || node.name.toLowerCase() === tag);
-		else if (parts === 1 && id !== null) test = (node) => node.type === 'element' && node.attrs !== null && node.attrs.get('id') === id;
-		else if (parts === 1 && name !== undefined) test = (node) => node.type === 'element' && node.attrs !== null && (node.attrs.get('class') ?? '').split(/\s+/).includes(name);
-		else if (parts === 1 && attr !== undefined && attr.op === null) test = (node) => node.type === 'element' && node.attrs !== null && node.attrs.has(attr.name);
+		if (parts === 1 && tag !== null) test = (node) => node.kind === 'element' && (node.tag === tag || node.tag.toLowerCase() === tag);
+		else if (parts === 1 && id !== null) test = (node) => node.kind === 'element' && node.attrs !== null && node.attrs.get('id') === id;
+		else if (parts === 1 && name !== undefined) test = (node) => node.kind === 'element' && node.attrs !== null && (node.attrs.get('class') ?? '').split(/\s+/).includes(name);
+		else if (parts === 1 && attr !== undefined && attr.op === null) test = (node) => node.kind === 'element' && node.attrs !== null && node.attrs.has(attr.name);
 		else test = (node) => matches_compound(node, one);
 	}
 	tests.set(selector, test);
@@ -191,7 +192,7 @@ const matches = (node, selector) => test_for(selector)(node);
 /** Every element below `scope`, in document order. @param {any} scope @param {(node: any) => boolean | void} visit returns true to stop */
 function walk(scope, visit) {
 	for (let node = scope.first; node !== null; node = node.next) {
-		if (node.type === 'element' && visit(node) === true) return true;
+		if (node.kind === 'element' && visit(node) === true) return true;
 		if (walk(node, visit) === true) return true;
 	}
 	return false;
@@ -355,6 +356,7 @@ const PointerEvent = event_class(/^pointer/);
 const KeyboardEvent = event_class(/^key/);
 const FocusEvent = event_class(/^(focus|blur)/);
 const InputEvent = event_class(/^(input|beforeinput)$/);
+const SubmitEvent = event_class(/^submit$/);
 
 // What host events lack next to browser ones.
 define(BlitzEvent.prototype, {
@@ -482,14 +484,6 @@ function style_of(node) {
 			}
 		}
 	);
-}
-
-/** @param {any} node */
-function text_of(node) {
-	if (node.type === 'text') return node.data;
-	let text = '';
-	for (let child = node.first; child !== null; child = child.next) text += child.type === 'comment' ? '' : text_of(child);
-	return text;
 }
 
 const NODE_TYPES = { element: 1, text: 3, comment: 8, fragment: 11 };
@@ -665,20 +659,41 @@ const reflected_flag = (attribute) => ({
 	}
 });
 
+/** An attribute that reads as one of a few keywords: `form.method`, `button.formEnctype`. @param {string} attribute @param {string[]} known @param {string} otherwise */
+const keyword = (attribute, known, otherwise) => ({
+	/** @this {any} */
+	get() {
+		const written = (this.attrs?.get(attribute) ?? '').toLowerCase();
+		return known.includes(written) ? written : otherwise;
+	},
+	set: reflected(attribute).set
+});
+const METHODS = ['get', 'post', 'dialog'];
+const ENCTYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+
+/** Where a form is sent, in full; the page's own address when the attribute is missing or empty. @param {string} attribute */
+const destination = (attribute) => ({
+	/** @this {any} */
+	get() {
+		return resolve_href(this.attrs?.get(attribute) || address.href, address.href);
+	},
+	set: reflected(attribute).set
+});
+
 define(proto, {
 	nodeType: {
 		get() {
-			return NODE_TYPES[/** @type {keyof typeof NODE_TYPES} */ (this.type)];
+			return NODE_TYPES[/** @type {keyof typeof NODE_TYPES} */ (this.kind)];
 		}
 	},
 	tagName: {
 		get() {
-			return this.name.toUpperCase();
+			return this.tag.toUpperCase();
 		}
 	},
 	localName: {
 		get() {
-			return this.name.toLowerCase();
+			return this.tag.toLowerCase();
 		}
 	},
 	ownerDocument: { get: () => document },
@@ -690,7 +705,7 @@ define(proto, {
 	},
 	parentElement: {
 		get() {
-			return this.parent !== null && this.parent.type === 'element' ? this.parent : null;
+			return this.parent !== null && this.parent.kind === 'element' ? this.parent : null;
 		}
 	},
 	firstChild: {
@@ -722,7 +737,7 @@ define(proto, {
 	},
 	children: {
 		get() {
-			return this.childNodes.filter((/** @type {any} */ node) => node.type === 'element');
+			return this.childNodes.filter((/** @type {any} */ node) => node.kind === 'element');
 		}
 	},
 	firstElementChild: {
@@ -732,7 +747,7 @@ define(proto, {
 	},
 	nextElementSibling: {
 		get() {
-			for (let node = this.next; node !== null; node = node.next) if (node.type === 'element') return node;
+			for (let node = this.next; node !== null; node = node.next) if (node.kind === 'element') return node;
 			return null;
 		}
 	},
@@ -746,7 +761,7 @@ define(proto, {
 			return text_of(this);
 		},
 		set(/** @type {any} */ value) {
-			if (this.type !== 'element') return renderer.setText(this, String(value));
+			if (this.kind !== 'element') return renderer.setText(this, String(value));
 			while (this.first !== null) renderer.remove(this.first);
 			renderer.insert(this, renderer.createText(String(value)), null);
 		}
@@ -775,10 +790,44 @@ define(proto, {
 	},
 	hidden: reflected_flag('hidden'),
 	disabled: reflected_flag('disabled'),
+	// Forms and their controls (forms.js). `value` and `checked` are the
+	// renderer's own fields, which the host's `input` events keep.
+	name: reflected('name'),
+	target: reflected('target'),
+	type: {
+		get() {
+			return control_type(this);
+		},
+		set: reflected('type').set
+	},
+	form: {
+		get() {
+			return /^(button|input|select|textarea|fieldset|output|label|option)$/.test(this.tag) ? owner(this) : undefined;
+		}
+	},
+	method: keyword('method', METHODS, 'get'),
+	enctype: keyword('enctype', ENCTYPES, ENCTYPES[0]),
+	action: destination('action'),
+	noValidate: reflected_flag('novalidate'),
+	formMethod: keyword('formmethod', METHODS, ''),
+	formEnctype: keyword('formenctype', ENCTYPES, ''),
+	formAction: destination('formaction'),
+	formTarget: reflected('formtarget'),
+	formNoValidate: reflected_flag('formnovalidate'),
+	elements: {
+		get() {
+			return this.tag === 'form' ? controls(this) : undefined;
+		}
+	},
+	length: {
+		get() {
+			return this.tag === 'form' ? controls(this).length : undefined;
+		}
+	},
 	tabIndex: {
 		get() {
 			const value = this.attrs?.get('tabindex');
-			return value == null ? (/^(a|button|input|select|textarea)$/i.test(this.name) ? 0 : -1) : Number(value);
+			return value == null ? (/^(a|button|input|select|textarea)$/i.test(this.tag) ? 0 : -1) : Number(value);
 		},
 		set(/** @type {any} */ value) {
 			renderer.setAttribute(this, 'tabindex', String(value));
@@ -953,6 +1002,34 @@ Object.assign(proto, /** @type {Record<string, any> & ThisType<any>} */ ({
 	click() {
 		this.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
 	},
+	/**
+	 * A copy with the same attributes, and with copies of what is inside it
+	 * when `deep`. A control's copy holds what its attributes say, not what
+	 * the user typed since.
+	 * @param {boolean} [deep]
+	 */
+	cloneNode(deep = false) {
+		const copy = this.kind === 'element' ? renderer.createElement(this.tag) : this.kind === 'text' ? renderer.createText(this.data) : this.kind === 'comment' ? renderer.createComment(this.data) : renderer.createFragment();
+		for (const [name, value] of this.attrs ?? []) renderer.setAttribute(copy, name, value);
+		if (deep) for (let child = this.first; child !== null; child = child.next) renderer.insert(copy, child.cloneNode(true), null);
+		return copy;
+	},
+	// A form's own methods (forms.js). Elements are one class here, so they
+	// are on all of them, where `HTMLFormElement.prototype.reset.call(form)`
+	// looks; on anything but a form they throw.
+	/** @param {any} [submitter] */
+	requestSubmit(submitter) {
+		if (submitter != null) check_submitter(a_form(this), submitter);
+		submit(a_form(this), submitter ?? null);
+	},
+	// As in a browser, without the `submit` event: there it loads the
+	// form's `action`. Nothing can be loaded here, which is said once.
+	submit() {
+		untaken(a_form(this));
+	},
+	reset() {
+		reset(a_form(this));
+	},
 	// The host owns the keyboard focus: a click or Tab moves it and the host
 	// says so with focus events. Moving it from here is the other direction:
 	// the host is told with an op, and the events are delivered right away,
@@ -978,15 +1055,21 @@ Object.assign(proto, /** @type {Record<string, any> & ThisType<any>} */ ({
 	}
 }));
 
+/** @param {any} node */
+function a_form(node) {
+	if (node.tag !== 'form') throw new TypeError('Illegal invocation: not a form');
+	return node;
+}
+
 /**
  * What `focus()` works on: controls and links, and anything with `tabindex`.
  * On anything else it does nothing, and callers check `activeElement` to see.
  * @param {any} node
  */
 function is_focusable(node) {
-	if (node.type !== 'element' || node.attrs?.has('disabled')) return false;
+	if (node.kind !== 'element' || node.attrs?.has('disabled')) return false;
 	if (node.attrs?.has('tabindex') || node.attrs?.has('contenteditable')) return true;
-	return /^(button|input|select|textarea|summary)$/i.test(node.name) || (/^(a|area)$/i.test(node.name) && node.attrs?.has('href'));
+	return /^(button|input|select|textarea|summary)$/i.test(node.tag) || (/^(a|area)$/i.test(node.tag) && node.attrs?.has('href'));
 }
 
 /**
@@ -1023,10 +1106,10 @@ const node_class = (test) => {
 	return stand_in;
 };
 
-const is_element = (/** @type {any} */ node) => node.type === 'element';
+const is_element = (/** @type {any} */ node) => node.kind === 'element';
 const SVG_TAGS = /^(svg|g|path|circle|ellipse|line|polyline|polygon|rect|defs|use|symbol|text|tspan|mask|pattern|marker|filter|image)$/;
 /** @param {string} tags */
-const tag_class = (tags) => node_class((node) => is_element(node) && new RegExp(`^(${tags})$`, 'i').test(node.name));
+const tag_class = (tags) => node_class((node) => is_element(node) && new RegExp(`^(${tags})$`, 'i').test(node.tag));
 
 // ---------------------------------------------------------------------------
 // document and window
@@ -1336,6 +1419,7 @@ provide({
 	KeyboardEvent,
 	FocusEvent,
 	InputEvent,
+	SubmitEvent,
 	EventTarget,
 	AbortController,
 	AbortSignal,
@@ -1344,8 +1428,8 @@ provide({
 		{ ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_FRAGMENT_NODE: 11, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16 }
 	),
 	Element: node_class(is_element),
-	HTMLElement: node_class((node) => is_element(node) && !SVG_TAGS.test(node.name)),
-	SVGElement: node_class((node) => is_element(node) && SVG_TAGS.test(node.name)),
+	HTMLElement: node_class((node) => is_element(node) && !SVG_TAGS.test(node.tag)),
+	SVGElement: node_class((node) => is_element(node) && SVG_TAGS.test(node.tag)),
 	HTMLInputElement: tag_class('input'),
 	HTMLTextAreaElement: tag_class('textarea'),
 	HTMLSelectElement: tag_class('select'),
@@ -1362,8 +1446,8 @@ provide({
 		}
 	},
 	ShadowRoot: class {},
-	DocumentFragment: node_class((node) => node.type === 'fragment'),
-	Text: node_class((node) => node.type === 'text'),
+	DocumentFragment: node_class((node) => node.kind === 'fragment'),
+	Text: node_class((node) => node.kind === 'text'),
 	ResizeObserver,
 	MutationObserver: Observer,
 	IntersectionObserver: Observer,
