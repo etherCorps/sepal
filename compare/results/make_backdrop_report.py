@@ -26,7 +26,7 @@ NAMES = {
     12: 'the New issue dialog opened and closed ten times', 13: 'live resize', 14: 'live resize, dialog open',
     15: 'live resize, list scrolled 400 px',
 }
-KINDS = ['old_size', 'stretched', 'blank', 'other']
+KINDS = ['wrong_size', 'stretched', 'blank', 'other']
 
 
 def runs(sessions):

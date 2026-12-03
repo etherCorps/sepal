@@ -3,7 +3,8 @@ Backdrop-filter step 4 only. Not applied; never commit it applied.
 A frosted header for the bench Tracker: the page header and the filter bar
 of every issue list become an overlay, `bg-background/70 backdrop-blur`
 (8 px), and the list runs up under them (a 92 px spacer: the header's 48
-and the filter bar's one line of 44), so its rows scroll under the blur.
+and the filter bar's one line of 44, which the list's scroll range counts
+too), so its rows scroll under the blur.
 Blitz has no `position: sticky`; an absolutely placed overlay over a
 scroll box looks and draws the same. Build the Tracker with it for both
 columns of the scrolling measurement:
@@ -13,10 +14,20 @@ columns of the scrolling measurement:
     git apply -R compare/harness/frosted-header.patch
 
 diff --git a/examples/tracker/src/lib/list/IssueList.svelte b/examples/tracker/src/lib/list/IssueList.svelte
-index ca9aed1..9d71745 100644
+index ca9aed1..fceb883 100644
 --- a/examples/tracker/src/lib/list/IssueList.svelte
 +++ b/examples/tracker/src/lib/list/IssueList.svelte
-@@ -239,6 +239,8 @@
+@@ -95,7 +95,8 @@
+ 		let height = 0;
+ 		for (const group of paged.groups) height += header + group.issues.length * row;
+ 		// What the box scrolls over ends below the "Show more" row, not the last row.
+-		const end_of_list = height + (paged.hidden > 0 ? MORE : 0);
++		// Bench only: and the spacer under the frosted header, or the end is out of reach.
++		const end_of_list = 92 + height + (paged.hidden > 0 ? MORE : 0);
+ 		const top = Math.min(scroll_top, Math.max(0, end_of_list - viewport));
+ 		const from = top - OVERSCAN;
+ 		const to = top + viewport + OVERSCAN;
+@@ -239,6 +240,8 @@
  {/snippet}
  
  <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -25,7 +36,7 @@ index ca9aed1..9d71745 100644
  	<PageHeader {title} count={shown === total ? count(total) : `${count(shown)} of ${count(total)}`} />
  
  	<!--
-@@ -276,8 +278,11 @@
+@@ -276,8 +279,11 @@
  			</div>
  		{/if}
  	</div>

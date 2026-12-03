@@ -2,6 +2,7 @@
 //
 //   resize-frames <capture> <plan.json> <out-dir>    JSON on stdout, example PNGs in out-dir
 //   resize-frames selftest                           the classifier on made-up frames
+// RESIZE_WHY=<ms>,<ms>... prints, for the frames at those times, how close each other size comes.
 //
 // <capture> is `drive frames`' output (<capture>.json, <capture>.raw). The plan (run.mjs,
 // `live_resize`) says when the drag was (`live`), when the window was held at each size it
@@ -369,6 +370,31 @@ func analyse(_ capture: String, _ plan_path: String, _ out: String) {
 			v = classify(img, ref, halves["\(size.0)x\(size.1)"]!, others: others, bar: bar)
 		} else {
 			v = Verdict(kind: "unchecked", differ: -1)
+		}
+		if let why = ProcessInfo.processInfo.environment["RESIZE_WHY"], let ref = refs["\(size.0)x\(size.1)"],
+			why.split(separator: ",").contains(where: { abs((Double($0) ?? -1e9) - Double(m.display - from) / 1e6) < 7 }) {
+			// RESIZE_WHY=<ms>,...: for frames at those times, how close each other size comes.
+			let lh = img.halved()
+			print(String(format: "t %.0f ms, %dx%d: %@, differs %.4f, halved %.4f", Double(m.display - from) / 1e6, size.0, size.1, v.kind, v.differ, differ(lh, halves["\(size.0)x\(size.1)"]!, 0, bar / 2, lh.w, lh.h)))
+			var rows: [(String, Double)] = []
+			for o in others {
+				let ow = min(o.half.w, lh.w), oh = min(o.half.h, lh.h)
+				rows.append(("\(o.size.0)x\(o.size.1) \(o.ahead ? "ahead" : "behind") unscaled", differ(lh, o.half, 0, bar / 2, ow, oh)))
+				let content = o.img.crop(0, bar, o.img.w, o.img.h - bar).scaled(to: img.w, img.h - bar)
+				var st = img
+				for y in 0..<(img.h - bar) { for x in 0..<img.w { for c in 0..<4 { st.px[st.at(x, y + bar) + c] = content.px[content.at(x, y) + c] } } }
+				rows.append(("\(o.size.0)x\(o.size.1) \(o.ahead ? "ahead" : "behind") scaled", differ(lh, st.halved(), 0, bar / 2, lh.w, lh.h)))
+			}
+			for r in rows.sorted(by: { $0.1 < $1.1 }).prefix(5) { print(String(format: "   %@ %.4f", r.0, r.1)) }
+			// Where it differs from its own size's frame, in points.
+			var x0 = img.w, y0 = img.h, x1 = 0, y1 = 0
+			for y in 0..<img.h {
+				for x in 0..<img.w {
+					let i = img.at(x, y)
+					for c in 0..<4 where abs(Int(img.px[i + c]) - Int(ref.px[i + c])) > PIXEL { x0 = min(x0, x); y0 = min(y0, y); x1 = max(x1, x + 1); y1 = max(y1, y + 1); break }
+				}
+			}
+			print(String(format: "   differs within x %.0f-%.0f, y %.0f-%.0f pt", Double(x0) / scale, Double(x1) / scale, Double(y0) / scale, Double(y1) / scale))
 		}
 		counts[v.kind, default: 0] += 1
 		if let a = v.ahead, ["wrong_size", "stretched"].contains(v.kind) { direction[v.kind, default: [:]][a ? "ahead" : "behind", default: 0] += 1 }
