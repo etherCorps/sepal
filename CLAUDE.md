@@ -264,7 +264,8 @@ at the size when a change adds crates or features.
    refresh sets again (`hud.rs`). Hidden, it has no nodes and sets none;
    `the_overlay_wakes_the_loop_only_while_shown` guards that. And two seconds
    after the last frame presented, one wake-up lets the renderer drop the kept
-   frame and the depth buffer (`window.rs`, `IDLE_RELEASE`): once per burst of
+   frame, the depth buffer and a live resize's third drawable
+   (`window.rs`, `IDLE_RELEASE`): once per burst of
    frames, never again until something draws. The stem's thread obeys it
    too: it blocks on its channel, at most until its next timer
    (`the_stem_sleeps_until_something_arrives`).
@@ -649,8 +650,15 @@ at the size when a change adds crates or features.
   clears and uploads run in render passes instead of blit encoders, because the
   first blit or compute work in a process costs ~80 MB of driver memory. A new
   use of blits (a copy kind `render_copy.rs` does not cover, a compute pass)
-  brings it back; check with `footprint` while frames are drawn. See its
-  `PATCH.md`. Same rules as below.
+  brings it back; check with `footprint` while frames are drawn. While the
+  user resizes a window by hand, frames are presented inside its Core
+  Animation transaction (`presentsWithTransaction`, on only for the drag,
+  with a third drawable: with two, `nextDrawable` blocked for a second;
+  the drawable goes at the idle release), so
+  the frame and the window's new size reach the screen together; on their
+  own, the window flickered. A drag's last frame does not always reach the
+  screen that way, so the host draws one frame in full, presented on its
+  own, when AppKit says the drag ended (`watch_live_resize` in `window.rs`). See its `PATCH.md`. Same rules as below.
 - **`crates/blitz-dom` is a patched copy**, wired in with `[patch.crates-io]`.
   It differs from crates.io 0.3.0-beta.4 in sixteen places, all marked
   `sepal patch` (as are the changes in the other patched copies) and

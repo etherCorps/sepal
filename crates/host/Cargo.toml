@@ -128,9 +128,13 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
     "NSData",
     "NSDictionary",
     "NSError",
+    # The end of a live resize (`window::watch_live_resize`).
+    "NSNotification",
+    "NSOperation",
     "NSProcessInfo",
     "NSString",
     "NSUserDefaults",
+    "block2",
 ] }
 
 [features]

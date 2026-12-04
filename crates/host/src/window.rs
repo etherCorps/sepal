@@ -13,6 +13,7 @@
 //! performance overlay, as Cmd+Option+P (Ctrl+Alt+P elsewhere) does.
 
 use std::io::BufRead;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -200,6 +201,7 @@ pub fn run(app: AppDir, reload: Option<Reload>) -> Result<(), String> {
             })
             .map_err(|e| e.to_string())?;
     }
+    watch_live_resize(event_loop.create_proxy());
     let (proxy, receiver) = BlitzShellProxy::new(event_loop.create_proxy());
     let shell_proxy = proxy.clone();
     let background = manifest.background;
@@ -641,7 +643,8 @@ impl ApplicationHandler for Host {
             }
         }
         // Two seconds after the last frame presented, the renderer lets go of the
-        // kept frame and the depth buffer: one wake-up after a burst of frames.
+        // kept frame, the depth buffer and a live resize's third drawable: one
+        // wake-up after a burst of frames.
         for view in self.application.windows.values_mut() {
             let Some(due) = view.renderer.release_due(IDLE_RELEASE) else {
                 continue;
@@ -688,6 +691,15 @@ impl ApplicationHandler for Host {
         }
         if reload {
             self.reload();
+        }
+        // The user let go of the window's corner (`watch_live_resize`): one
+        // frame in full, which the renderer presents on its own again.
+        if LIVE_RESIZE_ENDED.swap(false, Ordering::Relaxed) {
+            self.input_since_frame = true;
+            for view in self.application.windows.values_mut() {
+                view.renderer.repaint_all();
+                view.request_redraw();
+            }
         }
         let began = Instant::now();
         // The first time blitz-shell handles its events, `ResumeReady` among
@@ -744,6 +756,40 @@ pub fn logical_wheel(event: WindowEvent, scale: f64) -> WindowEvent {
         event => event,
     }
 }
+
+/// Set when the user lets go of a window's corner; `proxy_wake_up` takes it.
+static LIVE_RESIZE_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// While a corner is dragged, frames are presented inside the window's Core
+/// Animation transaction (wgpu-hal change 4), and the last one of a drag, the
+/// app's answer to the final size, did not always reach the screen: the window
+/// kept the frame before it until something else drew (8 of 15 drags on the
+/// Tracker). So the end of a drag draws one more frame, in full and presented
+/// on its own. AppKit says when, once per drag: an event, not a timer.
+#[cfg(target_os = "macos")]
+fn watch_live_resize(wake: winit::event_loop::EventLoopProxy) {
+    use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
+
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+        LIVE_RESIZE_ENDED.store(true, Ordering::Relaxed);
+        wake.wake_up();
+    });
+    // SAFETY: no object, no queue (the block runs where AppKit posts, on the
+    // main thread), and the block only sets a flag and wakes the loop.
+    let observer = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(&NSString::from_str("NSWindowDidEndLiveResizeNotification")),
+            None,
+            None,
+            &block,
+        )
+    };
+    // Observed for as long as the process runs.
+    std::mem::forget(observer);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn watch_live_resize(_wake: winit::event_loop::EventLoopProxy) {}
 
 /// Give the process the app's name. macOS names an app after its bundle, and an
 /// unbundled binary has none, so the menu bar would say `calyx`.

@@ -28,6 +28,27 @@
   mode or another backdrop layer, and nothing in screenshots. Sepal's copy
   of anyrender_vello_hybrid, change 14.
 
+### Resizing a window by hand no longer flickers
+
+- While a window's edge or corner is dragged, each frame now reaches the
+  screen with the window's new size. Before, the frame for a size came
+  before the window had it and was scaled to the old size, so text and
+  edges wobbled by a pixel or two and a thin strip of the window's
+  background showed at the edges: about a third of the frames of a drag,
+  since 0.3.0-alpha.1 at least. Measured on the Tracker, a corner drag shows
+  12 such frames of 338 instead of 101, and what is left is macOS scaling
+  the whole window, title bar included, for a frame. The drag costs the
+  same CPU and GPU time; the window holds one more drawable (15.6 MB at
+  1200x800 on a 2x display) during the drag and for two seconds after its
+  last frame, and one fewer than before from then on. Sepal's copy of
+  wgpu-hal, change 4.
+- A frame drawn that way right after another does not always reach the
+  screen, so when the drag ends the host draws once more, on its own: the
+  window shows the app's last frame 10 ms after the mouse is let go. In
+  the middle of a drag it can still happen: with the pointer held still
+  and a dialog open, the Tracker's window showed the frame before the last
+  in 1 of 10 tries (the dialog's fields 2 px off) until the pointer moved.
+
 ### Animated overlays draw cheaper
 
 - **A filter that draws nothing makes no filter layer.** tw-animate-css's
