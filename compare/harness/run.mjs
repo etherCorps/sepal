@@ -109,6 +109,10 @@ const COLUMNS = {
 	'com.compare.tracker.bffoff': { name: 'bff-off', kind: 'blitz', env: { SEPAL_BACKDROP: '0' } },
 	'com.compare.tracker.bffmain': { name: 'bff-main', kind: 'blitz' },
 	'com.compare.tracker.bffalpha1': { name: 'bff-alpha1', kind: 'blitz' },
+	// The live resize fix (wgpu-hal change 4, compare/builds/make-flicker.sh), against bf-on and
+	// bff-on: the same Tracker on the host before it.
+	'com.compare.tracker.rffixed': { name: 'rf-fixed', kind: 'blitz' },
+	'com.compare.tracker.rfffixed': { name: 'rff-fixed', kind: 'blitz' },
 	// Diagnostic only (blitz-dom's log-phase-times): never measured.
 	'com.compare.tracker.blitzdiag': { name: 'blitzdiag', kind: 'blitz' },
 	'com.compare.tracker.blitzv8diag': { name: 'blitzv8diag', kind: 'blitz' }
@@ -918,6 +922,24 @@ const SCENARIOS = {
 		await sleep(800);
 		return live_resize(run);
 	} },
+	// What a live resize leaves in memory: the drag of 13 five times, no frames recorded, the
+	// footprint by category before and after each (600 ms after it, and once the renderer's idle
+	// release and the driver's reclaim are past).
+	16: { name: 'live resize five times, footprint by category after each, then the reference resizes', run: (run) => drags(run, 5) },
+	17: { name: 'live resize with the New issue dialog open, the pointer stopped for 1 s mid-drag', async run(run) {
+		await run.click('nav-new');
+		await sleep(600); // opened, its animation over
+		return paused_drags(run, [10, 20, 30, 40, 25]);
+	} },
+	// PR #38's check: the window after its corner went in, out past where it started and back
+	// (18, 20, 22), against a fresh window brought to the same state without a resize (19, 21,
+	// 23). 20-23 with compare/harness/frosted-header.patch.
+	18: { name: 'dialog open, the corner dragged in, out and back: the window then', run: (run) => settled_shot(run, { dialog: true, drag: true }) },
+	19: { name: 'dialog open, never resized: the window', run: (run) => settled_shot(run, { dialog: true }) },
+	20: { name: 'list scrolled 400 px, the corner dragged in, out and back: the window then', run: (run) => settled_shot(run, { scroll: true, drag: true }) },
+	21: { name: 'list scrolled 400 px, never resized: the window', run: (run) => settled_shot(run, { scroll: true }) },
+	22: { name: 'list scrolled 400 px and the dialog open, the corner dragged in, out and back: the window then', run: (run) => settled_shot(run, { scroll: true, dialog: true, drag: true }) },
+	23: { name: 'list scrolled 400 px and the dialog open, never resized: the window', run: (run) => settled_shot(run, { scroll: true, dialog: true }) },
 	// Not one of PLAN.md's: the New issue dialog's animation (100 ms in, 100 ms out) and
 	// nothing else, so that the counters (CPU, GPU, frames) over the span are what it costs.
 	12: { name: 'open and close the New issue dialog ten times', async run(run) {
@@ -957,22 +979,12 @@ async function live_resize(run) {
 	};
 	try {
 		await sleep(400);
-		const gx = win.x + win.w - cfg.grab, gy = win.y + win.h - cfg.grab;
-		const points = [];
-		for (let c = 0; c < cfg.cycles; c++) {
-			for (let i = c === 0 ? 0 : 1; i <= 2 * cfg.steps; i++) {
-				const k = i <= cfg.steps ? i : 2 * cfg.steps - i;
-				points.push(`${(gx - k * cfg.step.x).toFixed(1)},${(gy - k * cfg.step.y).toFixed(1)}`);
-			}
-		}
 		const pids = (await owned(app)).map((p) => p.pid);
 		const u0 = await usage(pids);
 		const g0 = await gpu_time(pids);
-		const r = await drive.cmd('as', app.pid, 'drag', hz, ...points);
-		if (r.refused) throw new Abort(`input refused (drag): ${r.refused}`);
+		const { r, points, gx, gy } = await corner_drag(run, hz);
 		const g1 = await gpu_time(pids);
 		const u1 = await usage(pids);
-		run.inputs.push({ what: `drag ${points.length} events at ${hz} Hz`, t: r.down, down: r.down, up: r.up });
 		const to = r.up + 600e6;
 		await sleep(600);
 		const after = await footprint(pids);
@@ -998,6 +1010,13 @@ async function live_resize(run) {
 		refs.at(-1).to_ns = back.t[0];
 		await sleep(800);
 		await stop();
+		// What the app did while the corner moved: frames drawn and how long each held the
+		// UI thread (presenting inside the window's transaction waits for the GPU to schedule
+		// it), frames the window showed, and when presenting changed mode (wgpu-hal change 4).
+		const redraws = redraw_stats(app, r);
+		const shown = metas.filter((m) => m.status === 'complete' && m.display_ns <= r.up).length;
+		const present = present_lines(app, r);
+		const up_ms = Math.round((r.up - r.down) / 1e6);
 		const plan_file = path.join(run.resize_dir, `${run.run_key}.plan.json`);
 		fs.writeFileSync(plan_file, json({ key: run.run_key, titlebar_pt: run.titlebar, live: { from_ns: r.down, to_ns: to }, refs, examples: cfg.examples }));
 		const { stdout } = await exec(path.join(HARNESS, 'bin/resize-frames'), [capture, plan_file, run.resize_dir], { maxBuffer: 1 << 28 });
@@ -1005,7 +1024,7 @@ async function live_resize(run) {
 		fs.writeFileSync(path.join(run.resize_dir, `${run.run_key}.frames.json`), json(judged));
 		const { frames, ...counts } = judged;
 		return {
-			drag: { events: points.length, hz, seconds: (r.up - r.down) / 1e9, sizes: sizes.length, gpu_ns: g1 - g0, usage: usage_delta(u0, u1), footprint_after: after },
+			drag: { events: points.length, hz, seconds: (r.up - r.down) / 1e9, sizes: sizes.length, gpu_ns: g1 - g0, usage: usage_delta(u0, u1), footprint_after: after, redraws, shown, present, up_ms },
 			judged: { ...counts, file: path.relative(RESULTS, path.join(run.resize_dir, `${run.run_key}.frames.json`)) }
 		};
 	} finally {
@@ -1014,6 +1033,227 @@ async function live_resize(run) {
 		if (fs.existsSync(`${capture}.json`)) fs.renameSync(`${capture}.json`, path.join(run.resize_dir, `${run.run_key}.capture.json`));
 		if (plan.keep_frames && fs.existsSync(`${capture}.raw`)) fs.renameSync(`${capture}.raw`, path.join(run.resize_dir, `${run.run_key}.capture.raw`));
 	}
+}
+
+/** The corner drag of scenarios 13-16, from where the window is (`run.win`). */
+async function corner_drag(run, hz) {
+	const cfg = plan.live_resize;
+	const { app, win } = run;
+	const gx = win.x + win.w - cfg.grab, gy = win.y + win.h - cfg.grab;
+	const points = [];
+	for (let c = 0; c < cfg.cycles; c++) {
+		for (let i = c === 0 ? 0 : 1; i <= 2 * cfg.steps; i++) {
+			const k = i <= cfg.steps ? i : 2 * cfg.steps - i;
+			points.push(`${(gx - k * cfg.step.x).toFixed(1)},${(gy - k * cfg.step.y).toFixed(1)}`);
+		}
+	}
+	const r = await drive.cmd('as', app.pid, 'drag', hz, ...points);
+	if (r.refused) throw new Abort(`input refused (drag): ${r.refused}`);
+	run.inputs.push({ what: `drag ${points.length} events at ${hz} Hz`, t: r.down, down: r.down, up: r.up });
+	return { r, points, gx, gy };
+}
+
+const STALL_MS = 100;
+const redraw_ms = (e) => Number(/RedrawRequested took ([\d.]+)ms/.exec(e.s)?.[1] ?? NaN);
+
+/**
+ * Frames drawn while the corner moved and how long each held the UI thread (presenting inside
+ * the window's transaction waits for the GPU to schedule it); the slowest from mouse down to
+ * now, the frames after the drag included, and every frame from then that took `STALL_MS` or
+ * more (`nextDrawable` with no drawable to give waited a second).
+ */
+function redraw_stats(app, r) {
+	const took = app.lines.filter((e) => e.t >= r.down && e.t <= r.up).map(redraw_ms).filter((x) => !isNaN(x)).sort((a, b) => a - b);
+	const at = (q) => took[Math.min(took.length - 1, Math.floor(q * took.length))];
+	const since = app.lines.filter((e) => e.t >= r.down).map((e) => ({ ms: redraw_ms(e), at_ms: Math.round((e.t - r.down) / 1e6) })).filter((x) => !isNaN(x.ms));
+	return { drawn: took.length, median_ms: at(0.5), p90_ms: at(0.9), max_ms: took.at(-1), slowest_ms: Math.max(0, ...since.map((x) => x.ms)), stalls: since.filter((x) => x.ms >= STALL_MS) };
+}
+
+/** When presenting changed mode (wgpu-hal change 4, `[trace] present:`), from a second before mouse down. */
+function present_lines(app, r) {
+	return app.lines
+		.filter((e) => e.t >= r.down - 1e9 && /\[trace\] present:/.test(e.s))
+		.map((e) => ({ ms_from_down: Math.round((e.t - r.down) / 1e6), what: e.s.replace(/^.*present: /, '') }));
+}
+
+/** A picture of the window as it is on screen, without its shadow. A window that is gone or parked ends the run, not the session. */
+async function window_shot(id, file) {
+	await exec('screencapture', ['-x', '-o', `-l${id}`, file]).catch((e) => {
+		throw new Abort(`screencapture: ${String(e.stderr || e.message).trim()}`);
+	});
+}
+
+/** footprint's categories for these pids now (`categories`), with when. */
+async function footprint_categories(pids) {
+	const file = path.join(os.tmpdir(), `footprint-cat-${process.pid}.json`);
+	await exec('footprint', ['-j', file, '-f', 'bytes', ...pids.flatMap((p) => ['-p', String(p)])], { maxBuffer: 1 << 26 }).catch((e) => e);
+	return { t: now(), processes: categories(file) };
+}
+
+/**
+ * Scenario 16: `n` corner drags, nothing recorded, with the footprint by category before the
+ * first and after each: 600 ms after mouse up (as 13's `footprint_after`) and `idle_ms` after,
+ * once the renderer's idle release (2 s after the last frame) and the driver's reclaim are past.
+ * And what the window shows (`screencapture -l`) a second after mouse up, before the idle
+ * release, against after it and after the next frame (the pointer over the first row, a
+ * hover): the release changes the layer's drawables, and must change nothing on screen.
+ */
+async function drags(run, n, idle_ms = 4600) {
+	const { app } = run;
+	await ensure_front(app);
+	await run.check_window();
+	const hz = (await drive.cmd('machine')).displays.find((d) => d.main)?.refresh_hz || 60;
+	const pids = (await owned(app)).map((p) => p.pid);
+	fs.mkdirSync(run.resize_dir, { recursive: true });
+	const shot = async (i, tag) => {
+		const file = path.join(run.resize_dir, `${run.run_key}-drag${i + 1}-${tag}.png`);
+		await window_shot(run.win.id, file);
+		return file;
+	};
+	const differ = async (a, b) => JSON.parse((await exec(path.join(HARNESS, 'bin/png-differ'), [a, b])).stdout);
+	const row = visible_rows(run)[0].r;
+	await sleep(idle_ms);
+	const out = { before: await footprint_categories(pids), drags: [] };
+	for (let i = 0; i < n; i++) {
+		await run.check_window();
+		const { r } = await corner_drag(run, hz);
+		await sleep(600);
+		const after = await footprint_categories(pids);
+		await sleep(Math.max(0, 1000 - (now() - r.up) / 1e6));
+		const held_ms = Math.round((now() - r.up) / 1e6);
+		const held = await shot(i, 'held');
+		await sleep(Math.max(0, idle_ms - (now() - r.up) / 1e6));
+		const idle = await footprint_categories(pids);
+		const released = await shot(i, 'released');
+		await run.post('hover the first row', 'move', (run.origin.x + row.x + row.w / 2).toFixed(1), (run.origin.y + row.y + row.h / 2).toFixed(1));
+		await sleep(400);
+		const next = await shot(i, 'next');
+		const shots = { released: await differ(held, released), next: await differ(held, next) };
+		out.drags.push({ up_ms: Math.round((r.up - r.down) / 1e6), after_ms: Math.round((after.t - r.up) / 1e6), idle_ms: Math.round((idle.t - r.up) / 1e6), redraws: redraw_stats(app, r), present: present_lines(app, r), after, idle, shots: { held_ms, ...shots } });
+	}
+	// And as scenario 13 ends: a drag, then at once each size it passed through held by AX,
+	// largest first, and back. The footprint 600 ms after the drag, 800 ms after the last
+	// resize (where 13's own footprint is read) and `idle_ms` after it.
+	const cfg = plan.live_resize;
+	const { win } = run;
+	await run.check_window();
+	const { r } = await corner_drag(run, hz);
+	await sleep(600);
+	const after = await footprint_categories(pids);
+	for (let k = 1; k <= cfg.steps; k++) {
+		await drive.cmd('resize', app.pid, win.w - k * cfg.step.x, win.h - k * cfg.step.y);
+		await sleep(cfg.settle_ms);
+	}
+	const back = (await drive.cmd('resize', app.pid, win.w, win.h)).t[0];
+	await sleep(800);
+	const end = await footprint_categories(pids);
+	await sleep(Math.max(0, idle_ms - (now() - back) / 1e6));
+	out.refs = { sizes: cfg.steps, redraws: redraw_stats(app, r), present: present_lines(app, r), after, end, idle: await footprint_categories(pids) };
+	return out;
+}
+
+/**
+ * Scenario 17: one corner drag per entry of `stops`, in that many steps, the pointer still for
+ * a second with the button down, a picture of the window, and out again; a second picture a
+ * second after mouse up. Then the window held at each of those sizes by AX, and at its own,
+ * for a settled picture. A picture that differs from its size's settled one is a window that
+ * did not show the app's last frame: with a dialog open the app moves it in a second frame
+ * after every new size.
+ */
+async function paused_drags(run, stops) {
+	const cfg = plan.live_resize;
+	const { app, win } = run;
+	await ensure_front(app);
+	await run.check_window();
+	const hz = (await drive.cmd('machine')).displays.find((d) => d.main)?.refresh_hz || 60;
+	fs.mkdirSync(run.resize_dir, { recursive: true });
+	const file = (tag) => path.join(run.resize_dir, `${run.run_key}-${tag}.png`);
+	const shot = async (tag) => (await window_shot(win.id, file(tag)), file(tag));
+	const differ = async (a, b) => JSON.parse((await exec(path.join(HARNESS, 'bin/png-differ'), [a, b])).stdout);
+	const gx = win.x + win.w - cfg.grab, gy = win.y + win.h - cfg.grab;
+	const at = (k) => `${(gx - k * cfg.step.x).toFixed(1)},${(gy - k * cfg.step.y).toFixed(1)}`;
+	const drags = [];
+	for (const [i, stop] of stops.entries()) {
+		await run.check_window();
+		const points = [];
+		for (let k = 0; k <= stop; k++) points.push(at(k));
+		points.push('hold:1000', `shot:${win.id}:${file(`drag${i + 1}-still`)}`);
+		for (let k = stop - 1; k >= 0; k--) points.push(at(k));
+		const r = await drive.cmd('as', app.pid, 'drag', hz, ...points);
+		if (r.refused) throw new Abort(`input refused (drag): ${r.refused}`);
+		run.inputs.push({ what: `drag ${2 * stop + 1} events at ${hz} Hz, still for 1 s after ${stop}`, t: r.down, down: r.down, up: r.up, hold: r.holds[0], shot: r.shots[0] });
+		await sleep(1000);
+		await shot(`drag${i + 1}-end`);
+		// What the app drew for the size it stopped at, and after mouse up: `Full`, `Rect`, `None`.
+		const kinds = (from, to) => app.lines.filter((e) => e.t >= from && e.t <= to).map((e) => /damage: (Full|Rect|None)\b/.exec(e.s)?.[1]).filter(Boolean);
+		drags.push({ stop, w: win.w - stop * cfg.step.x, h: win.h - stop * cfg.step.y, still_frames: kinds(r.holds[0] - 60e6, r.shots[0]).slice(-4), end_frames: kinds(r.up - 60e6, now()).slice(-4), present: present_lines(app, r) });
+		await sleep(1000);
+	}
+	for (const [i, d] of drags.entries()) {
+		await drive.cmd('resize', app.pid, d.w, d.h);
+		await sleep(800);
+		d.still = await differ(file(`drag${i + 1}-still`), await shot(`drag${i + 1}-settled`));
+	}
+	await drive.cmd('resize', app.pid, win.w, win.h);
+	await sleep(800);
+	const settled = await shot('settled');
+	for (const [i, d] of drags.entries()) d.end = await differ(file(`drag${i + 1}-end`), settled);
+	return { paused: drags };
+}
+
+/**
+ * Scenarios 18-23: scroll the list, open the dialog, then either drag the corner in, out past
+ * where it started and back, or not; the pointer over the title bar, and a picture of the
+ * window a second later. The pictures are compared afterwards (`bin/png-differ`): what a
+ * resize leaves behind (a texture of another size, a strip at an edge) shows against a window
+ * that was never resized.
+ */
+async function settled_shot(run, { dialog, scroll, drag }) {
+	const cfg = plan.live_resize;
+	const { app, win } = run;
+	await ensure_front(app);
+	await run.check_window();
+	const display = (await drive.cmd('machine')).displays.find((d) => d.main);
+	const hz = display?.refresh_hz || 60;
+	if (scroll) {
+		const list = run.rect('list');
+		await run.post('wheel 400 px', 'wheel', run.origin.x + list.x + list.w / 2, run.origin.y + list.y + list.h / 2, plan.wheel.down_sign * 100, 4, plan.wheel.hz);
+		await sleep(800);
+	}
+	if (dialog) {
+		await run.click('nav-new');
+		await sleep(600); // opened, its animation over
+	}
+	const gx = win.x + win.w - cfg.grab, gy = win.y + win.h - cfg.grab;
+	const at = (k) => `${(gx - k * cfg.step.x).toFixed(1)},${(gy - k * cfg.step.y).toFixed(1)}`;
+	const out = { past: 0 };
+	if (drag) {
+		// As far past the starting size as the display has room for, 30 steps at most.
+		const room = Math.min((display.points[0] - win.x - win.w) / cfg.step.x, (display.points[1] - win.y - win.h) / cfg.step.y);
+		out.past = Math.min(30, Math.floor(room) - 2);
+		if (out.past < 10) throw new Abort(`no room to drag the corner outwards: ${Math.floor(room)} steps`);
+		const points = [];
+		for (let k = 0; k <= cfg.steps; k++) points.push(at(k));
+		for (let k = cfg.steps - 1; k >= -out.past; k--) points.push(at(k));
+		for (let k = -out.past + 1; k <= 0; k++) points.push(at(k));
+		const r = await drive.cmd('as', app.pid, 'drag', hz, ...points);
+		if (r.refused) throw new Abort(`input refused (drag): ${r.refused}`);
+		run.inputs.push({ what: `drag ${points.length} events at ${hz} Hz, ${cfg.steps} steps in and ${out.past} out`, t: r.down, down: r.down, up: r.up });
+		Object.assign(out, { largest: { w: win.w + out.past * cfg.step.x, h: win.h + out.past * cfg.step.y }, redraws: redraw_stats(app, r) });
+	}
+	// The pointer over the title bar in both, so that no row is hovered in one and not the
+	// other: after a drag the row under the pointer is hovered or not as the drag went. A
+	// frame drawn for it (a row that was hovered) is counted.
+	await sleep(300);
+	const moved = await run.post('the pointer over the title bar', 'move', (win.x + win.w / 2).toFixed(1), (win.y + run.titlebar / 2).toFixed(1));
+	await sleep(1000);
+	out.frames_after_move = app.lines.filter((e) => e.t >= moved.t[0] && /damage: (Full|Rect)/.test(e.s)).length;
+	await run.check_window();
+	fs.mkdirSync(run.resize_dir, { recursive: true });
+	out.shot = path.join(run.resize_dir, `${run.run_key}-window.png`);
+	await window_shot(win.id, out.shot);
+	out.shot = path.relative(RESULTS, out.shot);
+	return out;
 }
 
 function summary(xs) {

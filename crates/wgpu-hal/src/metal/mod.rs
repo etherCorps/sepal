@@ -659,6 +659,10 @@ pub struct Device {
 
 #[derive(Debug)]
 pub struct Surface {
+    /// sepal patch: the drawables `configure` asked for (`surface.rs`, `acquire_texture`).
+    drawables: atomic::AtomicUsize,
+    /// sepal patch: a live resize asked for one more (`end_live_resize`).
+    surplus: atomic::AtomicBool,
     render_layer: Mutex<Retained<CAMetalLayer>>,
     swapchain_format: RwLock<Option<wgt::TextureFormat>>,
     extent: RwLock<wgt::Extent3d>,
@@ -840,7 +844,10 @@ impl crate::Queue for Queue {
     ) -> Result<(), crate::SurfaceError> {
         if gpu_log::on() {
             // sepal patch: one more command buffer, for the present.
-            gpu_log::line(format_args!("present (1 command buffer)"));
+            gpu_log::line(format_args!(
+                "present (1 command buffer{})",
+                if texture.present_with_transaction { ", in the window's transaction" } else { "" }
+            ));
         }
         autoreleasepool(|_| {
             // We do not bother adjusting `command_buffer_created_not_submitted`

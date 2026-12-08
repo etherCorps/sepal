@@ -232,24 +232,46 @@ func input(_ args: [String], ok: (Int) -> Bool = { _ in true }) throws -> [Strin
 		}
 		return ["t": t, "down": t, "up": ups]
 	case "drag":
-		guard a.count >= 4 else { fail("drag <hz> x0,y0 x1,y1 ...") }
+		// Between points, `hold:<ms>` keeps the button down where the pointer is, and
+		// `shot:<window id>:<file>` takes the window's picture (screencapture) before going on.
+		guard a.count >= 4 else { fail("drag <hz> x0,y0 x1,y1 ... [hold:<ms>] [shot:<window>:<file>]") }
 		let hz = d(1)
-		let pts: [CGPoint] = a[2...].map { p in
+		func point(_ p: String) -> CGPoint? {
 			let xy = p.split(separator: ",").compactMap { Double($0) }
-			guard xy.count == 2 else { fail("drag: point \(p) is not x,y") }
-			return CGPoint(x: xy[0], y: xy[1])
+			return xy.count == 2 && !p.contains(":") ? CGPoint(x: xy[0], y: xy[1]) : nil
 		}
+		guard let first = point(a[2]) else { fail("drag: point \(a[2]) is not x,y") }
 		let step = UInt64(1e9 / hz)
 		if !ok(0) { throw Refused(posted: [], at: 0) }
-		var t: [UInt64] = [mouse(.mouseMoved, pts[0].x, pts[0].y)]
+		var t: [UInt64] = [mouse(.mouseMoved, first.x, first.y)]
 		usleep(16_000)
-		let dn = mouse(.leftMouseDown, pts[0].x, pts[0].y)
+		let dn = mouse(.leftMouseDown, first.x, first.y)
 		t.append(dn)
 		// Held before moving, as a hand does.
 		usleep(UInt32((hold_ms ?? 100) * 1000))
 		var at = now_ns() + step
-		var last = pts[0]
-		for (i, p) in pts.dropFirst().enumerated() {
+		var last = first
+		var holds: [UInt64] = [], shots: [UInt64] = []
+		for (i, token) in a[3...].enumerated() {
+			if token.hasPrefix("hold:") {
+				holds.append(now_ns())
+				usleep(UInt32((Double(token.dropFirst(5)) ?? 0) * 1000))
+				at = now_ns() + step
+				continue
+			}
+			if token.hasPrefix("shot:") {
+				let parts = token.split(separator: ":", maxSplits: 2).map(String.init)
+				guard parts.count == 3 else { t.append(mouse(.leftMouseUp, last.x, last.y)); fail("drag: \(token) is not shot:<window>:<file>") }
+				shots.append(now_ns())
+				let shot = Process()
+				shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+				shot.arguments = ["-x", "-o", "-l\(parts[1])", parts[2]]
+				try? shot.run()
+				shot.waitUntilExit()
+				at = now_ns() + step
+				continue
+			}
+			guard let p = point(token) else { t.append(mouse(.leftMouseUp, last.x, last.y)); fail("drag: point \(token) is not x,y") }
 			sleep_until(at)
 			// The full check costs a window-list copy: every 30th event. Never leave the button down.
 			if i % 30 == 29 && !ok(i) {
@@ -266,7 +288,7 @@ func input(_ args: [String], ok: (Int) -> Bool = { _ in true }) throws -> [Strin
 		sleep_until(at)
 		let up = mouse(.leftMouseUp, last.x, last.y)
 		t.append(up)
-		return ["t": t, "down": dn, "up": up]
+		return ["t": t, "down": dn, "up": up, "holds": holds, "shots": shots]
 	case "wheel":
 		let (x, y, dy, count, hz) = (d(1), d(2), Int32(d(3)), Int(d(4)), d(5))
 		let step = UInt64(1e9 / hz)

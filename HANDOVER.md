@@ -29,13 +29,27 @@ while something under a blur changes (scrolling under a header), and what
 is under a header is drawn twice a frame (about 1.0 of the 1.6 ms the blur
 adds to a frame); both in `compare/results/backdrop-filter.md`.
 
-**Live resize flickers, in every build since 0.3.0-alpha.1 at least**
+**Live resize flickered, in every build since 0.3.0-alpha.1 at least**
 (scenarios 13-15 in `compare/harness/run.mjs`, judged frame by frame by
 `compare/harness/resize_frames.swift`): 25-50% of a corner drag's frames
-show the next size's frame scaled to the window's current size. The app
-presents the frame for the size the window is about to have before the
-window has it. Next, after #38, on a branch of its own: find the cause, report
-before fixing, then fix and record again (Shivam, 3 Dec).
+showed the next size's frame scaled to the window's current size. Fixed on
+branch `resize-flicker` (4-8 Dec, wgpu-hal change 4): frames are presented
+inside the window's Core Animation transaction while it is dragged, with a
+third drawable, which the idle release lets go of (a lower drawable count
+frees nothing; a change of drawable size does). Bad frames 101 -> 12 of
+338, the rest the window server scaling the whole window for a frame; the
+drag costs the same (`compare/results/live-resize.md`).
+
+Presented that way, a frame that follows another within a refresh does not
+always reach the screen. At the end of a drag the host draws once more
+(`watch_live_resize` in `window.rs`): the last frame on screen in 10 of 10
+drags, 7 of 15 before. In the middle of a drag it is still open: 1 of 10
+stops with a dialog open (scenario 17). **Next, on its own branch:** find
+the cause from the traces or a small experiment, then one frame per size
+(lay out and tell the app before painting, not after), which also ends the
+hundred frames a drag that are replaced before the display shows them
+with a dialog open. Also open, both builds alike: Malloc Small grows 2-6 MB
+with every drag.
 
 ## The dialog's filter layers: sized, fixed, and backdrop-filter scoped (3 Dec 2026)
 

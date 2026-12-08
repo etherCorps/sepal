@@ -175,6 +175,9 @@ more. The host wakes for it once, with a `ControlFlow::WaitUntil` at
 `release_due()` that every new frame moves on: one wake-up after a burst of
 frames, none after it. (It first released on whatever woke the loop next, so a
 window that nothing woke kept them.)
+The same release ends a live resize's way of presenting, inside the window's
+transaction, and lets go of its third drawable (wgpu-hal change 4,
+`end_live_resize`): macOS only.
 
 Measured against the build before it, interleaved (compare harness, 1,000
 issues, 3 runs each): idle, RAM 119 -> 88 MB and GPU memory 59 -> 28 MB at the
@@ -377,7 +380,7 @@ again about 1.0 ms, the blur 0.34, the window's frame 0.3
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
-`cargo:patched=17`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=18`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-anyrender-vello-hybrid"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_ANYRENDER_VELLO_HYBRID_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock

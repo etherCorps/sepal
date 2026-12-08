@@ -14,6 +14,13 @@ pub(super) fn on() -> bool {
     *ON.get_or_init(|| std::env::var_os("SEPAL_GPU_LOG").is_some_and(|v| v == "1"))
 }
 
+/// `SEPAL_TRACE=1`, the host's trace: `surface.rs` says when presenting moves
+/// into the window's transaction and out of it.
+pub(super) fn trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SEPAL_TRACE").is_some_and(|v| v == "1"))
+}
+
 pub(super) fn line(what: std::fmt::Arguments<'_>) {
     std::eprintln!("[gpu] {what}");
 }

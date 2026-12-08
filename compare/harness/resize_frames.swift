@@ -19,7 +19,9 @@
 //   other       none of these
 // The other sizes are those of the 24 frames either side; one from a later frame is `ahead`
 // (the content has a size the window has not yet), from an earlier one `behind`. Frames of a
-// size with no reference are `unchecked`.
+// size with no reference are `unchecked`. Bad frames whose title bar differs from the
+// reference's too are counted by kind (`title_bar_differs`): the title bar is the window
+// server's, so those are the whole window scaled, not only the app's content.
 //
 // Images are compared at the capture's scale (0.5 px a point): a pixel differs when a channel
 // is off by more than 40/255, a frame when over 0.5% of its pixels do. ScreenCaptureKit scales
@@ -348,6 +350,7 @@ func analyse(_ capture: String, _ plan_path: String, _ out: String) {
 	var on_screen_ms: [String: Double] = [:]
 	var examples: [String] = []
 	var saved: [String: Int] = [:]
+	var title_bar: [String: Int] = [:] // bad frames whose title bar differs too, by kind
 	let live_metas = metas.filter { $0.display >= from && $0.display <= to }
 	let completes = live_metas.filter { $0.status == "complete" && $0.screen != nil }
 	let sizes = completes.map { (Int($0.screen!.width.rounded()), Int($0.screen!.height.rounded())) }
@@ -405,6 +408,13 @@ func analyse(_ capture: String, _ plan_path: String, _ out: String) {
 		if let s = v.match { f["shows_size"] = [s.0, s.1]; f["match_differ"] = v.match_differ!; f["ahead"] = v.ahead! }
 		if let c = v.colour { f["colour"] = c }
 		if let s = v.share { f["share"] = s }
+		// The title bar is the window server's: when it differs too, the whole window was
+		// scaled, not just what the app drew.
+		if !["good", "unchecked"].contains(v.kind), let ref = refs["\(size.0)x\(size.1)"] {
+			let d = differ(img, ref, 0, 0, img.w, bar)
+			f["title_bar_differ"] = d
+			if d > FRAME { title_bar[v.kind, default: 0] += 1 }
+		}
 		frames.append(f)
 		if !["good", "unchecked"].contains(v.kind) && saved[v.kind, default: 0] < examples_per_kind {
 			saved[v.kind, default: 0] += 1
@@ -423,6 +433,7 @@ func analyse(_ capture: String, _ plan_path: String, _ out: String) {
 		"live_frames": live_metas.count,
 		"complete": completes.count,
 		"counts": counts,
+		"title_bar_differs": title_bar,
 		"direction": direction,
 		"on_screen_ms": on_screen_ms,
 		"bad": completes.count - (counts["good"] ?? 0) - (counts["unchecked"] ?? 0),

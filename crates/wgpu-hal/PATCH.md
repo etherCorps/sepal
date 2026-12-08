@@ -1,7 +1,7 @@
 # Patched copy of wgpu-hal 30.0.2
 
 This is the crates.io source of `wgpu-hal` 30.0.2 (MIT OR Apache-2.0,
-https://github.com/gfx-rs/wgpu), with three changes, in its Metal backend only.
+https://github.com/gfx-rs/wgpu), with four changes, in its Metal backend only.
 `crates/host/Cargo.toml` swaps it in through `[patch.crates-io]`. All of it is
 marked `sepal patch`.
 
@@ -82,10 +82,69 @@ unchanged elsewhere. Empty command buffers turned out cheap; it is kept for
 the CPU it saves and because change 9 of anyrender_vello_hybrid was measured
 on top of it.
 
+**4. Frames presented with the window's new size during a live resize.**
+`src/metal/surface.rs` (`acquire_texture`, `configure`, `new`,
+`end_live_resize`),
+`src/metal/mod.rs` (`Surface::drawables`, and the `present` line of change
+2's log). While the user drags a window's edge or corner, each acquire turns
+the layer's `presentsWithTransaction` on, and the first acquire after the
+drag turns it off again. With it on, `present` (upstream's own branch for
+it) waits until the frame's command buffer is scheduled and presents the
+drawable inside the current Core Animation transaction.
+
+Such a drawable is held until the transaction commits, and the app's own
+redraw (the app hears the new layout and changes the page) can come before
+that. With the one drawable on screen and the other waiting, the layer had
+none to give (`maximumDrawableCount` is the frame latency plus one: 2), and
+`nextDrawable` blocked the UI thread for a second, twice per drag and once
+after it. So while resizing the layer may have one more drawable (never
+past 3), set before `nextDrawable`; after the drag the count goes back to
+what `configure` asked for (kept in `Surface::drawables`), once the first
+frame has its drawable, since that frame may still find one waiting.
+A lower count does not free the third drawable: Core Animation keeps every
+drawable it made (15 MB each at 2400x1600) until the drawable size changes.
+`end_live_resize` frees it: the window renderer calls it from its idle
+release, two seconds after the last frame (anyrender_vello_hybrid change 10).
+After a drag that used the third drawable it sets the drawable size one pixel
+taller and back, which drops them all; the window shows what it showed (no
+pixel of a window shot changes) and the next frame makes what it needs. It
+also turns `presentsWithTransaction` off, should no frame have come after the
+drag. It prints `[trace] present: 2 drawables, the third let go (idle
+release)`.
+
+The last frame of a drag, presented that way, did not always reach the
+screen: the frame for the final size and the app's answer to it come within a
+few milliseconds, and in 8 of 15 drags the window kept the first until
+something else drew. Why is not known. The host does not rely on it: when the
+drag ends (`NSWindowDidEndLiveResizeNotification`, `watch_live_resize` in
+`crates/host/src/window.rs`) it draws one frame in full, which finds the
+resize over and is presented on its own.
+
+Measured on the Tracker (`compare/results/live-resize.md`): bad frames in a
+corner drag 101 -> 12 of 338, and none of them the app's frame scaled to
+another size; what is left is the whole window, title bar included, scaled
+for a frame by the window server. Frames drawn, frames shown, CPU and GPU over
+the drag the same; the longest frame 23 -> 31 ms. Window surfaces 46.9 MB
+during a drag and until the idle release (31.3 before the change), 15.6 after
+it (31.3). In the middle of a drag a frame can still be lost: the pointer
+still with a dialog open, 1 of 10 stops. Outside a drag nothing changes.
+
+winit draws a frame at the new size inside `viewFrameDidChange`, in the
+transaction that carries the window's new size. Presented on its own,
+through the command buffer as before, the frame reached the screen before
+the window had that size, and the window server scaled it to the old one:
+in a corner drag 25-50% of the frames on screen were the next size's frame,
+stretched or squeezed by a few points (`compare/results/backdrop-filter.md`,
+scenarios 13-15), in every build back to 0.3.0-alpha.1. The window looked
+as if it flickered. Off outside a live resize, so no other frame waits to be
+scheduled. It asks the window that upstream's occlusion check, just above
+it, already looks up on every acquire. With
+`SEPAL_TRACE=1` each change of mode is printed (`[trace] present: …`).
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, upstream's, prints one more line:
-`cargo:patched=3`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=4`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-wgpu-hal"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_WGPU_HAL_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock

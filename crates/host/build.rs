@@ -22,11 +22,11 @@ const PATCHED: [(&str, &str, u32, Option<&str>); 5] = [
     (
         "anyrender_vello_hybrid",
         "sepal-anyrender-vello-hybrid",
-        17,
+        18,
         Some("window"),
     ),
     ("vello_gpu", "sepal-vello-gpu", 2, Some("window")),
-    ("wgpu-hal", "sepal-wgpu-hal", 3, Some("window")),
+    ("wgpu-hal", "sepal-wgpu-hal", 4, Some("window")),
 ];
 
 fn check_patches() {

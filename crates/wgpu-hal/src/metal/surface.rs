@@ -37,6 +37,8 @@ fn hosting_window(
 impl super::Surface {
     pub fn new(layer: Retained<CAMetalLayer>) -> Self {
         Self {
+            drawables: core::sync::atomic::AtomicUsize::new(layer.maximumDrawableCount()), // sepal patch
+            surplus: core::sync::atomic::AtomicBool::new(false), // sepal patch
             render_layer: Mutex::new(layer),
             swapchain_format: RwLock::new(None),
             extent: RwLock::new(wgt::Extent3d::default()),
@@ -50,6 +52,42 @@ impl super::Surface {
 
     pub fn render_layer(&self) -> &Mutex<Retained<CAMetalLayer>> {
         &self.render_layer
+    }
+
+    /// sepal patch: after a live resize, present on its own again and let go
+    /// of the third drawable, for a window that draws nothing after the drag
+    /// (the next `acquire_texture` would end the first, never the second). The
+    /// renderer calls it when it lets go of what it keeps while idle. Returns
+    /// whether anything changed.
+    pub fn end_live_resize(&self) -> bool {
+        let surplus = self
+            .surplus
+            .swap(false, core::sync::atomic::Ordering::Relaxed);
+        let render_layer = self.render_layer.lock();
+        if !surplus && !render_layer.presentsWithTransaction() {
+            return false;
+        }
+        let configured = self.drawables.load(core::sync::atomic::Ordering::Relaxed);
+        let in_transaction = render_layer.presentsWithTransaction();
+        render_layer.setPresentsWithTransaction(false);
+        render_layer.setMaximumDrawableCount(configured);
+        // A lower count keeps every drawable Core Animation made (15 MB each
+        // at 2400x1600); another size drops them all. Back to this size at
+        // once: the window shows what it showed, and the next frame makes what
+        // it needs.
+        if surplus {
+            let size = render_layer.drawableSize();
+            render_layer.setDrawableSize(CGSize::new(size.width, size.height + 1.0));
+            render_layer.setDrawableSize(size);
+        }
+        if super::gpu_log::trace() {
+            std::eprintln!(
+                "[trace] present: {}{configured} drawables{} (idle release)",
+                if in_transaction { "on its own, " } else { "" },
+                if surplus { ", the third let go" } else { "" }
+            );
+        }
+        true
     }
 
     /// Returns the EDR headroom of the screen hosting this surface, as a
@@ -329,6 +367,11 @@ impl crate::Surface for super::Surface {
 
         // this gets ignored on iOS for certain OS/device combinations (iphone5s iOS 10.3)
         render_layer.setMaximumDrawableCount(config.maximum_frame_latency as usize + 1);
+        // sepal patch: what `acquire_texture` gives back after a live resize.
+        self.drawables.store(
+            config.maximum_frame_latency as usize + 1,
+            core::sync::atomic::Ordering::Relaxed,
+        );
         render_layer.setDrawableSize(drawable_size);
         // https://developer.apple.com/documentation/quartzcore/cametallayer/allowsnextdrawabletimeout
         if available!(macos = 10.13, ios = 11.0, tvos = 11.0, visionos = 1.0) {
@@ -351,6 +394,9 @@ impl crate::Surface for super::Surface {
         _fence: &super::Fence,
     ) -> Result<crate::AcquiredSurfaceTexture<super::Api>, crate::SurfaceError> {
         let render_layer = self.render_layer.lock();
+        // sepal patch: whether the user is resizing the window by hand.
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut resizing = false;
 
         #[cfg(target_os = "macos")]
         {
@@ -368,7 +414,46 @@ impl crate::Surface for super::Surface {
                 if occlusion_state & NS_WINDOW_OCCLUSION_STATE_VISIBLE == 0 {
                     return Err(crate::SurfaceError::Occluded);
                 }
+                resizing = unsafe { objc2::msg_send![&*window, inLiveResize] }; // sepal patch
             }
+        }
+
+        // sepal patch: while a corner is dragged, present inside the Core Animation
+        // transaction that carries the window's new size, so the frame and the
+        // window change together. Presented on its own, the frame for a size reached
+        // the screen before the window had that size and was scaled to the old one,
+        // and the window flickered. Outside a live resize it is off again, so no
+        // other frame waits to be scheduled.
+        if resizing != render_layer.presentsWithTransaction() {
+            render_layer.setPresentsWithTransaction(resizing);
+            if super::gpu_log::trace() {
+                std::eprintln!(
+                    "[trace] present: {}",
+                    if resizing {
+                        "inside the window's transaction (live resize)"
+                    } else {
+                        "on its own (live resize over)"
+                    }
+                );
+            }
+        }
+        // A frame presented that way keeps its drawable until the transaction
+        // commits, and the app's own redraw can come first: with one drawable on
+        // screen and the other waiting, `nextDrawable` waited a second. One more
+        // while resizing, given back once a frame no longer needs it, after it has
+        // its drawable (the first one after the drag may still find one waiting).
+        // Never past 3, Core Animation's limit: at a frame latency of 2 the wait
+        // can come back.
+        let configured = self.drawables.load(core::sync::atomic::Ordering::Relaxed);
+        let wanted = if resizing {
+            (configured + 1).min(3)
+        } else {
+            configured
+        };
+        if render_layer.maximumDrawableCount() < wanted {
+            render_layer.setMaximumDrawableCount(wanted);
+            self.surplus
+                .store(true, core::sync::atomic::Ordering::Relaxed); // sepal patch
         }
 
         let (drawable, texture) = match autoreleasepool(|_| {
@@ -379,6 +464,9 @@ impl crate::Surface for super::Surface {
             Some(pair) => pair,
             None => return Err(crate::SurfaceError::Timeout),
         };
+        if render_layer.maximumDrawableCount() > wanted {
+            render_layer.setMaximumDrawableCount(wanted); // sepal patch
+        }
 
         let swapchain_format = self.swapchain_format.read().unwrap();
         let extent = self.extent.read();

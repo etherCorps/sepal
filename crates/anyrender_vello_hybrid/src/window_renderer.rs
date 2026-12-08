@@ -642,7 +642,8 @@ impl VelloHybridWindowRenderer {
     /// sepal patch (idle): if no frame was presented for `after`, let go of
     /// the kept frame and the depth buffer (15 MB each at 2400x1600), and
     /// the backdrop layers' textures (change 14); the next frame makes them
-    /// again and is drawn in full. Returns whether they were let go.
+    /// again and is drawn in full. On macOS a live resize's third drawable
+    /// goes too. Returns whether they were let go.
     pub fn release_if_idle(&mut self, after: std::time::Duration) -> bool {
         let RenderState::Active(state) = &mut self.render_state else {
             return false;
@@ -657,6 +658,18 @@ impl VelloHybridWindowRenderer {
         state.backdrops.release(&mut state.texture_bindings);
         // wgpu frees a texture once no submission still to be cleaned up holds it.
         let _ = state.render_surface.device().poll(wgpu::PollType::Poll);
+        // And a live resize's third drawable (wgpu-hal change 4), which nothing
+        // else lets go of, and its way of presenting if no frame came after it.
+        // SAFETY: nothing is destroyed; the layer is only reconfigured.
+        #[cfg(target_os = "macos")]
+        if let Some(hal) = unsafe {
+            state
+                .render_surface
+                .surface
+                .as_hal::<wgpu::hal::api::Metal>()
+        } {
+            hal.end_live_resize();
+        }
         self.released = true;
         true
     }
