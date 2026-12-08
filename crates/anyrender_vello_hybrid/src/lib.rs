@@ -1,6 +1,7 @@
 //! A [`vello_gpu`] backend for the [`anyrender`] 2D drawing abstraction
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+mod backdrop; // sepal patch
 mod damage; // sepal patch
 mod filters;
 // sepal patch

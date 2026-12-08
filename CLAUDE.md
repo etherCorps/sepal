@@ -618,11 +618,15 @@ at the size when a change adds crates or features.
   of 4096 (64 MB each), and images larger than a page in textures of their own
   (vello_gpu panics on them), no filter layer for a filter that draws
   nothing (`blur(0)`, which tw-animate-css's keyframes leave on whatever
-  they animate; the element keeps its stacking context), and damage tracking: each frame's drawing
+  they animate; the element keeps its stacking context), damage tracking: each frame's drawing
   commands are diffed with the last frame's and only the changed region is
   repainted, over the last frame kept in a texture of its own
   (`SEPAL_DAMAGE=0` turns it off, `SEPAL_TRACE=1` prints each
-  frame's damage). A frame with nothing to draw presents nothing, so nothing
+  frame's damage), and `backdrop-filter: blur()`, drawn by composition
+  from the recorded frame: what is painted before the layer, kept in a
+  texture the size of the layer grown by the blur's reach, blurred into
+  another and drawn inside the layer (`SEPAL_BACKDROP=0` draws none;
+  `SEPAL_DAMAGE=0` none either). A frame with nothing to draw presents nothing, so nothing
   paces the next one; the host puts that redraw off to the next 60 Hz frame
   (`defer_redraw` in `window.rs`). Never sleep in the renderer for it: input
   waits behind the sleep. See its `PATCH.md`. Same rules as below.
@@ -882,7 +886,9 @@ at the size when a change adds crates or features.
   input; `Updater::download` is what earns that trust.
 - **Blitz CSS gaps** (per its status page): `position: sticky`, container
   queries, 3D transforms, `overflow: auto` (use `overflow: scroll`),
-  `backdrop-filter` outside the Skia backend.
+  `backdrop-filter` outside the Skia backend. Sepal's window renderer draws
+  `backdrop-filter: blur()` itself (anyrender_vello_hybrid change 14); CPU
+  screenshots do not.
 
 ## Looking at a real window without eyes
 

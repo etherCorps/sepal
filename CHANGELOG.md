@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### `backdrop-filter: blur()` in a window
+
+- **Frosted glass is drawn, and apps that use it start paying for it.**
+  The window's renderer now draws `backdrop-filter` when it is a blur
+  (Tailwind's `backdrop-blur-*`), which Blitz leaves to its Skia backend
+  and Sepal drew without, as if the class were not there. An app with
+  `backdrop-blur` classes gets the blur on upgrade, and its cost: measured
+  on the Tracker at 1200x800 on a 2x display, its New issue dialog
+  (`backdrop-blur-xs` on the overlay) opened and closed ten times takes
+  44% more GPU time and 17% more CPU (649 -> 932 ms, 2,201 -> 2,584 ms),
+  and the app's peak footprint grows 358 -> 434 MB; scrolling a list under
+  a `backdrop-blur` header twice the GPU time and 26% more CPU. While a
+  full-window overlay is open the blur keeps 32 MB of textures (a 92 px
+  header 5 MB), let go when it closes. To draw as before, remove the
+  classes; `SEPAL_BACKDROP=0` in the host's environment turns the blur off
+  too, for comparing (an app opened from Finder does not see a shell's
+  environment).
+- What is beneath the element is blurred, mirrored at the window's edges
+  as Chrome does, and drawn inside the element, so its opacity fades the
+  blur in and out; the blur follows `border-radius` when the element has a
+  background. A change beneath it repaints only as far as the blur reaches.
+  Every backdrop layer of a frame is drawn (a frosted header under a
+  dialog's overlay included), but not one inside an opacity, filter, blend
+  mode or another backdrop layer, and nothing in screenshots. Sepal's copy
+  of anyrender_vello_hybrid, change 14.
+
 ### Animated overlays draw cheaper
 
 - **A filter that draws nothing makes no filter layer.** tw-animate-css's

@@ -22,7 +22,7 @@ const PATCHED: [(&str, &str, u32, Option<&str>); 5] = [
     (
         "anyrender_vello_hybrid",
         "sepal-anyrender-vello-hybrid",
-        13,
+        17,
         Some("window"),
     ),
     ("vello_gpu", "sepal-vello-gpu", 2, Some("window")),

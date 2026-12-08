@@ -44,6 +44,10 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      # The window renderer's own tests, which `pnpm test` does not run:
+      # damage tracking, which filters draw, backdrop-filter. The ones that
+      # draw need a GPU device and skip without one.
+      - run: cargo test --manifest-path crates/host/Cargo.toml -p anyrender_vello_hybrid --lib
 
   # The same host tests on the other engine. Whatever one engine wrapper
   # learns, the other has to as well, and this is what notices when it has not.
