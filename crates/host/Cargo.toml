@@ -106,6 +106,8 @@ default-features = false
 objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
     "NSApplication",
+    # Whether a redraw comes from `drawRect:` (`window::in_draw_rect`).
+    "NSGraphicsContext",
     "NSImage",
     "NSResponder",
 ] }

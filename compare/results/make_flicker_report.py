@@ -5,7 +5,10 @@ transaction while its corner is dragged.
 
 Builds (compare/builds/make-flicker.sh): the bench Tracker on the host with the fix (rf-fixed;
 rff-fixed with compare/harness/frosted-header.patch) against the same Tracker on the host
-before it (bf-on, bff-on, from make-backdrop.sh), and in scenario 13 the Tauri build. Each
+before it (bf-on, bff-on, from make-backdrop.sh), and in scenario 13 the Tauri build. rf-one
+(make-one.sh) is the host that presents once per run-loop turn during a drag and tells the app
+a new size before painting it; rf-one-flush the same with the transaction committed after
+every frame presented into it, a trial that was not kept. Each
 cell is the median of the runs, the range under it; warm-up and aborted runs are left out.
 Stage Manager was on in every session.
 
@@ -28,7 +31,7 @@ from collections import defaultdict
 
 import make_backdrop_report as m
 
-m.ORDER[:] = ['bf-on', 'rf-fixed', 'bff-on', 'rff-fixed', 'tauri']
+m.ORDER[:] = ['bf-on', 'rf-fixed', 'rf-one', 'rf-one-flush', 'bff-on', 'rff-fixed', 'tauri']
 m.NAMES[13] = 'live resize'
 m.NAMES[14] = 'live resize with the New issue dialog open'
 m.NAMES[16] = 'live resize five times, footprint by category after each, then the reference resizes'
@@ -56,6 +59,11 @@ def resize_table(rs, scenario):
         ('unchecked (no reference)', lambda r: j(r)['counts'].get('unchecked', 0), 0),
         ('drag, s', lambda r: d(r)['seconds'], 2),
         ('frames drawn during the drag', lambda r: (d(r).get('redraws') or {}).get('drawn'), 0),
+        ('  of them presented (something changed)', lambda r: (d(r).get('redraws') or {}).get('presented'), 0),
+        ('  drawn inside the resize', lambda r: ((d(r).get('redraws') or {}).get('from') or {}).get('the resize'), 0),
+        ('  drawn from drawRect', lambda r: ((d(r).get('redraws') or {}).get('from') or {}).get('drawRect', 0) if (d(r).get('redraws') or {}).get('from') else None, 0),
+        ('  drawn on request', lambda r: ((d(r).get('redraws') or {}).get('from') or {}).get('a request', 0) if (d(r).get('redraws') or {}).get('from') else None, 0),
+        ('redraws held for the next turn', lambda r: (d(r).get('redraws') or {}).get('held') if (d(r).get('redraws') or {}).get('from') else None, 0),
         ('frames shown during the drag', lambda r: d(r).get('shown'), 0),
         ('a frame held the UI thread, median ms', lambda r: (d(r).get('redraws') or {}).get('median_ms'), 1),
         ('  90th percentile, ms', lambda r: (d(r).get('redraws') or {}).get('p90_ms'), 1),
@@ -178,7 +186,7 @@ def drags_table(rs):
 def paused_table(rs):
     by = defaultdict(list)
     for r in rs:
-        if r['scenario'] == 17 and (r.get('extra') or {}).get('paused'):
+        if r['scenario'] in (17, 24) and (r.get('extra') or {}).get('paused'):
             by[r['build']] += r['extra']['paused']
     builds = [b for b in m.ORDER if b in by] + sorted(b for b in by if b not in m.ORDER)
     if not builds:
@@ -186,7 +194,7 @@ def paused_table(rs):
     # A window that shows its size's settled frame differs from it in no pixel by more than 40/255.
     off = lambda d, k: 'differ' not in d[k] or d[k]['differ'] > 0
     count = lambda b, test: f'{sum(test(d) for d in by[b])} of {len(by[b])}'
-    out = [f'### Scenario 17: {m.NAMES[17]}', '', '| | ' + ' | '.join(builds) + ' |', '|---|' + '---|' * len(builds)]
+    out = [f'### Scenarios 17 and 24: {m.NAMES[17]}', '', '| | ' + ' | '.join(builds) + ' |', '|---|' + '---|' * len(builds)]
     for label, test in [
         ('still for 1 s, button down: the window is not its size\'s settled frame', lambda d: off(d, 'still')),
         ('1 s after mouse up: the window is not the settled frame', lambda d: off(d, 'end')),
@@ -204,7 +212,7 @@ def main(sessions, notes=''):
         print(' '.join(paragraph.split()) + '\n')
     print(f'Sessions: {", ".join(sessions)}.\n')
     for n in sorted({r['scenario'] for r in rs}):
-        print(resize_table(rs, n) if n in (13, 14, 15) else drags_table(rs) if n == 16 else paused_table(rs) if n == 17 else m.table(rs, n))
+        print(resize_table(rs, n) if n in (13, 14, 15) else drags_table(rs) if n == 16 else paused_table(rs) if n == 17 or (n == 24 and 17 not in {r['scenario'] for r in rs}) else '' if n == 24 else m.table(rs, n))
     if notes:
         print(notes)
 
@@ -259,13 +267,35 @@ NOTES = """## Notes
   AppKit says the drag ended, the host draws one frame in full, which finds the resize over
   and is presented on its own, 10 ms (7-19) after mouse up: on screen in 10 of 10 drags, and
   with the dialog open (17) the window is its settled frame a second after mouse up in 10
-  of 10. Two runs each: the third of this session stopped on a window shot that failed.
-- **Left, in the middle of a drag:** the same loss while the button is down. With the
-  dialog open and the pointer still for a second (17), the window was not its size's
-  settled frame in 1 of 10 stops (0 of 10 before the fix): the dialog's fields 2 px off,
-  0.49% of the window's pixels, until the pointer moved again. There the app's last three
-  frames came within 14 ms, one refresh at 75 Hz, and the screen kept an earlier one. Why
-  the last does not win is not known.
+  of 10 (two runs each: the third of that session stopped on a window shot that failed),
+  and in 15 of 15 and 75 of 75 with one frame per size, below.
+- **Why, and one frame per size** (`rf-one`; `compare/harness/present_probe.swift`): of two
+  drawables presented into one Core Animation transaction the screen shows the first (0 of
+  40 last frames shown; on their own 30 of 30), and AppKit asks for a redraw from `drawRect`
+  after every step of a drag, inside the transaction of the frame just presented (about 290
+  a drag; in the probe 0 of 50 such frames shown). That redraw was the app's answer to the
+  new size. The host now presents at most one frame per run-loop turn during a drag, a
+  later redraw waiting for the next turn, and tells the app a new size before painting it,
+  not after. A resize's own frame is never held: the first try held 46-72 a drag (two
+  steps of a drag in one turn) and the window stretched, 21-61 bad frames (session
+  `one-frame-13`, not in the tables). As measured: scenario 13 bad frames 10 (4-10) against
+  9 (7-14) in the same session (`one-frame-13b`) and 5 (2-5) in the next, whose runs are the
+  ones in the table, CPU and GPU the same; with the dialog open (14) 280 frames
+  drawn and 274 presented for the 294 shown (413 drawn before), 215-228 sizes a drag
+  (178-190), a frame holding the UI thread 11.0 ms (median) against 8.4, 17.0 (90th
+  percentile) against 13.2, the longest 28-32 against 20-31, as the app's turn now runs
+  before the paint, CPU 3,553 against 3,330 ms; the last frame of a drag on screen in 15 of
+  15 (16); no frame of 100 ms or more.
+- **Left, in the middle of a drag:** with the dialog open and the pointer still for a
+  second (17, 24), the window was not its size's settled frame in 3 of 75 stops (1 of 10
+  before one frame per size, 0 of 10 before the fix): a few of the dialog's fields 2 px
+  off, 0.06-0.49% of the window's pixels, until the pointer moved again. The dialog
+  animates for some 70 ms after a size, and the frame missing is its last, presented 5 ms
+  after the one before it in the next turn of the loop, with no wait between.
+- **A flush did end it, and was not kept** (`rf-one-flush`): with the transaction committed
+  after every frame presented into it (`CATransaction.flush()`), 0 of 60 stops against 2 of
+  60 in the same session, but scenario 13's bad frames were 6 (3-15) against 5 (2-5), higher
+  in each of the three pairs. The rule set for it beforehand was no higher.
 - **Memory:** the third drawable is 15.6 MB of window surfaces during a drag and until the
   idle release, two seconds after the last frame (46.9 MB against 31.3). A lower drawable
   count frees nothing: Core Animation keeps every drawable it made until the drawable size
@@ -283,9 +313,10 @@ NOTES = """## Notes
   holds 100 ms before it moves). Scenario 12 printed no such line: it is never on outside a
   resize. Outside a drag nothing changes (scenario 12, one run each: GPU 734 -> 722 ms, CPU
   2,648 -> 2,639 ms, frames 372 -> 370).
-- **Which build:** scenarios 12 to 15 were measured before the idle release let go of the
-  third drawable and before the frame at the end of a drag; both act after the drag.
-  Scenarios 16 and 17 are the final build.
+- **Which build:** for bf-on, rf-fixed, bff-on and rff-fixed, scenarios 12, 14 and 15 were
+  measured before the idle release let go of the third drawable and before the frame at
+  the end of a drag; both act after the drag. rf-fixed in 13 is the build of PR #39, rf-one
+  in 13, 14, 16 and 17 the one after it.
 - **The first attempt had no third drawable** (session `resize-flicker-stall`, not in the
   tables): a frame presented that way keeps its drawable until the transaction commits,
   and the app's own redraw (it hears the new layout and changes the page) came first. With
@@ -295,4 +326,4 @@ NOTES = """## Notes
 """
 
 if __name__ == '__main__':
-    main(sys.argv[1:] or ['resize-flicker-1', 'resize-flicker-f1', 'resize-flicker-12', 'resize-flicker-14', 'resize-flicker-tauri', 'resize-flicker-16c'], NOTES)
+    main(sys.argv[1:] or ['resize-flicker-1', 'resize-flicker-f1', 'resize-flicker-12', 'resize-flicker-14', 'resize-flicker-tauri', 'resize-flicker-16c', 'one-frame-13b', 'one-frame-1b', 'one-frame-flush-13', 'one-frame-flush-24'], NOTES)

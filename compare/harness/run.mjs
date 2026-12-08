@@ -113,6 +113,13 @@ const COLUMNS = {
 	// bff-on: the same Tracker on the host before it.
 	'com.compare.tracker.rffixed': { name: 'rf-fixed', kind: 'blitz' },
 	'com.compare.tracker.rfffixed': { name: 'rff-fixed', kind: 'blitz' },
+	// One frame per size and one present per run-loop turn during a live resize
+	// (compare/builds/make-one.sh), against rf-fixed.
+	'com.compare.tracker.rfone': { name: 'rf-one', kind: 'blitz' },
+	// The same with the transaction committed after each frame presented into it
+	// (`CATransaction.flush()`, behind SEPAL_PRESENT_FLUSH=1 in wgpu-hal): a trial, measured in
+	// `one-frame-flush-13` and `-24` and not kept. No build has it now.
+	'com.compare.tracker.rfoneflush': { name: 'rf-one-flush', kind: 'blitz', env: { SEPAL_PRESENT_FLUSH: '1' } },
 	// Diagnostic only (blitz-dom's log-phase-times): never measured.
 	'com.compare.tracker.blitzdiag': { name: 'blitzdiag', kind: 'blitz' },
 	'com.compare.tracker.blitzv8diag': { name: 'blitzv8diag', kind: 'blitz' }
@@ -931,6 +938,12 @@ const SCENARIOS = {
 		await sleep(600); // opened, its animation over
 		return paused_drags(run, [10, 20, 30, 40, 25]);
 	} },
+	// Scenario 17 three times over, for a rate: 15 stops a run.
+	24: { name: 'live resize with the New issue dialog open, the pointer stopped for 1 s mid-drag, 15 times', async run(run) {
+		await run.click('nav-new');
+		await sleep(600); // opened, its animation over
+		return paused_drags(run, [10, 20, 30, 40, 25, 10, 20, 30, 40, 25, 10, 20, 30, 40, 25]);
+	} },
 	// PR #38's check: the window after its corner went in, out past where it started and back
 	// (18, 20, 22), against a fresh window brought to the same state without a resize (19, 21,
 	// 23). 20-23 with compare/harness/frosted-header.patch.
@@ -1066,7 +1079,17 @@ function redraw_stats(app, r) {
 	const took = app.lines.filter((e) => e.t >= r.down && e.t <= r.up).map(redraw_ms).filter((x) => !isNaN(x)).sort((a, b) => a - b);
 	const at = (q) => took[Math.min(took.length - 1, Math.floor(q * took.length))];
 	const since = app.lines.filter((e) => e.t >= r.down).map((e) => ({ ms: redraw_ms(e), at_ms: Math.round((e.t - r.down) / 1e6) })).filter((x) => !isNaN(x.ms));
-	return { drawn: took.length, median_ms: at(0.5), p90_ms: at(0.9), max_ms: took.at(-1), slowest_ms: Math.max(0, ...since.map((x) => x.ms)), stalls: since.filter((x) => x.ms >= STALL_MS) };
+	// Of the frames drawn, those that presented one (`damage: Full` or `Rect`; with nothing
+	// changed the renderer presents nothing), where winit sent each redraw from, and those the
+	// host held for the next run-loop turn (`[trace] redraw from`, window.rs `hold_redraw`).
+	const during = app.lines.filter((e) => e.t >= r.down && e.t <= r.up);
+	const count = (re) => during.filter((e) => re.test(e.s)).length;
+	const from = {};
+	for (const e of during) {
+		const m = /redraw from ([^,]+?)(, held for the next turn)?$/.exec(e.s);
+		if (m && !m[2]) from[m[1]] = (from[m[1]] ?? 0) + 1;
+	}
+	return { drawn: took.length, presented: count(/damage: (Full|Rect)/), from, held: count(/held for the next turn$/), median_ms: at(0.5), p90_ms: at(0.9), max_ms: took.at(-1), slowest_ms: Math.max(0, ...since.map((x) => x.ms)), stalls: since.filter((x) => x.ms >= STALL_MS) };
 }
 
 /** When presenting changed mode (wgpu-hal change 4, `[trace] present:`), from a second before mouse down. */

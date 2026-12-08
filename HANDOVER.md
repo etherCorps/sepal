@@ -33,23 +33,33 @@ adds to a frame); both in `compare/results/backdrop-filter.md`.
 (scenarios 13-15 in `compare/harness/run.mjs`, judged frame by frame by
 `compare/harness/resize_frames.swift`): 25-50% of a corner drag's frames
 showed the next size's frame scaled to the window's current size. Fixed on
-branch `resize-flicker` (4-8 Dec, wgpu-hal change 4): frames are presented
+branches `resize-flicker` and `one-frame-per-size` (4-8 Dec, wgpu-hal change 4): frames are presented
 inside the window's Core Animation transaction while it is dragged, with a
 third drawable, which the idle release lets go of (a lower drawable count
 frees nothing; a change of drawable size does). Bad frames 101 -> 12 of
 338, the rest the window server scaling the whole window for a frame; the
 drag costs the same (`compare/results/live-resize.md`).
 
-Presented that way, a frame that follows another within a refresh does not
-always reach the screen. At the end of a drag the host draws once more
-(`watch_live_resize` in `window.rs`): the last frame on screen in 10 of 10
-drags, 7 of 15 before. In the middle of a drag it is still open: 1 of 10
-stops with a dialog open (scenario 17). **Next, on its own branch:** find
-the cause from the traces or a small experiment, then one frame per size
-(lay out and tell the app before painting, not after), which also ends the
-hundred frames a drag that are replaced before the display shows them
-with a dialog open. Also open, both builds alike: Malloc Small grows 2-6 MB
-with every drag.
+Presented that way, of two frames in one Core Animation transaction the
+screen shows the first (`compare/harness/present_probe.swift`: 0 of 40
+last frames shown, 2 frames a turn; 0 of 50 for a frame drawn from
+`drawRect` after a resize, which AppKit asks for after every step of a
+drag). So during a drag the host (`window.rs`) presents at most one frame
+per run-loop turn (`hold_redraw`; a resize's own frame is never held and
+starts the count again: held, it stretched the window), tells the app the
+new size before it paints (`before_resized_frame`: one frame per size), and
+draws once more when the drag ends (`watch_live_resize`). With a dialog
+open 280 frames drawn for 294 shown (413 for 296 before), 215-228 sizes a
+drag (178-190); the last frame on screen in 15 of 15 drags.
+`SEPAL_TRACE=1` says where each redraw came from and which were held.
+
+**Open:** in the middle of a drag the last frame of an animation can still
+be lost, 3 of 75 stops with a dialog open (scenarios 17 and 24): frames a
+few milliseconds apart in consecutive turns. `CATransaction.flush()` after
+each present ended it (0 of 60) but scenario 13's bad frames were higher
+with it in three pairs of three (3/15/6 against 2/5/5), so it was not kept
+(sessions `one-frame-flush-13`, `-24`). Also open, with or without the fix:
+Malloc Small grows 2-6 MB with every drag.
 
 ## The dialog's filter layers: sized, fixed, and backdrop-filter scoped (3 Dec 2026)
 

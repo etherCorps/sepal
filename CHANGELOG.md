@@ -42,12 +42,19 @@
   1200x800 on a 2x display) during the drag and for two seconds after its
   last frame, and one fewer than before from then on. Sepal's copy of
   wgpu-hal, change 4.
-- A frame drawn that way right after another does not always reach the
-  screen, so when the drag ends the host draws once more, on its own: the
-  window shows the app's last frame 10 ms after the mouse is let go. In
-  the middle of a drag it can still happen: with the pointer held still
-  and a dialog open, the Tracker's window showed the frame before the last
-  in 1 of 10 tries (the dialog's fields 2 px off) until the pointer moved.
+- Of two frames drawn that way into one Core Animation transaction, the
+  screen shows the first. So during a drag the host presents at most one
+  frame per turn of the event loop (the frame of a resize always, anything
+  after it in the next turn), tells an app that measures the new size before
+  painting it, not after, so its answer is in that frame, and when the drag
+  ends draws once more, on its own. With a dialog open the Tracker drew 413
+  frames a drag for the 296 the screen showed; now 280. The last frame of a
+  drag is on screen in 15 of 15 drags (7 of 15 before these).
+- Still possible in the middle of a drag: the last of several frames an
+  animation draws in quick succession can fail to reach the screen until
+  the next one. With the pointer held still and a dialog open, the
+  Tracker's window was a frame behind (a few of the dialog's fields 2 px
+  off) in 3 of 75 stops, until the pointer moved.
 
 ### Animated overlays draw cheaper
 

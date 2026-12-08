@@ -1642,12 +1642,12 @@ each refresh is also printed to stderr.
   is rounded with `border-radius` when the element has a background colour
   or image; with neither it is a rectangle. Blitz draws no transform as a
   group, so a transformed element's backdrop is blurred, at its scale.
-- While a window's corner is dragged on macOS, a frame the app draws right
-  after another can fail to reach the screen: with the pointer held still
-  in the middle of a drag, the window showed the frame before the app's
-  last one in 1 of 10 tries on the Tracker with a dialog open (its fields
-  2 px off), until the pointer moved again. The end of a drag always draws
-  once more.
+- While a window's corner is dragged on macOS, the last of several frames
+  an animation draws in quick succession can fail to reach the screen: with
+  the pointer held still in the middle of a drag, the window was a frame
+  behind in 3 of 75 tries on the Tracker with a dialog open (a few of its
+  fields 2 px off), until the pointer moved again. The end of a drag always
+  draws once more.
 - One window. Packaging for macOS only; notarisation is implemented but has never been run. Dev reload resets state (no HMR).
 - The Svelte custom renderer API shipped in 5.59.0 and is days old. Blitz and
   the renderer crates are pinned to exact versions for the same reason.

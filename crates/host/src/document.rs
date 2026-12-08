@@ -929,6 +929,20 @@ impl SvelteDocument {
         self.report_layout() && self.settle().changed()
     }
 
+    /// The window has a new size and is about to paint its first frame at it.
+    /// An app that measures hears the size now: the page is laid out at it,
+    /// the app is told, and what it changes in answer is applied, so the
+    /// frame shows it. Told after the frame, as for anything else that moves
+    /// boxes (`after_layout`), every size took two frames. Returns whether the
+    /// app changed anything.
+    pub fn before_resized_frame(&mut self) -> bool {
+        if !self.measuring() {
+            return false;
+        }
+        self.resolve_layout();
+        self.after_layout()
+    }
+
     /// Do, or start, what JS asked for through `__sb_host.call`, and the
     /// stem's calls that run on the main thread. Slow work goes to a
     /// thread, which sends its answer back and wakes the event loop; the
