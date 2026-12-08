@@ -487,6 +487,10 @@ impl BaseDocument {
         state.physicalise_and_round_layout(root_element_id);
         #[cfg(not(feature = "writing-mode"))]
         taffy::round_layout(&mut state, root_element_id);
+        // sepal patch: rounding wrote every box where it is in flow; the
+        // sticky ones go to where they stick (`sticky.rs`).
+        drop(state);
+        self.update_sticky(true);
 
         // println!("\n\n");
         // taffy::print_tree(self, root_node_id)

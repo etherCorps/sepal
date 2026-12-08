@@ -1,0 +1,112 @@
+The position: sticky check (blitz-dom patch 17) only. Not applied; never commit it applied.
+
+compare/harness/frosted-header.patch with the frosted header as a sticky child of the
+list instead of an overlay on top of it: the page header and the filter bar are the first
+thing in the scroll box, `bg-background/70 sticky top-0 z-10 backdrop-blur`, in flow where
+the overlay's 92 px spacer was. The rows scroll under the blur as before, and the list's
+scrollbar is the scroll box's own, drawn over the header. Build the Tracker with it:
+
+    git apply compare/harness/sticky-header.patch
+    VITE_BENCH=1 pnpm --filter tracker build
+    git apply -R compare/harness/sticky-header.patch
+
+diff --git a/examples/tracker/src/lib/list/IssueList.svelte b/examples/tracker/src/lib/list/IssueList.svelte
+index ca9aed1..4493144 100644
+--- a/examples/tracker/src/lib/list/IssueList.svelte
++++ b/examples/tracker/src/lib/list/IssueList.svelte
+@@ -95,7 +95,8 @@
+ 		let height = 0;
+ 		for (const group of paged.groups) height += header + group.issues.length * row;
+ 		// What the box scrolls over ends below the "Show more" row, not the last row.
+-		const end_of_list = height + (paged.hidden > 0 ? MORE : 0);
++		// Bench only: and the spacer under the frosted header, or the end is out of reach.
++		const end_of_list = 92 + height + (paged.hidden > 0 ? MORE : 0);
+ 		const top = Math.min(scroll_top, Math.max(0, end_of_list - viewport));
+ 		const from = top - OVERSCAN;
+ 		const to = top + viewport + OVERSCAN;
+@@ -239,45 +240,47 @@
+ {/snippet}
+ 
+ <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+-	<PageHeader {title} count={shown === total ? count(total) : `${count(shown)} of ${count(total)}`} />
+-
+-	<!--
+-		One 44px line where there is room. With the pane open Group and Sort step aside and
+-		the search starts small. In a narrow window it wraps onto another line rather than
+-		run past the list: every control stays where it can be seen and clicked.
+-	-->
+-	<div class="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-[7.5px]">
+-		<Filters {scope} compact={pane_open} />
+-		{#if view.week !== null}
+-			{@const [from] = week_range(view.week)}
+-			<button
+-				data-testid="filter-week"
+-				class="border-border text-foreground hover:bg-accent flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[13px] transition-colors"
+-				onclick={() => void goto('/issues')}
+-			>
+-				<span class="text-muted-foreground font-mono text-[11px]">Week</span>{short_date(from)}
+-				<XIcon class="text-muted-foreground size-3.5" strokeWidth={1.75} />
+-			</button>
+-		{/if}
+-		{#if !pane_open}
+-			<div class="ml-auto flex shrink-0 items-center gap-1">
+-				<Pick
+-					testid="group-by"
+-					variant="ghost"
+-					prefix="Group"
+-					value={view.groupBy}
+-					items={group_items}
+-					onpick={(v) => {
+-						view.groupBy = v as GroupBy;
+-						view.visible = PAGE_SIZE;
+-					}}
+-				/>
+-				<Pick testid="sort-by" variant="ghost" prefix="Sort" value={view.sortBy} items={sort_items} onpick={(v) => (view.sortBy = v as SortBy)} />
+-			</div>
+-		{/if}
+-	</div>
+-
+ 	<div data-testid="list" class="min-h-0 flex-1 overflow-y-scroll" {@attach track} onscroll={() => (scroll_top = list?.scrollTop ?? 0)}>
++		<!-- Bench only (compare/harness/sticky-header.patch): the rows scroll under these, 92 px. -->
++		<div data-testid="frosted-header" class="bg-background/70 sticky top-0 z-10 backdrop-blur">
++		<PageHeader {title} count={shown === total ? count(total) : `${count(shown)} of ${count(total)}`} />
++
++		<!--
++			One 44px line where there is room. With the pane open Group and Sort step aside and
++			the search starts small. In a narrow window it wraps onto another line rather than
++			run past the list: every control stays where it can be seen and clicked.
++		-->
++		<div class="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-[7.5px]">
++			<Filters {scope} compact={pane_open} />
++			{#if view.week !== null}
++				{@const [from] = week_range(view.week)}
++				<button
++					data-testid="filter-week"
++					class="border-border text-foreground hover:bg-accent flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[13px] transition-colors"
++					onclick={() => void goto('/issues')}
++				>
++					<span class="text-muted-foreground font-mono text-[11px]">Week</span>{short_date(from)}
++					<XIcon class="text-muted-foreground size-3.5" strokeWidth={1.75} />
++				</button>
++			{/if}
++			{#if !pane_open}
++				<div class="ml-auto flex shrink-0 items-center gap-1">
++					<Pick
++						testid="group-by"
++						variant="ghost"
++						prefix="Group"
++						value={view.groupBy}
++						items={group_items}
++						onpick={(v) => {
++							view.groupBy = v as GroupBy;
++							view.visible = PAGE_SIZE;
++						}}
++					/>
++					<Pick testid="sort-by" variant="ghost" prefix="Sort" value={view.sortBy} items={sort_items} onpick={(v) => (view.sortBy = v as SortBy)} />
++				</div>
++			{/if}
++		</div>
++		</div>
+ 		{#if shown === 0}
+ 			<div data-testid="empty" class="flex flex-col items-center gap-3 pt-[120px]">
+ 				<p class="text-foreground text-[14px] font-medium">

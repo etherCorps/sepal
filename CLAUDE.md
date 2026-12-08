@@ -665,7 +665,7 @@ at the size when a change adds crates or features.
   presented on its own, when AppKit says the drag ended
   (`watch_live_resize`). `SEPAL_TRACE=1` prints where each redraw came from. See its `PATCH.md`. Same rules as below.
 - **`crates/blitz-dom` is a patched copy**, wired in with `[patch.crates-io]`.
-  It differs from crates.io 0.3.0-beta.4 in sixteen places, all marked
+  It differs from crates.io 0.3.0-beta.4 in seventeen places, all marked
   `sepal patch` (as are the changes in the other patched copies) and
   described in `crates/blitz-dom/PATCH.md`. Do not
   edit anything else there, and do not run `cargo fmt` on it.
@@ -901,7 +901,11 @@ at the size when a change adds crates or features.
   queries, 3D transforms, `overflow: auto` (use `overflow: scroll`),
   `backdrop-filter` outside the Skia backend. Sepal's window renderer draws
   `backdrop-filter: blur()` itself (anyrender_vello_hybrid change 14); CPU
-  screenshots do not.
+  screenshots do not. `position: sticky` is Sepal's too (blitz-dom change 17,
+  `sticky.rs`): the offset is added to a box's `final_layout.location` after
+  every layout and on every scroll write, against the nearest box that clips
+  its overflow or the viewport. Not table parts, inline boxes or
+  pseudo-elements; the change goes when Blitz merges its own.
 
 ## Looking at a real window without eyes
 

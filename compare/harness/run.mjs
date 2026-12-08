@@ -120,6 +120,12 @@ const COLUMNS = {
 	// (`CATransaction.flush()`, behind SEPAL_PRESENT_FLUSH=1 in wgpu-hal): a trial, measured in
 	// `one-frame-flush-13` and `-24` and not kept. No build has it now.
 	'com.compare.tracker.rfoneflush': { name: 'rf-one-flush', kind: 'blitz', env: { SEPAL_PRESENT_FLUSH: '1' } },
+	// position: sticky (blitz-dom change 17, compare/builds/make-sticky.sh): the frosted header as
+	// a sticky child of the list (compare/harness/sticky-header.patch), with the blur and
+	// without, against the overlay of frosted-header.patch on the same host.
+	'com.compare.tracker.ststicky': { name: 'st-sticky', kind: 'blitz' },
+	'com.compare.tracker.ststickyoff': { name: 'st-sticky-off', kind: 'blitz', env: { SEPAL_BACKDROP: '0' } },
+	'com.compare.tracker.stoverlay': { name: 'st-overlay', kind: 'blitz' },
 	// Diagnostic only (blitz-dom's log-phase-times): never measured.
 	'com.compare.tracker.blitzdiag': { name: 'blitzdiag', kind: 'blitz' },
 	'com.compare.tracker.blitzv8diag': { name: 'blitzv8diag', kind: 'blitz' }

@@ -108,18 +108,27 @@ impl SvelteDocument {
 
     /// [`click_at`](Self::click_at) with modifier keys held (Shift+click).
     pub fn click_at_with(&mut self, x: f32, y: f32, mods: Modifiers) {
-        let at = |buttons| pointer(x, y, buttons, mods);
+        let scroll = self.page_scroll();
+        let at = |buttons| pointer(x, y, scroll, buttons, mods);
         self.handle_ui_event(UiEvent::PointerMove(at(MouseEventButtons::None)));
         self.handle_ui_event(UiEvent::PointerDown(at(MouseEventButtons::Primary)));
         self.handle_ui_event(UiEvent::PointerUp(at(MouseEventButtons::None)));
         self.resolve();
     }
 
+    /// How far the page itself is scrolled.
+    fn page_scroll(&self) -> (f32, f32) {
+        let scroll = self.base().viewport_scroll();
+        (scroll.x as f32, scroll.y as f32)
+    }
+
     /// Move the pointer to a point, with no button held.
     pub fn move_to(&mut self, x: f32, y: f32) {
+        let scroll = self.page_scroll();
         self.handle_ui_event(UiEvent::PointerMove(pointer(
             x,
             y,
+            scroll,
             MouseEventButtons::None,
             Modifiers::empty(),
         )));
@@ -132,7 +141,8 @@ impl SvelteDocument {
     /// can still move.
     pub fn wheel(&mut self, x: f32, y: f32, dx: f64, dy: f64) {
         self.move_to(x, y);
-        let at = pointer(x, y, MouseEventButtons::None, Modifiers::empty());
+        let scroll = self.page_scroll();
+        let at = pointer(x, y, scroll, MouseEventButtons::None, Modifiers::empty());
         self.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
             // A wheel event says which way the content moves.
             delta: BlitzWheelDelta::Pixels(-dx, -dy),
@@ -216,13 +226,22 @@ fn key_event(key: &str, modifiers: Modifiers, state: KeyState) -> BlitzKeyEvent 
     }
 }
 
-fn pointer(x: f32, y: f32, buttons: MouseEventButtons, mods: Modifiers) -> BlitzPointerEvent {
+/// A pointer event at a point of the window. `scroll`: how far the page
+/// itself is scrolled, which a point of the page is further on by (as
+/// blitz-shell works it out for a real pointer).
+fn pointer(
+    x: f32,
+    y: f32,
+    scroll: (f32, f32),
+    buttons: MouseEventButtons,
+    mods: Modifiers,
+) -> BlitzPointerEvent {
     BlitzPointerEvent {
         id: BlitzPointerId::Mouse,
         is_primary: true,
         coords: PointerCoords {
-            page_x: x,
-            page_y: y,
+            page_x: x + scroll.0,
+            page_y: y + scroll.1,
             screen_x: x,
             screen_y: y,
             client_x: x,

@@ -7,6 +7,30 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## position: sticky, in Sepal's blitz-dom (8 Dec 2026)
+
+Branch `sticky`. Blitz main has no sticky positioning (DioxusLabs/blitz#887
+and #960 are open and touch blitz-paint and stylo_taffy, which are not
+vendored here), but the pinned versions do most of it: Taffy 0.15 lays a
+sticky box out in flow without its insets, blitz-dom paints it as
+positioned, and blitz-paint draws a scroll box's scrollbar after its
+content. blitz-dom change 17 (`sticky.rs`) adds the offset to
+`final_layout.location` after every layout and on every scroll write,
+against the nearest box that clips its overflow or the viewport; paint and
+hit testing follow unpatched, client rectangles through
+`physical_unrounded_geometry`. `tests/sticky.rs` has six tests; the test
+pointer now adds the page's scroll to page coordinates, as blitz-shell does.
+
+**Owed:** the check in a window, on Shivam's "go": the Tracker's frosted
+header as a sticky child of the list (`compare/harness/sticky-header.patch`,
+`compare/builds/make-sticky.sh`, columns `st-sticky`, `st-sticky-off`,
+`st-overlay`): that it still blurs the rows under it, that the scrollbar is
+drawn over it, and scenario 9 against the overlay. Offscreen
+(`drive … gpushot:`) the header stays at the top and the two builds draw
+the same, but that renderer draws no backdrop blur, so it says nothing
+about the blur. Not covered by the change: sticky table parts, inline boxes
+and pseudo-elements, `scrollIntoView` under a stuck header.
+
 ## backdrop-filter, drawn by composition (3 Dec 2026, branch `backdrop-filter`, PR #38)
 
 Approach X below, in four steps, each stopped for Shivam's look:
@@ -972,7 +996,7 @@ always `crates/host`, so the patches always applied.
 
 With per-app builds, the top level is the app's `native/` crate. Without the
 patch lines, it compiles against the stock crates and quietly loses what each
-`PATCH.md` lists: the sixteen changes to `blitz-dom`, the thirteen to
+`PATCH.md` lists: the seventeen changes to `blitz-dom`, the thirteen to
 `anyrender_vello_hybrid` (the glyph atlas, damage tracking), the GPU
 memory fixes in `vello_gpu` (two) and `wgpu-hal` (three; without them the
 first blit costs about 80 MB of driver memory), and the Map and Set hash in

@@ -1634,6 +1634,12 @@ each refresh is also printed to stderr.
 - Blitz itself is beta. Its status page lists `position: sticky`, container
   queries, 3D transforms and `overflow: auto` as missing; `backdrop-filter`
   needs its Skia backend.
+- `position: sticky` is Sepal's own (its copy of blitz-dom): a box sticks
+  inside the nearest box that scrolls or clips, or the window when the page
+  itself scrolls, and stays within its containing block; clicks and
+  `getBoundingClientRect` follow it, and the scroll box's scrollbar is drawn
+  over it. Not for table parts (`<thead>`), inline elements or
+  pseudo-elements, and `scrollIntoView` does not allow for a stuck header.
 - `backdrop-filter` is drawn in a window for a blur only (the first
   function of the list), by Sepal's renderer. A backdrop layer inside a group
   with an opacity below 1, a `filter` or a blend mode, or inside another

@@ -384,6 +384,11 @@ impl BaseDocument {
             let node = &self.nodes[id];
             pos.x += node.unrounded_layout().location.x - node.scroll_offset().x as f32;
             pos.y += node.unrounded_layout().location.y - node.scroll_offset().y as f32;
+            // sepal patch: and how far a sticky box is moved (`sticky.rs`).
+            if let Some(offset) = self.sticky.get(&id) {
+                pos.x += offset.x;
+                pos.y += offset.y;
+            }
             has_vertical |= node.layout_data().writing_mode.is_vertical();
             current = node.containing_block();
         }

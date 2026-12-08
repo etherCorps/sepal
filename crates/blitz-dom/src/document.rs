@@ -251,6 +251,9 @@ pub struct BaseDocument {
     // sepal patch: the space the root was last laid out in (see
     // `resolve_layout`).
     pub(crate) laid_out_in: Option<taffy::Size<taffy::AvailableSpace>>,
+    // sepal patch: the `position: sticky` boxes, and how far each is moved
+    // from where it is in flow (`sticky.rs`).
+    pub(crate) sticky: HashMap<NodeId, taffy::Point<f32>>,
     /// How deeply this document is nested within other documents
     /// (0 for a root document). Used to limit `<iframe>` nesting depth.
     pub(crate) subdocument_depth: usize,
@@ -491,6 +494,7 @@ impl BaseDocument {
             style_threading: config.style_threading,
             incremental_layout: config.incremental.unwrap_or(true),
             laid_out_in: None,
+            sticky: HashMap::new(), // sepal patch
             subdocument_depth: config.subdocument_depth,
             devtool_settings: DevtoolSettings::default(),
             url: base_url,
@@ -2263,6 +2267,7 @@ impl BaseDocument {
 
     pub fn set_viewport_scroll(&mut self, scroll: crate::Point<f64>) {
         self.nodes.set_viewport_scroll(scroll);
+        self.update_sticky(false); // sepal patch
     }
 
     /// Find the node targeted by a URL fragment (the `#...` part of a URL).
@@ -2295,6 +2300,11 @@ impl BaseDocument {
             let node = &self.nodes[id];
             pos.x += node.unrounded_layout().location.x - node.scroll_offset().x as f32;
             pos.y += node.unrounded_layout().location.y - node.scroll_offset().y as f32;
+            // sepal patch: and how far a sticky box is moved (`sticky.rs`).
+            if let Some(offset) = self.sticky.get(&id) {
+                pos.x += offset.x;
+                pos.y += offset.y;
+            }
             current = node.containing_block();
         }
         (pos, *self.nodes[node_id].unrounded_layout())
