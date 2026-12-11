@@ -20,10 +20,14 @@ bench() {
 }
 bench dist-st-sticky "$root/compare/harness/sticky-header.patch"
 bench dist-st-overlay "$root/compare/harness/frosted-header.patch"
+# The same sticky header without z-10: z-index auto keeps it in the list's own paint order,
+# under the list's scrollbar (a z-indexed box is lifted to the enclosing stacking context).
+sed 's/ sticky top-0 z-10 backdrop-blur/ sticky top-0 backdrop-blur/' "$root/compare/harness/sticky-header.patch" >/tmp/sticky-header-z0.patch
+bench dist-st-sticky-z0 /tmp/sticky-header-z0.patch
 # The tests read the normal build.
 pnpm --filter tracker build >/dev/null
 cd "$out"
-for column in st-sticky:st-sticky st-sticky-off:st-sticky st-overlay:st-overlay; do
+for column in st-sticky:st-sticky st-sticky-off:st-sticky st-overlay:st-overlay st-sticky-z0:st-sticky-z0; do
 	name=${column%%:*} dist=${column#*:}
 	id=$(echo "$name" | tr -d -)
 	rm -rf "${out:?}/dist-$name.tmp" "${out:?}/out-$name" "${out:?}/Tracker-$name.app"
@@ -33,4 +37,4 @@ for column in st-sticky:st-sticky st-sticky-off:st-sticky st-overlay:st-overlay;
 	mv "out-$name/Tracker.app" "Tracker-$name.app"
 	rm -rf "${out:?}/out-$name" "${out:?}/dist-$name.tmp"
 done
-rm -rf "${out:?}/dist-st-sticky" "${out:?}/dist-st-overlay"
+rm -rf "${out:?}/dist-st-sticky" "${out:?}/dist-st-overlay" "${out:?}/dist-st-sticky-z0"

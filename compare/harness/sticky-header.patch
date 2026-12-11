@@ -11,7 +11,7 @@ scrollbar is the scroll box's own, drawn over the header. Build the Tracker with
     git apply -R compare/harness/sticky-header.patch
 
 diff --git a/examples/tracker/src/lib/list/IssueList.svelte b/examples/tracker/src/lib/list/IssueList.svelte
-index ca9aed1..4493144 100644
+index ca9aed1..e00f857 100644
 --- a/examples/tracker/src/lib/list/IssueList.svelte
 +++ b/examples/tracker/src/lib/list/IssueList.svelte
 @@ -95,7 +95,8 @@
@@ -24,7 +24,7 @@ index ca9aed1..4493144 100644
  		const top = Math.min(scroll_top, Math.max(0, end_of_list - viewport));
  		const from = top - OVERSCAN;
  		const to = top + viewport + OVERSCAN;
-@@ -239,45 +240,47 @@
+@@ -239,45 +240,55 @@
  {/snippet}
  
  <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -67,8 +67,16 @@ index ca9aed1..4493144 100644
 -	</div>
 -
  	<div data-testid="list" class="min-h-0 flex-1 overflow-y-scroll" {@attach track} onscroll={() => (scroll_top = list?.scrollTop ?? 0)}>
-+		<!-- Bench only (compare/harness/sticky-header.patch): the rows scroll under these, 92 px. -->
-+		<div data-testid="frosted-header" class="bg-background/70 sticky top-0 z-10 backdrop-blur">
++		<!-- Bench only (compare/harness/sticky-header.patch): the rows scroll under these, 92 px.
++		     The listeners say whether a press on the scrollbar thumb over the header reached it
++		     (run.mjs, scenario 25). -->
++		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
++		<div
++			data-testid="frosted-header"
++			class="bg-background/70 sticky top-0 z-10 backdrop-blur"
++			onpointerdown={(e) => console.log(`[check] frosted header: ${e.type}`)}
++			onclick={(e) => console.log(`[check] frosted header: ${e.type}`)}
++		>
 +		<PageHeader {title} count={shown === total ? count(total) : `${count(shown)} of ${count(total)}`} />
 +
 +		<!--

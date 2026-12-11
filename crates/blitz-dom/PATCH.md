@@ -262,8 +262,15 @@ restyled: `BaseDocument::sticky`, node to offset, checked each time, so a
 node that is gone or no longer sticky drops out. A page with no sticky box
 pays one empty-map check per layout and per scroll.
 
-A scroll box's scrollbar is drawn over its sticky children with no change:
-blitz-paint draws it after the box's content.
+A scroll box's scrollbar is drawn over its sticky children with no change,
+and a press on the thumb drags it: blitz-paint draws it after the box's
+content. Not over a sticky child with a `z-index` other than 0 (`sticky top-0
+z-10`): Blitz lifts such a box out of a scroll box that is not a stacking
+context into the enclosing one, which paints it after the scroll box's
+scrollbar and hit-tests it first, so the thumb is drawn under it and a press
+there goes to it. That is Blitz's order for any z-indexed box in a scroll
+box, sticky or not (Chromium draws the scrollbar on top);
+`compare/results/sticky.md` has the window check.
 
 Not covered: sticky table parts (`<thead>`), sticky inline boxes and
 pseudo-elements, vertical writing modes and transforms; `scrollIntoView`

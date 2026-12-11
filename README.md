@@ -1638,7 +1638,8 @@ each refresh is also printed to stderr.
   inside the nearest box that scrolls or clips, or the window when the page
   itself scrolls, and stays within its containing block; clicks and
   `getBoundingClientRect` follow it, and the scroll box's scrollbar is drawn
-  over it. Not for table parts (`<thead>`), inline elements or
+  over it, unless it has a `z-index`: then, as any z-indexed box in a scroll
+  box, it covers the scrollbar's thumb and takes presses on it. Not for table parts (`<thead>`), inline elements or
   pseudo-elements, and `scrollIntoView` does not allow for a stuck header.
 - `backdrop-filter` is drawn in a window for a blur only (the first
   function of the list), by Sepal's renderer. A backdrop layer inside a group

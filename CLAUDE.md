@@ -905,7 +905,10 @@ at the size when a change adds crates or features.
   `sticky.rs`): the offset is added to a box's `final_layout.location` after
   every layout and on every scroll write, against the nearest box that clips
   its overflow or the viewport. Not table parts, inline boxes or
-  pseudo-elements; the change goes when Blitz merges its own.
+  pseudo-elements; the change goes when Blitz merges its own. A box with a
+  `z-index` in a scroll box (sticky or not) is painted over that box's
+  scrollbar and takes presses on its thumb: Blitz paints and hit-tests it in
+  the enclosing stacking context (`compare/results/sticky.md`).
 
 ## Looking at a real window without eyes
 

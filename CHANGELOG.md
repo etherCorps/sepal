@@ -36,7 +36,9 @@
   before (Blitz lays one out and applies no offset). What is drawn, what a
   click hits and what `getBoundingClientRect` says all follow, and a scroll
   box's scrollbar is drawn over its sticky children, so a header can be
-  `sticky top-0` inside its list instead of an overlay on top of it. Not
+  `sticky top-0` inside its list instead of an overlay on top of it. Give
+  it no `z-index`: with one (`z-10`) it covers the scrollbar's thumb and
+  takes presses on it, as any z-indexed box in a scroll box does in Blitz. Not
   yet: sticky table parts (`<thead>`), inline elements and pseudo-elements,
   and `scrollIntoView` does not allow for a stuck header. Sepal's copy of
   blitz-dom, change 17, until Blitz has its own.

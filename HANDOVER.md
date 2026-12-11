@@ -21,14 +21,19 @@ hit testing follow unpatched, client rectangles through
 `physical_unrounded_geometry`. `tests/sticky.rs` has six tests; the test
 pointer now adds the page's scroll to page coordinates, as blitz-shell does.
 
-**Owed:** the check in a window, on Shivam's "go": the Tracker's frosted
-header as a sticky child of the list (`compare/harness/sticky-header.patch`,
-`compare/builds/make-sticky.sh`, columns `st-sticky`, `st-sticky-off`,
-`st-overlay`): that it still blurs the rows under it, that the scrollbar is
-drawn over it, and scenario 9 against the overlay. Offscreen
-(`drive … gpushot:`) the header stays at the top and the two builds draw
-the same, but that renderer draws no backdrop blur, so it says nothing
-about the blur. Not covered by the change: sticky table parts, inline boxes
+**Checked in a window on 11 Dec** (`compare/results/sticky.md`), the
+Tracker's frosted header as a sticky child of the list
+(`compare/harness/sticky-header.patch`, `compare/builds/make-sticky.sh`):
+it stays at the top and still blurs the rows under it, it draws exactly what
+the overlay drew, and scenario 9 is the overlay's within noise. **Open,
+Shivam's call:** with the header's `z-10` the list's scrollbar thumb is drawn
+under it and a press there goes to the header (scenario 25: the list
+scrolled in 0 of 5 runs). Blitz lifts a z-indexed box out of a scroll box
+that is not a stacking context and paints and hit-tests it after that box's
+scrollbar; any z-indexed box in a scroll box does the same. Without `z-10`
+(`st-sticky-z0`) the thumb is on top and drags the list. Either way the box
+under a thumb hears `pointerdown` before the drag starts (Blitz's driver;
+Chromium sends it to the scroll box). Not covered by the change: sticky table parts, inline boxes
 and pseudo-elements, `scrollIntoView` under a stuck header.
 
 ## backdrop-filter, drawn by composition (3 Dec 2026, branch `backdrop-filter`, PR #38)
