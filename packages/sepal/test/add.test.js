@@ -132,6 +132,12 @@ export default defineConfig({
 	const viewed = [];
 	add(app, ['tailwindcss'], { run, view: (name) => (viewed.push(name), false), crate_name: 'app-notes', log: () => {} });
 	assert.deepEqual(viewed, ['tailwindcss']);
+	// One of sv's that cannot work in an app yet is refused, with the reason, before anything runs.
+	ran.length = 0;
+	assert.throws(() => add(app, ['playwright'], { run, view: () => false, crate_name: 'app-notes', log: () => {} }), /playwright is an sv add-on that does not work in a Sepal app yet: it tests pages in a browser/);
+	assert.throws(() => add(app, ['sveltekit-adapter=adapter:node'], { run, view: () => false, crate_name: 'app-notes', log: () => {} }), /a Sepal app’s adapter is sepal\/adapter/);
+	assert.deepEqual(ran, []);
+	add(app, ['tailwindcss'], { run, view: () => false, crate_name: 'app-notes', log: () => {} });
 	// To the pinned sv, the one sepal is tested with and `create-sepal` creates with.
 	assert.deepEqual(ran, [['npx', `sv@${SV}`, 'add', 'tailwindcss', '--install', package_manager(app)]]);
 	const sepal_package = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));

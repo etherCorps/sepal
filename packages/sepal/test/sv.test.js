@@ -171,6 +171,16 @@ try {
 	// The file is loaded with nothing of sepal's installed around it.
 	const imports = [...readFileSync(here('../vite/sv.js'), 'utf8').matchAll(/^import .* from '([^']+)';$/gm)].map((match) => match[1]);
 	assert.deepEqual(imports, ['node:fs', 'sv', '@sveltejs/sv-utils']);
+	// The one file of sepal's it hands on imports nothing, and names real add-ons.
+	const source = readFileSync(here('../vite/sv.js'), 'utf8');
+	assert.deepEqual([...source.matchAll(/^export .* from '([^']+)';$/gm)].map((match) => match[1]), ['./addons.js']);
+	assert.doesNotMatch(readFileSync(here('../vite/addons.js'), 'utf8'), /^import /m);
+	const { NOT_YET, TRIED_WITH, WORKS } = await import('../vite/sv.js');
+	const { officialAddons } = await import('sv');
+	for (const name of [...WORKS, ...Object.keys(NOT_YET)]) assert.ok(name in officialAddons, `${name} is not one of sv's official add-ons`);
+	assert.equal(WORKS.filter((name) => name in NOT_YET).length, 0);
+	// The list was made with the sv that add-ons are handed to.
+	assert.equal(TRIED_WITH, own.devDependencies.sv, 'the sv pin moved: try the add-ons again (SEPAL_ADDONS, see addons.js), then move TRIED_WITH');
 
 	console.log('sv: ok');
 } finally {

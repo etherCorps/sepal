@@ -14,6 +14,7 @@ import { basename, dirname, join, sep } from 'node:path';
 import { tsPlugin } from '@sveltejs/acorn-typescript';
 import { Parser } from 'acorn';
 import MagicString from 'magic-string';
+import { NOT_YET } from './addons.js';
 import { caret_accepts, init, native_manifest, tag_problem, VERSION } from './native.js';
 
 /**
@@ -246,6 +247,7 @@ export function add(root, names, { run = run_inheriting, view = registry_says_pl
 		const pkg = FIRST_PARTY[name] ?? name;
 		let plugin = dependencies(root).includes(pkg) ? installed_plugin(root, pkg) : null;
 		if (!plugin && !FIRST_PARTY[name] && !view(name)) {
+			if (NOT_YET[name]) throw new Error(`${name} is an sv add-on that does not work in a Sepal app yet: ${NOT_YET[name]}`);
 			// Not a Sepal plugin: sv's add-ons work on a Sepal app as they are.
 			log(`sepal: ${name} is not a Sepal plugin; handing it to sv add`);
 			forward(root, given, run);

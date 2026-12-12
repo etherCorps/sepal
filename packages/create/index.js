@@ -19,18 +19,24 @@ function fail(message) {
 	process.exit(1);
 }
 
-const USAGE = 'usage: create-sepal [--plugin] <directory>';
+const USAGE = 'usage: create-sepal [--add <add-on>[,<add-on>…]] <directory>\n       create-sepal --plugin <directory>';
 
 /** @type {string | undefined} */
 let directory;
 let plugin = false;
-for (const arg of process.argv.slice(2)) {
+/** sv's official add-ons to create the project with. @type {string[]} */
+const picked = [];
+const args = process.argv.slice(2);
+for (let index = 0; index < args.length; index++) {
+	const arg = args[index];
 	if (arg === '--plugin') plugin = true;
+	else if (arg === '--add') picked.push(...(args[++index] ?? fail(`--add takes the names of add-ons\n${USAGE}`)).split(',').filter(Boolean));
 	else if (arg.startsWith('-')) fail(`unknown option ${arg}\n${USAGE}`);
 	else if (directory === undefined) directory = arg;
 	else fail(USAGE);
 }
 if (!directory) fail(USAGE);
+if (plugin && picked.length > 0) fail(`--add is for an app, not for a plugin\n${USAGE}`);
 
 const target = resolve(directory);
 if (existsSync(target) && readdirSync(target).length > 0) {
@@ -84,13 +90,27 @@ if (plugin) {
 }
 
 // sv's own functions, not its command: no prompts, and no sv to find.
-const { add, create } = await import('sv');
-const { default: sepal } = await import('sepal/sv');
+const { add, create, officialAddons } = await import('sv');
+const { default: sepal, NOT_YET, WORKS } = await import('sepal/sv');
+const official = /** @type {Record<string, any>} */ (officialAddons);
+for (const name of picked) {
+	if (!(name in official)) fail(`${name} is not one of sv's official add-ons (${WORKS.join(', ')}). Others are added to the project once it exists: sepal add <name>`);
+	if (NOT_YET[name]) fail(`${name} does not work in a Sepal app yet: ${NOT_YET[name]}`);
+	if (!WORKS.includes(name)) console.warn(`${name}: what it is for has not been tried in a Sepal app.`);
+}
 const manager = /** @type {'npm' | 'pnpm' | 'yarn' | 'bun'} */ (['pnpm', 'yarn', 'bun'].find((name) => process.env.npm_config_user_agent?.startsWith(name)) ?? 'npm');
 
 mkdirSync(target, { recursive: true });
 create({ cwd: target, name: slug, template: 'minimal', types: 'typescript' });
-const { status } = await add({ addons: { sepal }, cwd: target, options: { sepal: { name } }, packageManager: manager });
-if (status.sepal !== 'success') fail(`Sepal's add-on did not run on the project sv created:\n${status.sepal.join('\n')}`);
+// Each add-on with its defaults; Sepal's own runs after them (its `setup` says so).
+const { status } = await add({
+	addons: { ...Object.fromEntries(picked.map((picked_name) => [picked_name, official[picked_name]])), sepal },
+	cwd: target,
+	options: /** @type {any} */ ({ ...Object.fromEntries(picked.map((picked_name) => [picked_name, {}])), sepal: { name } }),
+	packageManager: manager
+});
+for (const [id, result] of Object.entries(status)) {
+	if (result !== 'success') fail(`The add-on ${id} did not run on the project sv created:\n${result.join('\n')}`);
+}
 
 console.log(`Created ${directory}.\n\n  cd ${directory}\n  ${manager} install\n  ${manager} run dev\n`);

@@ -5,11 +5,16 @@
 // sv loads this file out of sepal's tarball, unpacked inside its own
 // node_modules with nothing installed for it. So it imports `sv`,
 // `@sveltejs/sv-utils` (sv ships both) and Node's own modules, and nothing
-// else: no other file of sepal's, none of sepal's dependencies.
+// else: none of sepal's dependencies, and of its own files only one that
+// imports nothing (addons.js).
 
 import { readFileSync } from 'node:fs';
 import { defineAddon, defineAddonOptions, officialAddons } from 'sv';
 import { fileExists, isRangeWithin, loadPackageJson, svelteConfig, transforms, Walker } from '@sveltejs/sv-utils';
+
+// Which of sv's official add-ons work in an app, for `create-sepal`: a file
+// of this package's with no imports of its own.
+export { NOT_YET, TRIED_WITH, WORKS } from './addons.js';
 
 const own = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 

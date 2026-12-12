@@ -14,6 +14,11 @@
 // writes and on one someone already had. Each is built, rendered, and given
 // the add-on a second time, which changes nothing.
 //
+// SEPAL_ADDONS=<name>,<name> also creates a project with each of those
+// add-ons of sv's (`create-sepal --add <name>`), and checks, builds and
+// renders it: the run behind the list in sepal's vite/addons.js. By hand,
+// and when the sv pin moves; never in CI.
+//
 // SEPAL_KIT=<version or tag> builds everything against another
 // @sveltejs/kit than the one pinned (CI's `kit-latest` job: the newest).
 // SEPAL_SV=<version or tag> runs the add-on on another sv than the one
@@ -165,6 +170,30 @@ try {
 		} else {
 			console.log(`template: no built host for ${platform()}; skipped the render`);
 		}
+
+		// sv's add-ons, one project each. One that fails is reported, and the
+		// next is tried: the run is for the list.
+		const tried = (process.env.SEPAL_ADDONS ?? '').split(',').filter(Boolean);
+		/** @type {string[]} */
+		const failed = [];
+		for (const name of tried) {
+			const with_addon = join(scratch, `with-${name}`);
+			try {
+				execFileSync('node', [join(creator, 'node_modules/create-sepal/index.js'), '--add', name, with_addon], { cwd: scratch, env, stdio: 'pipe', encoding: 'utf8' });
+				install(with_addon);
+				for (const step of [['run', 'check'], ['run', 'build'], ...(host_built ? [['exec', 'sepal', 'screenshot', join(scratch, `with-${name}.png`)]] : [])]) {
+					execFileSync('pnpm', step, { cwd: with_addon, env, stdio: 'pipe', encoding: 'utf8' });
+				}
+				assert(readFileSync(join(with_addon, 'vite.config.ts'), 'utf8').includes('sveltekit(withSepal('), 'withSepal() is not around SvelteKit’s options');
+				if (process.env.SEPAL_KEEP) cpSync(join(scratch, `with-${name}.png`), join(process.env.SEPAL_KEEP, `with-${name}.png`));
+				console.log(`template: add-on ${name}: checked, built${host_built ? ', rendered' : ''}`);
+			} catch (error) {
+				const failure = /** @type {any} */ (error);
+				failed.push(name);
+				console.log(`template: add-on ${name}: FAILED\n${[failure.message, failure.stdout, failure.stderr].filter(Boolean).join('\n').split('\n').slice(-25).join('\n')}`);
+			}
+		}
+		assert(failed.length === 0, `add-ons that did not work: ${failed.join(', ')}`);
 	}
 	// Sepal's add-on, as `npx sv add sepal` gets it: sv unpacks sepal's
 	// tarball inside its own node_modules and imports `sepal/sv` from
