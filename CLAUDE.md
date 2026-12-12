@@ -656,9 +656,14 @@ at the size when a change adds crates or features.
   with a third drawable: with two, `nextDrawable` blocked for a second;
   the drawable goes at the idle release), so
   the frame and the window's new size reach the screen together; on their
-  own, the window flickered. A drag's last frame does not always reach the
-  screen that way, so the host draws one frame in full, presented on its
-  own, when AppKit says the drag ended (`watch_live_resize` in `window.rs`). See its `PATCH.md`. Same rules as below.
+  own, the window flickered. Of two frames presented that way into one
+  transaction the screen shows the first, so during a drag the host
+  (`window.rs`) presents at most one per run-loop turn (`hold_redraw`: a
+  later redraw is asked for again from `about_to_wait`; never the frame of
+  a resize, which stretched the window), tells the app a new size before
+  painting it (`before_resized_frame`), and draws one frame in full,
+  presented on its own, when AppKit says the drag ended
+  (`watch_live_resize`). `SEPAL_TRACE=1` prints where each redraw came from. See its `PATCH.md`. Same rules as below.
 - **`crates/blitz-dom` is a patched copy**, wired in with `[patch.crates-io]`.
   It differs from crates.io 0.3.0-beta.4 in sixteen places, all marked
   `sepal patch` (as are the changes in the other patched copies) and

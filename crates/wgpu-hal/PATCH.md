@@ -112,13 +112,16 @@ also turns `presentsWithTransaction` off, should no frame have come after the
 drag. It prints `[trace] present: 2 drawables, the third let go (idle
 release)`.
 
-The last frame of a drag, presented that way, did not always reach the
-screen: the frame for the final size and the app's answer to it come within a
-few milliseconds, and in 8 of 15 drags the window kept the first until
-something else drew. Why is not known. The host does not rely on it: when the
-drag ends (`NSWindowDidEndLiveResizeNotification`, `watch_live_resize` in
-`crates/host/src/window.rs`) it draws one frame in full, which finds the
-resize over and is presented on its own.
+Of two drawables presented that way into one Core Animation transaction the
+screen shows the first, of three the third, of four the third
+(`compare/harness/present_probe.swift`), and AppKit asks for a redraw from
+`drawRect:` after every step of a drag, inside the transaction of the frame
+just presented: the app's answer to a new size was the frame that got lost (8
+of 15 at the end of a drag). The host does not present twice
+(`crates/host/src/window.rs`): during a drag at most one frame per run-loop
+turn, the app told a new size before the frame is painted, and one frame in
+full, presented on its own, when the drag ends
+(`NSWindowDidEndLiveResizeNotification`).
 
 Measured on the Tracker (`compare/results/live-resize.md`): bad frames in a
 corner drag 101 -> 12 of 338, and none of them the app's frame scaled to
@@ -126,8 +129,8 @@ another size; what is left is the whole window, title bar included, scaled
 for a frame by the window server. Frames drawn, frames shown, CPU and GPU over
 the drag the same; the longest frame 23 -> 31 ms. Window surfaces 46.9 MB
 during a drag and until the idle release (31.3 before the change), 15.6 after
-it (31.3). In the middle of a drag a frame can still be lost: the pointer
-still with a dialog open, 1 of 10 stops. Outside a drag nothing changes.
+it (31.3). In the middle of a drag a frame can still be lost: the last of an
+animation's, 3 of 75 stops with a dialog open. Outside a drag nothing changes.
 
 winit draws a frame at the new size inside `viewFrameDidChange`, in the
 transaction that carries the window's new size. Presented on its own,

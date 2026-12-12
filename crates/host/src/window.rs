@@ -27,7 +27,7 @@ use blitz_shell::{
 use winit::application::ApplicationHandler;
 use winit::application::macos::ApplicationHandlerExtMacOS;
 use winit::dpi::LogicalSize;
-use winit::event::WindowEvent;
+use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::icon::RgbaIcon;
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
@@ -252,6 +252,9 @@ pub fn run(app: AppDir, reload: Option<Reload>) -> Result<(), String> {
             skipped_frame: None,
             input_since_frame: false,
             redraw_at: None,
+            resized: false,
+            presented_in_turn: false,
+            held_redraw: None,
             trace: std::env::var_os("SEPAL_TRACE").map(|_| Trace {
                 started: Instant::now(),
                 first_frame: false,
@@ -287,6 +290,13 @@ struct Host {
     skipped_frame: Option<Instant>,
     input_since_frame: bool,
     redraw_at: Option<(WindowId, Instant)>,
+    /// The window has a new size that no frame was drawn at yet.
+    resized: bool,
+    /// A frame was presented since the event loop last waited, and a redraw
+    /// that came after it in the same turn, put off to the next. See
+    /// `hold_redraw`.
+    presented_in_turn: bool,
+    held_redraw: Option<WindowId>,
     /// Set by `SEPAL_TRACE`: report where the UI thread spends its time.
     trace: Option<Trace>,
     /// blitz-shell's events, for the waker of the document's first poll.
@@ -468,6 +478,39 @@ impl Host {
         true
     }
 
+    /// While a window's corner is dragged, frames are presented inside Core
+    /// Animation transactions (wgpu-hal change 4), and of two presented into
+    /// one transaction the screen shows the first: the second, the newer, is
+    /// lost. A frame presented in the next turn of the run loop is shown
+    /// (`compare/harness/present_probe.swift`: 40 of 40, against 0 of 50 for
+    /// one drawn from `drawRect` in the turn of the resize). So during a live
+    /// resize at most one frame is presented per turn, or per step of the
+    /// resize when several come in a turn: a redraw that comes after one
+    /// waits, and `about_to_wait` asks for it again, which winit delivers
+    /// once the loop has gone round. The frame drawn inside a resize never
+    /// waits. Not a timer: one wake-up per redraw held.
+    fn hold_redraw(&mut self, window_id: WindowId) -> bool {
+        if !(LIVE_RESIZE.load(Ordering::Relaxed) && self.presented_in_turn) {
+            return false;
+        }
+        self.held_redraw = Some(window_id);
+        true
+    }
+
+    /// Where winit sent this redraw from, for the trace: inside the resize
+    /// (`viewFrameDidChange`), from AppKit's display pass (`drawRect:`), or
+    /// because one was asked for (its observer, before the loop waits).
+    fn redraw_origin(&self) -> &'static str {
+        if in_draw_rect() {
+            "drawRect"
+        } else if self.resized && LIVE_RESIZE.load(Ordering::Relaxed) {
+            // Only during a live resize does winit draw inside the resize.
+            "the resize"
+        } else {
+            "a request"
+        }
+    }
+
     /// A window closed, by the user or the app. The last one quits the app,
     /// unless it runs in the background, with its stem.
     fn close_window(&mut self, event_loop: &dyn ActiveEventLoop, window_id: WindowId) {
@@ -595,17 +638,31 @@ impl ApplicationHandler for Host {
             None => event,
         };
         if matches!(event, WindowEvent::RedrawRequested) {
-            if self.defer_redraw(window_id) {
+            let held = self.hold_redraw(window_id);
+            if let Some(trace) = &self.trace {
+                let origin = self.redraw_origin();
+                let held = if held { ", held for the next turn" } else { "" };
+                trace.note(&format!("redraw from {origin}{held}"));
+            }
+            if held || self.defer_redraw(window_id) {
                 return;
             }
             self.redraw_at = None;
+            self.held_redraw = None;
             self.input_since_frame = false;
             let began = Instant::now();
             // `requestAnimationFrame` callbacks, before the shell lays out and
             // paints. One they queue asks for the next frame in the poll that
             // follows this one.
             if let Some(view) = self.application.windows.get_mut(&window_id) {
-                view.downcast_doc_mut::<SvelteDocument>().begin_frame();
+                let doc = view.downcast_doc_mut::<SvelteDocument>();
+                doc.begin_frame();
+                // One frame per size: an app that measures hears the new size
+                // before this frame is painted, not after, so what it changes
+                // in answer is in the frame, not in a second one.
+                if std::mem::take(&mut self.resized) {
+                    doc.before_resized_frame();
+                }
             }
             self.forward(event_loop, window_id, event);
             let took = began.elapsed();
@@ -613,6 +670,7 @@ impl ApplicationHandler for Host {
             // app measures (a resize, an animation), it hears about it now.
             if let Some(view) = self.application.windows.get_mut(&window_id) {
                 self.skipped_frame = view.renderer.skipped_last_frame().then(Instant::now);
+                self.presented_in_turn |= self.skipped_frame.is_none();
                 let doc = view.downcast_doc_mut::<SvelteDocument>();
                 doc.hud_frame(took);
                 if doc.after_layout() {
@@ -621,12 +679,35 @@ impl ApplicationHandler for Host {
             }
             return;
         }
+        if matches!(event, WindowEvent::SurfaceResized(_)) {
+            self.resized = true;
+            // The frame winit draws inside a resize goes with that resize's
+            // transaction, whatever was presented before it since the loop
+            // last waited: AppKit takes several steps of a drag without
+            // waiting, each its own transaction. Held, it left the window at
+            // its new size with the old frame, stretched (46-72 times a drag).
+            self.presented_in_turn = false;
+        }
         self.input_since_frame = true;
         self.forward(event_loop, window_id, event);
     }
 
+    /// The event loop waited and goes round again: a new turn (`hold_redraw`).
+    fn new_events(&mut self, _event_loop: &dyn ActiveEventLoop, _cause: StartCause) {
+        self.presented_in_turn = false;
+    }
+
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.application.about_to_wait(event_loop);
+        // A redraw held back in this turn (`hold_redraw`): asked for again, it
+        // comes in the next.
+        if let Some(view) = self
+            .held_redraw
+            .take()
+            .and_then(|id| self.application.windows.get(&id))
+        {
+            view.request_redraw();
+        }
         let now = Instant::now();
         // One-shot deadlines, each set again only by the next frame: nothing here
         // wakes an idle loop more than once (invariant 7).
@@ -759,6 +840,8 @@ pub fn logical_wheel(event: WindowEvent, scale: f64) -> WindowEvent {
 
 /// Set when the user lets go of a window's corner; `proxy_wake_up` takes it.
 static LIVE_RESIZE_ENDED: AtomicBool = AtomicBool::new(false);
+/// A window's corner or edge is being dragged (`Host::hold_redraw`).
+static LIVE_RESIZE: AtomicBool = AtomicBool::new(false);
 
 /// While a corner is dragged, frames are presented inside the window's Core
 /// Animation transaction (wgpu-hal change 4), and the last one of a drag, the
@@ -770,22 +853,45 @@ static LIVE_RESIZE_ENDED: AtomicBool = AtomicBool::new(false);
 fn watch_live_resize(wake: winit::event_loop::EventLoopProxy) {
     use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
 
-    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
-        LIVE_RESIZE_ENDED.store(true, Ordering::Relaxed);
-        wake.wake_up();
-    });
-    // SAFETY: no object, no queue (the block runs where AppKit posts, on the
-    // main thread), and the block only sets a flag and wakes the loop.
-    let observer = unsafe {
-        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-            Some(&NSString::from_str("NSWindowDidEndLiveResizeNotification")),
-            None,
-            None,
-            &block,
-        )
-    };
-    // Observed for as long as the process runs.
-    std::mem::forget(observer);
+    let observe =
+        |name: &str, block: block2::RcBlock<dyn Fn(std::ptr::NonNull<NSNotification>)>| {
+            // SAFETY: no object, no queue (the block runs where AppKit posts, on
+            // the main thread), and the blocks only set flags and wake the loop.
+            let observer = unsafe {
+                NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                    Some(&NSString::from_str(name)),
+                    None,
+                    None,
+                    &block,
+                )
+            };
+            // Observed for as long as the process runs.
+            std::mem::forget(observer);
+        };
+    observe(
+        "NSWindowWillStartLiveResizeNotification",
+        block2::RcBlock::new(|_| LIVE_RESIZE.store(true, Ordering::Relaxed)),
+    );
+    observe(
+        "NSWindowDidEndLiveResizeNotification",
+        block2::RcBlock::new(move |_| {
+            LIVE_RESIZE.store(false, Ordering::Relaxed);
+            LIVE_RESIZE_ENDED.store(true, Ordering::Relaxed);
+            wake.wake_up();
+        }),
+    );
+}
+
+/// Whether AppKit is drawing a view now: it sets a graphics context up around
+/// `drawRect:` and at no other time winit calls the app.
+#[cfg(target_os = "macos")]
+fn in_draw_rect() -> bool {
+    objc2_app_kit::NSGraphicsContext::currentContext().is_some()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_draw_rect() -> bool {
+    false
 }
 
 #[cfg(not(target_os = "macos"))]
