@@ -97,6 +97,15 @@ sepal from inside a copy of sv's folder, builds and renders both projects
 and runs it a second time, which changes nothing. `SEPAL_SV=<version>`
 runs that on another sv; the nightly job does, on the newest.
 
+**The nightly job, run once by hand after #42 merged** (12 Dec 2026, run
+48976532338, on main at d95507d): sv 1.10.0 was out, the lockfile's is
+1.9.0, so its sv step ran: `SEPAL_KIT=3.5.2 SEPAL_SV=1.10.0 pnpm run
+test:template` passed, the add-on on what sv 1.10.0 creates and on the
+existing project, both built (no render there: the job builds no host).
+The pin is still 1.9.0: moving it to 1.10.0 means the compatibility run
+again (7, below), and `sepal add`'s unwrapping has not been tried on
+1.10.0's add-ons.
+
 **Open check, before this item is done:** the template test's load is a
 stand-in (the packed sepal unpacked next to a copy of sv, sv-utils beside
 it as npm and pnpm both place it). A real `npx sv add sepal` needs sepal
