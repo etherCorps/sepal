@@ -584,8 +584,10 @@ at the size when a change adds crates or features.
   in `vite/add.js`; `add.test.js` keeps them and sepal's devDependency
   equal). sepal's peer range on sv is a caret, because `npx sv add sepal`
   runs on whatever sv someone has; the nightly job runs the add-on on the
-  newest (`SEPAL_SV`). Moving the pin means running the compatibility
-  list again (HANDOVER, "The CLI on sv").
+  newest (`SEPAL_SV`). The pin moves once per Sepal release, as its own
+  job just before one, not when sv releases: the compatibility list and
+  `sepal add`'s unwrapping are tried again on the new sv (HANDOVER, the
+  release steps).
 - **Server code stops a SvelteKit build** (`server_files` in
   `adapter.js`): `+page.server.*`, `+layout.server.*`, `+server.*`,
   `hooks.server.*`, `*.remote.*`, saying they are not supported yet. The

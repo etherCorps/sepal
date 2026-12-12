@@ -102,9 +102,14 @@ runs that on another sv; the nightly job does, on the newest.
 1.9.0, so its sv step ran: `SEPAL_KIT=3.5.2 SEPAL_SV=1.10.0 pnpm run
 test:template` passed, the add-on on what sv 1.10.0 creates and on the
 existing project, both built (no render there: the job builds no host).
-The pin is still 1.9.0: moving it to 1.10.0 means the compatibility run
-again (7, below), and `sepal add`'s unwrapping has not been tried on
-1.10.0's add-ons.
+The pin is still 1.9.0, and moves once per Sepal release, just before it
+("Before a pre-release is cut: the sv pin", in the release steps): the
+compatibility run again (7, below), and `sepal add`'s unwrapping tried on
+the new sv's add-ons. sv 1.10.0 (sv-utils 1.2.1) still replaces a
+`sveltekit()` argument that is not an object written there: the repro
+without Sepal, run again on it on 13 Dec 2026, gives the same file and
+the same "You're all set!". The issue draft in #42's description names
+both versions.
 
 **Open check, before this item is done:** the template test's load is a
 stand-in (the packed sepal unpacked next to a copy of sv, sv-utils beside
@@ -4922,6 +4927,28 @@ To release:
 pnpm release prerelease      # or patch, minor, or an exact version
 git push origin main
 ```
+
+**Before a pre-release is cut: the sv pin** (Shivam, 13 Dec 2026). The pin
+moves once per Sepal release, not when sv releases: as a job of its own
+just before the release, to the newest sv, or stays with the reason
+written here. In between, the nightly job runs the add-on on the newest
+sv, and a red run there is looked at without moving the pin. The job:
+
+1. Move the pin everywhere it is: `sv` in `create-sepal`'s dependencies
+   and sepal's devDependencies, `SV` in `vite/add.js`, and
+   `@sveltejs/sv-utils` in both manifests to the one that sv ships
+   (`add.test.js` and `sv.test.js` fail while they disagree).
+2. The compatibility list again: `SEPAL_ADDONS=<every name in WORKS, and
+   devtools, experimental> pnpm run test:template`, then each add-on used
+   once for what it is for, as on 12 Dec 2026 ("The CLI on sv", 7).
+   Results into `vite/addons.js`, and `TRIED_WITH` to the new pin.
+3. `sepal add`'s unwrap and re-wrap on sv's own `experimental`: the case
+   in `add.test.js` runs the workspace's sv, which is the pin, so it runs
+   on the new one; read what it left in the config, not only that it
+   passed. Look also at which add-ons now go through `svelteConfig.edit`
+   (12 Dec, 1.9.0 and 1.10.0: `experimental`, `sveltekit-adapter`,
+   `drizzle`), for `NOT_YET` and the README.
+4. `pnpm test`, its own commit, then `pnpm release`.
 
 `pnpm release` (`scripts/release.js`) sets every package, the host crate and
 its Cargo.lock entry to the new version, files CHANGELOG.md's "Unreleased"
