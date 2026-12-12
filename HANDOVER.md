@@ -38,8 +38,10 @@ cost, in README's Limitations: nothing inside a scroll box rises above what
 lies over it from outside; overlays belong at the page level.
 Change 17's offset is no longer rounded: after a thumb's drag (a fractional
 scroll) a stuck box sat up to half a pixel off the edge. `tests/sticky.rs`
-has nine tests. **Owed, on Shivam's "go":** scenario 25 and the window shots
-again with the new build.
+has nine tests. Scenario 25 again (12 Dec, rebased on #40): the drag on the
+thumb over the `z-10` header scrolled the list in 5 of 5 runs and the
+header heard nothing; scenario 21's shots are the 11 Dec ones pixel for
+pixel.
 Not covered by the change: sticky table parts, inline boxes
 and pseudo-elements, `scrollIntoView` under a stuck header.
 

@@ -12,7 +12,8 @@ on the `sticky` branch's dist host:
 | `st-sticky-z0` | `st-sticky` without `z-10` |
 
 Raw results (git-ignored): `compare/results/raw/sticky-21`, `sticky-25`,
-`sticky-25z`, `sticky-9`.
+`sticky-25z`, `sticky-9`, and after blitz-dom changes 18 and 19 `sticky-25b`
+and `sticky-21b`.
 
 ## The blur: scenario 21, 2 runs each
 
@@ -63,8 +64,19 @@ No `click` reaches the header either way.
 **Since, 12 Dec:** a scroll box is a stacking context (blitz-dom change 18),
 so the `z-10` header is painted and hit-tested inside the list, under its
 thumb, and over a shown thumb the pointer is over the list (change 19), so
-the header hears no `pointerdown`. `crates/host/tests/sticky.rs` checks
-both headless; scenario 25 has not been run again yet.
+the header hears no `pointerdown`. Run again on the rebased branch (after
+#40), host and bundles rebuilt (session `sticky-25b`):
+
+| | runs | the list scrolled | the header heard | the thumb |
+|---|---|---|---|---|
+| `st-sticky` (`z-10`) | 5 | 19, 22, 20, 20, 20 page changes; the list's pixels differ before and after in all 5 | nothing | over the header, and dragged |
+
+The control click reached the header (`pointerdown` and `click`) in all 5.
+`raw/sticky-25b/thumb-crops.png`: the thumb's edge of the window, `z-10`
+held mid-drag before the change, then after it before the press and held.
+
+Scenario 21 again (session `sticky-21b`, 2 runs each): every build's shot is
+the 11 Dec one pixel for pixel, so the results above stand.
 
 ## Scenario 9: show all, then scroll top to bottom
 

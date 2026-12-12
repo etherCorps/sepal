@@ -20,8 +20,8 @@ bench() {
 }
 bench dist-st-sticky "$root/compare/harness/sticky-header.patch"
 bench dist-st-overlay "$root/compare/harness/frosted-header.patch"
-# The same sticky header without z-10: z-index auto keeps it in the list's own paint order,
-# under the list's scrollbar (a z-indexed box is lifted to the enclosing stacking context).
+# The same sticky header without z-10. Before blitz-dom change 18 only this one was under the
+# list's scrollbar: a z-indexed box was lifted out of the list into the enclosing stacking context.
 sed 's/ sticky top-0 z-10 backdrop-blur/ sticky top-0 backdrop-blur/' "$root/compare/harness/sticky-header.patch" >/tmp/sticky-header-z0.patch
 bench dist-st-sticky-z0 /tmp/sticky-header-z0.patch
 # The tests read the normal build.
