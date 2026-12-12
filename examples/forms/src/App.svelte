@@ -81,3 +81,22 @@
 	<span id="by">{by}</span>
 </p>
 <p>sent: <span id="sent">{sent}</span></p>
+
+<!--
+	Links. One out of the app goes to the system, which this app may not ask
+	for (no `permissions.open`): the tests click them and nothing opens.
+-->
+<p>
+	<a id="out" href="https://example.com/docs">out</a>
+	<a id="keyed" href="https://example.com/keyed">out, by Enter</a>
+	<a id="held" href="https://example.com/held">out, with a key held</a>
+	<a id="middle" href="https://example.com/middle">out, by the middle button</a>
+	<a id="blank" href="https://example.com/blank" target="_blank"><b id="blank-inner">out, in a new tab</b></a>
+	<a id="mail" href="mailto:someone@example.com">mail</a>
+	<a id="phone" href="tel:+15550100">phone</a>
+	<a id="cancelled-link" href="https://example.com/kept" onclick={(event) => event.preventDefault()}>cancelled</a>
+	<a id="inside" href="/elsewhere">inside</a>
+	<a id="inside-blank" href="/elsewhere" target="_blank">inside, in a new tab</a>
+	<a id="script" href="javascript:void(0)">a script</a>
+	<a id="saved" href="https://example.com/file.zip" download>a download</a>
+</p>

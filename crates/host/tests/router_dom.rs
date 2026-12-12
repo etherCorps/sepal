@@ -361,3 +361,39 @@ fn request_submit_and_reset_from_a_script() {
         "name=x&remember=on&intent=send by send to /forms?/save"
     );
 }
+
+/// A link out of the app, as on the page sv creates: SvelteKit's click
+/// listener leaves another origin to the browser, and here that is a
+/// request to the host to open it (refused: this app has no
+/// `permissions.open`, so nothing opens). The page stays where it is, and
+/// the router goes on working; a link inside the app asks for nothing.
+#[test]
+fn a_link_out_of_the_app_is_handed_to_the_system() {
+    let mut doc = load();
+    eval(
+        &doc,
+        "globalThis.warned = []; console.warn = (...said) => void warned.push(said.join(' '));
+         globalThis.opened = [];
+         const call = __sb_host.call;
+         __sb_host.call = (id, name, args) => {
+             if (name === 'open.open') opened.push(JSON.parse(args).target);
+             return call(id, name, args);
+         };
+         ''",
+    );
+
+    click(&mut doc, "#nav-out");
+    assert_eq!(eval(&doc, "opened.join()"), "https://svelte.dev/docs/kit");
+    assert_eq!(
+        eval(&doc, "warned.join('\\n')"),
+        "sepal: a click on the link to https://svelte.dev/docs/kit did nothing: opening things in other apps is not allowed: add it to `permissions.open` in sepal.config"
+    );
+    assert_eq!(text(&doc, "#location"), "/");
+    use_the_page(&mut doc, "A");
+
+    click(&mut doc, "#nav-b");
+    doc.wait(0.5);
+    assert_eq!(text(&doc, "#location"), "/b");
+    assert_eq!(text(&doc, "#title"), "Page B");
+    assert_eq!(eval(&doc, "opened.length + ''"), "1");
+}

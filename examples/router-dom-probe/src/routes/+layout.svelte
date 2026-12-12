@@ -11,6 +11,8 @@
 		<a id="nav-a" href="/">A</a>
 		<a id="nav-b" href="/b">B</a>
 		<a id="nav-forms" href="/forms">Forms</a>
+		<!-- Out of the app: not the router's. This app may not open links, so the test's click opens nothing. -->
+		<a id="nav-out" href="https://svelte.dev/docs/kit">Docs</a>
 		<span id="location">{page.url.pathname}{page.url.search}</span>
 	</nav>
 	<main class="p-6">{@render children()}</main>

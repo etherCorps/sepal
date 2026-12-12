@@ -10,10 +10,16 @@
 // The DOM layer puts the DOM's names on these (`form.requestSubmit()`,
 // `button.form`, `form.elements`). Without it an app has the two events and
 // `FormData`.
+//
+// And links, the other thing a click does once its listeners have run: one
+// that leads out of the app is handed to the system (`follow`).
 
 import { File, FormData as Entries } from 'formdata-node';
 import { abort_error } from './abort.js';
+import { host_call } from './host-call.js';
+import { lru } from './lru.js';
 import { BlitzEvent, BlitzNode, add_listener, deliver, host_hooks, html, restore, text_of } from './renderer.js';
+import { URL } from './url.js';
 
 /** @param {BlitzNode} node @param {string} name */
 const attr = (node, name) => node.attrs?.get(name) ?? null;
@@ -259,9 +265,58 @@ function implicit(field) {
 	}
 }
 
+/** Where an app is, when nothing says (no DOM layer, so no `location`). */
+const APP = 'http://app.localhost/';
+
+/** The links a click on which has been said to do nothing: once each. @type {ReturnType<typeof lru<string, true>>} */
+const said = lru('links that did nothing', 64);
+
+/**
+ * Follow the link that was clicked, if it leads out of the app: a web or
+ * mail address goes to the system's default app for it, which is `open()`
+ * in sepal/shell and needs its permission, `permissions.open`. The page
+ * stays as it is. A click that does nothing says so once per address, a
+ * refusal included: nobody awaits this call.
+ *
+ * An address in the app is not followed here. SvelteKit's router has
+ * cancelled that click and navigated; without a router there is nowhere
+ * to go. `target` asks for a new window or tab, and an app has one
+ * window: out of the app it changes nothing, inside it nothing happens.
+ * @param {BlitzNode} target what was clicked: the link, or something in it
+ * @returns {boolean} whether there was a link
+ */
+function follow(target) {
+	/** @type {BlitzNode | null} */
+	let link = target;
+	while (link !== null && !(/^(a|area)$/i.test(link.tag ?? '') && has(link, 'href'))) link = link.parent;
+	if (link === null) return false;
+	const here = /** @type {any} */ (globalThis).location?.href ?? APP;
+	const url = URL.parse(attr(link, 'href') ?? '', here);
+	// Not an address, a script (which runs nowhere here), or a file to save.
+	if (url === null || url.protocol === 'javascript:' || has(link, 'download')) return true;
+	/** @param {string} why */
+	const nothing = (why) => {
+		if (said.get(url.href)) return;
+		said.set(url.href, true);
+		warn(`a click on the link to ${url.href} did nothing: ${why}`);
+	};
+	if (url.origin === new URL(here).origin) {
+		const window = attr(link, 'target') ?? '';
+		if (window !== '' && !/^_(self|parent|top)$/i.test(window)) nothing(`target="${window}" asks for another window, and an app has one`);
+		return true;
+	}
+	host_call('open.open', { target: url.href }).catch((error) => nothing(error.message));
+	return true;
+}
+
 // What a click or a key does once the page's listeners have run and none
 // cancelled it.
 host_hooks.acted = (target, event) => {
+	// Blitz sends no `click` for the middle button (a browser sends
+	// `auxclick`), and on a link it is one: there is no tab to open it in.
+	// Whatever keys are held, the same: Cmd+click has no tab either.
+	// ponytail: the release alone, wherever the press was.
+	if ((event.type === 'click' || (event.type === 'pointerup' && event.button === 1)) && follow(target)) return;
 	if (event.type === 'click') {
 		// What was clicked may be inside the button: its label, an icon.
 		/** @type {BlitzNode | null} */
@@ -280,10 +335,11 @@ host_hooks.acted = (target, event) => {
 	}
 };
 
-// The host sends only the events somebody listens for. These three are heard
+// The host sends only the events somebody listens for. These four are heard
 // whether or not the app listens: `input` is what keeps a control's `value`
-// and `checked` true, and a click or Enter may submit.
-for (const type of ['input', 'click', 'keydown']) add_listener({ listeners: null }, type, () => {});
+// and `checked` true, a click or Enter may submit, and a click or the
+// middle button's release (`pointerup`) may be on a link.
+for (const type of ['input', 'click', 'keydown', 'pointerup']) add_listener({ listeners: null }, type, () => {});
 
 /** `FormData`, which can also be made from a form: `new FormData(form, submitter)`. */
 class FormData extends Entries {

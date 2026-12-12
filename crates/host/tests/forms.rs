@@ -250,3 +250,153 @@ fn what_is_not_done_is_said_once_per_form() {
     assert_eq!(text(&doc, "#submits"), "1");
     assert_eq!(warned(&doc).len(), 2);
 }
+
+/// What the page asked the host to open, and what it was told when a click
+/// did nothing. The app has no `permissions.open`, so every call is refused
+/// and nothing opens on the machine that runs this.
+fn watch_links(doc: &SvelteDocument) {
+    doc.js()
+        .eval_string(
+            "globalThis.warned = []; console.warn = (...said) => void warned.push(said.join(' '));
+             globalThis.opened = [];
+             const call = __sb_host.call;
+             __sb_host.call = (id, name, args) => {
+                 if (name === 'open.open') opened.push(JSON.parse(args).target);
+                 return call(id, name, args);
+             };
+             ''",
+        )
+        .unwrap();
+}
+
+fn list(doc: &SvelteDocument, name: &str) -> Vec<String> {
+    serde_json::from_str(
+        &doc.js()
+            .eval_string(&format!("JSON.stringify({name})"))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+const REFUSED: &str =
+    "opening things in other apps is not allowed: add it to `permissions.open` in sepal.config";
+
+/// A click on a link out of the app asks the host to open it, with the
+/// permission `open()` needs. Refused, it says so, once per address.
+#[test]
+fn a_click_on_a_link_out_of_the_app_asks_to_open_it() {
+    let mut doc = load();
+    doc.layout(900, 1200);
+    watch_links(&doc);
+
+    click(&mut doc, "#out");
+    assert_eq!(list(&doc, "opened"), ["https://example.com/docs"]);
+    assert_eq!(
+        list(&doc, "warned"),
+        [format!(
+            "sepal: a click on the link to https://example.com/docs did nothing: {REFUSED}"
+        )]
+    );
+    // Asked again, said once.
+    click(&mut doc, "#out");
+    assert_eq!(list(&doc, "opened").len(), 2);
+    assert_eq!(list(&doc, "warned").len(), 1);
+
+    // On something inside the link, with `target`: there is no other window.
+    click(&mut doc, "#blank-inner");
+    // Mail, the same way; another scheme is the host's to refuse.
+    click(&mut doc, "#mail");
+    click(&mut doc, "#phone");
+    assert_eq!(
+        list(&doc, "opened")[2..],
+        [
+            "https://example.com/blank",
+            "mailto:someone@example.com",
+            "tel:+15550100"
+        ]
+    );
+    let said = list(&doc, "warned");
+    assert_eq!(said.len(), 4, "{said:?}");
+    assert!(said[1].contains("https://example.com/blank") && said[1].ends_with(REFUSED));
+    assert!(said[2].contains("mailto:someone@example.com") && said[2].ends_with(REFUSED));
+    assert!(said[3].contains("tel:+15550100"), "{said:?}");
+}
+
+/// Enter on a link that has the focus, a click with a key held and the
+/// middle button do what a click does: there is no tab to open a link in.
+#[test]
+fn enter_a_held_key_and_the_middle_button_follow_a_link_too() {
+    let mut doc = load();
+    doc.layout(900, 1200);
+    watch_links(&doc);
+
+    // Tab to the link, as a keyboard user gets there.
+    let keyed = doc.query("#keyed").unwrap();
+    for _ in 0..60 {
+        if doc.base().get_focussed_node_id() == Some(keyed) {
+            break;
+        }
+        press(&mut doc, "Tab");
+    }
+    assert_eq!(
+        doc.base().get_focussed_node_id(),
+        Some(keyed),
+        "Tab never reached the link"
+    );
+    assert!(list(&doc, "opened").is_empty());
+    press(&mut doc, "Enter");
+    assert_eq!(list(&doc, "opened"), ["https://example.com/keyed"]);
+    // Space is not Enter: on a link it scrolls, in a browser.
+    press(&mut doc, " ");
+    assert_eq!(list(&doc, "opened").len(), 1);
+
+    let held = doc.query("#held").unwrap();
+    doc.click_with(held, keyboard_types::Modifiers::META);
+    doc.settle();
+    doc.resolve();
+    let middle = doc.query("#middle").unwrap();
+    doc.middle_click(middle);
+    doc.settle();
+    doc.resolve();
+    assert_eq!(
+        list(&doc, "opened")[1..],
+        ["https://example.com/held", "https://example.com/middle"]
+    );
+    assert_eq!(list(&doc, "warned").len(), 3);
+
+    // The middle button on a button is nothing.
+    let submits = text(&doc, "#submits");
+    doc.middle_click(doc.query("#save").unwrap());
+    doc.settle();
+    assert_eq!(text(&doc, "#submits"), submits);
+}
+
+/// What a click on a link does not do: a cancelled one, one inside the
+/// app, a script, a download.
+#[test]
+fn a_link_that_is_cancelled_or_leads_nowhere_out_opens_nothing() {
+    let mut doc = load();
+    doc.layout(900, 1200);
+    watch_links(&doc);
+
+    for link in ["#cancelled-link", "#inside", "#script", "#saved"] {
+        click(&mut doc, link);
+    }
+    assert!(list(&doc, "opened").is_empty());
+    assert!(
+        list(&doc, "warned").is_empty(),
+        "{:?}",
+        list(&doc, "warned")
+    );
+
+    // Inside the app in a new window: there is none, and that is said.
+    click(&mut doc, "#inside-blank");
+    click(&mut doc, "#inside-blank");
+    assert!(list(&doc, "opened").is_empty());
+    assert_eq!(
+        list(&doc, "warned"),
+        [
+            r#"sepal: a click on the link to http://app.localhost/elsewhere did nothing: target="_blank" asks for another window, and an app has one"#
+        ]
+    );
+}

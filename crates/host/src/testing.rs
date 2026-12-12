@@ -116,6 +116,27 @@ impl SvelteDocument {
         self.resolve();
     }
 
+    /// Press and release the middle mouse button on the centre of a node.
+    /// Blitz sends `pointerdown` and `pointerup`, and no `click`.
+    pub fn middle_click(&mut self, node: NodeId) {
+        let (x, y, width, height) = self.rect(node).expect("node has no layout");
+        let scroll = self.page_scroll();
+        let at = |buttons| BlitzPointerEvent {
+            button: MouseEventButton::Auxiliary,
+            ..pointer(
+                (x + width / 2.0) as f32,
+                (y + height / 2.0) as f32,
+                scroll,
+                buttons,
+                Modifiers::empty(),
+            )
+        };
+        self.handle_ui_event(UiEvent::PointerMove(at(MouseEventButtons::None)));
+        self.handle_ui_event(UiEvent::PointerDown(at(MouseEventButtons::Auxiliary)));
+        self.handle_ui_event(UiEvent::PointerUp(at(MouseEventButtons::None)));
+        self.resolve();
+    }
+
     /// Press the primary mouse button at `from`, move to `to` with it held,
     /// and release it there.
     pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
