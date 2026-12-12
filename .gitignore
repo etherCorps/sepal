@@ -24,3 +24,5 @@ examples/native/delay/Cargo.lock
 plugins/watch/Cargo.lock
 # the host's lock, copied in while the package is packed (`prepack`): what `native init` starts an app on
 packages/sepal/vite/Cargo.lock
+# the add-on out of sepal (sv.js, addons.js, what it reads of the manifest), copied in while create-sepal is packed (`prepack`)
+packages/create/sepal/

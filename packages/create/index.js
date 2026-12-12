@@ -2,9 +2,11 @@
 // Start a Sepal project: `pnpm create sepal my-app`.
 // The project is the one sv, Svelte's CLI, creates (its minimal template,
 // in TypeScript), made a Sepal app by Sepal's add-on for sv: the same
-// add-on `npx sv add sepal` runs on a project that exists. Both come from
-// this package's dependencies, sv at one exact version and the add-on out
-// of this release's sepal, so nothing is downloaded here and they fit.
+// add-on `npx sv add sepal` runs on a project that exists. sv is this
+// package's dependency, at one exact version. The add-on is this release's
+// sepal's own file, copied into this package when it is packed (./sepal,
+// `prepack`): depending on sepal for it brought the host and Vite's
+// toolchain, 64 MB, before there was a project to install them into.
 //
 // `pnpm create sepal --plugin my-plugin` starts a plugin instead, from
 // ./plugin: a Rust crate and its npm package in one folder.
@@ -91,7 +93,11 @@ if (plugin) {
 
 // sv's own functions, not its command: no prompts, and no sv to find.
 const { add, create, officialAddons } = await import('sv');
-const { default: sepal, NOT_YET, WORKS } = await import('sepal/sv');
+// The copy, in a packed create-sepal; a checkout has none, and the
+// workspace's sepal. The copy first: next to an installed create-sepal
+// there may be a sepal of another release.
+const copy = new URL('./sepal/vite/sv.js', import.meta.url);
+const { default: sepal, NOT_YET, WORKS } = /** @type {typeof import('sepal/sv')} */ (await import(existsSync(copy) ? copy.href : 'sepal/sv'));
 const official = /** @type {Record<string, any>} */ (officialAddons);
 for (const name of picked) {
 	if (!(name in official)) fail(`${name} is not one of sv's official add-ons (${WORKS.join(', ')}). Others are added to the project once it exists: sepal add <name>`);
@@ -112,5 +118,28 @@ const { status } = await add({
 for (const [id, result] of Object.entries(status)) {
 	if (result !== 'success') fail(`The add-on ${id} did not run on the project sv created:\n${result.join('\n')}`);
 }
+
+// sv's README is a web app's (`npm run dev -- --open`, deploying with an
+// adapter). Here only: on a project that exists, the README is its owner's.
+writeFileSync(
+	join(target, 'README.md'),
+	`# ${name}
+
+A [Sepal](${own.homepage}) app: SvelteKit pages in a native window, with no webview.
+
+\`\`\`sh
+${manager} install
+${manager} run dev      # opens the app, reloads on save
+${manager} run start    # build once and open it
+${manager} run build    # the app, in dist/
+${manager} run bundle   # the packaged app, in bundle/
+${manager} run check    # svelte-check
+\`\`\`
+
+Pages are files in \`src/routes\`. The app's name, id, window and
+permissions are in \`sepal.config.ts\`. \`npx sepal add <name>\` adds a native
+plugin or one of sv's add-ons.
+`
+);
 
 console.log(`Created ${directory}.\n\n  cd ${directory}\n  ${manager} install\n  ${manager} run dev\n`);

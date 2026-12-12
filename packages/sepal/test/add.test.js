@@ -147,7 +147,10 @@ export default defineConfig({
 	const create_package = JSON.parse(readFileSync(new URL('../../create/package.json', import.meta.url), 'utf8'));
 	assert.equal(create_package.dependencies.sv, SV, 'create-sepal creates with another sv than `sepal add` hands add-ons to');
 	assert.equal(create_package.dependencies['@sveltejs/sv-utils'], sepal_package.devDependencies['@sveltejs/sv-utils']);
-	assert.equal(create_package.dependencies.sepal, 'workspace:*', 'create-sepal does not take the add-on from this release’s sepal');
+	// The add-on is a copy inside the packed create-sepal (the template test
+	// compares it with sepal's): creating must not install sepal for it.
+	assert.equal(create_package.dependencies.sepal, undefined, 'create-sepal depends on sepal: the host and Vite are installed before there is a project');
+	assert.equal(create_package.devDependencies.sepal, 'workspace:*', 'in a checkout create-sepal does not take the add-on from this release’s sepal');
 
 	// One of ours, not installed yet: the package manager installs it.
 	const fresh = join(scratch, 'fresh');

@@ -19,18 +19,21 @@
   },
   "files": [
     "index.js",
-    "plugin"
+    "plugin",
+    "sepal"
   ],
   "scripts": {
-    "check": "tsc"
+    "check": "tsc",
+    "prepack": "node -e \"const fs=require('fs'),p=require('../sepal/package.json');for(const f of ['sv.js','addons.js'])fs.cpSync('../sepal/vite/'+f,'sepal/vite/'+f);fs.writeFileSync('sepal/package.json',JSON.stringify({type:'module',version:p.version,homepage:p.homepage,peerDependencies:p.peerDependencies},null,2)+'\\n')\"",
+    "postpack": "node -e \"require('fs').rmSync('sepal',{recursive:true})\""
   },
   "dependencies": {
     "@sveltejs/sv-utils": "1.2.0",
-    "sepal": "workspace:*",
     "sv": "1.9.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "sepal": "workspace:*",
     "typescript": "^6.0.3"
   }
 }
