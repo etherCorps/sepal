@@ -104,8 +104,9 @@ pnpm sepal add mdsvex                        # later: sv's add-ons, and Sepal's 
 - **What the add-on changes:**
   - the options `sveltekit()` is given go through `withSepal()`, the
     adapter's import points at `sepal/adapter`, and `sepal()` follows;
-  - `sepal` is added, with `sepal.config.ts`, `export const ssr = false`
-    in the root layout file, and `dist` and `bundle` in `.gitignore`;
+  - `sepal` is added, with `sepal.config.ts` (one permission in it,
+    `open: true`, so that links out of the app open), `export const ssr =
+    false` in the root layout file, and `dist` and `bundle` in `.gitignore`;
   - `dev`, `build`, `start` and `bundle` are Sepal's scripts.
 - **What it says after:** anything of the project's own it replaced, with
   the reason. That is a `dev` script, an adapter's options, and a
@@ -488,6 +489,28 @@ those lines, the build stops and says so. Tested with 3.4 and 3.5.2, which is wh
 the peer range stops before 3.6; CI builds the starter against the newest
 SvelteKit too (`kit-latest`, allowed to fail), and the range is raised by
 hand once that passes.
+
+### Links out of the app
+
+A click on a link to another origin (`<a href="https://svelte.dev/docs">`)
+or to a mail address opens it in the default browser or mail app, and the
+page stays as it is. It needs `permissions.open`, which `pnpm create sepal`
+and `npx sv add sepal` write into `sepal.config.ts`; an app without it
+opens nothing, and says so in the terminal once per address (under `dev`
+and `start` alike):
+
+```
+[js warn] sepal: a click on the link to https://svelte.dev/docs/kit did nothing: opening things in other apps is not allowed: add it to `permissions.open` in sepal.config
+```
+
+- Enter on a link that has the focus, a click with a key held (Cmd, Ctrl,
+  Shift) and the middle button do the same: there is no tab or second
+  window to open a link in. `target="_blank"` changes nothing either.
+- A click that a listener cancelled (`preventDefault()`) opens nothing.
+- Links inside the app are SvelteKit's. One with `target="_blank"` does
+  nothing, and says so.
+- `tel:`, `file:` and any other scheme are refused, as `open()` refuses
+  them. A `download` link and a `javascript:` one do nothing.
 
 ### Apps without routes
 
@@ -915,7 +938,9 @@ How the permissions work:
   symlinks cannot lead out of an allowed directory. A path is absolute, or
   relative to a named directory given as `{ dir }`.
 - **`open`** opens `http:`, `https:` and `mailto:` links, and files the app may
-  read. Every other kind of link is refused.
+  read. Every other kind of link is refused. It is also what a click on a
+  link out of the app needs (see "Links out of the app"), and the one
+  permission a new project starts with.
 - **`os`** is `true` for `info()`, or `{ env: [names] }` for `info()` and
   those environment variables. `true` opens none of them: they often hold
   tokens. The locale needs no key; it is `navigator.language`, as on the

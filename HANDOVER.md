@@ -7,6 +7,73 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## Links out of the app (13 Dec 2026, branch `outside-links`)
+
+Its own PR after #43, before 0.3.0 (Shivam, 13 Dec 2026). Until it, a click
+on a link to another origin did nothing and said nothing: SvelteKit leaves
+such a click to the browser, Sepal's JavaScript had no default for links,
+and Blitz's own ends in its dummy navigation provider. The page `sv
+create` writes has one (`svelte.dev/docs/kit`).
+
+**Decided:** gated by the existing `permissions.open`, no new key. The
+add-on writes `open: true` into the `sepal.config` it creates, with one
+comment line; a project whose config exists is not edited, and an app
+without the key opens nothing. Enter, a click with a key held and the
+middle button do what a click does.
+
+**Built:**
+
+- `follow` in `src/forms.js`, called from `host_hooks.acted` for a `click`
+  and for a `pointerup` of the middle button: the nearest `a` or `area`
+  with an `href`, resolved against `location.href` (or
+  `http://app.localhost/` without the DOM layer). Another origin, or
+  `mailto:`: `host_call('open.open', …)`, the call `open()` makes, so the
+  scheme check and the opener are the host's as they were. The app's own
+  origin: nothing, and a warning if `target` asks for another window.
+  `javascript:` and `download`: nothing. A refusal or a failure is a
+  `console.warn`, once per address (an `lru` of 64).
+- `pointerup` is the fourth event every app listens for (after `input`,
+  `click`, `keydown`): Blitz sends no `click` for the middle button. One
+  more entry into JavaScript per button release, not measured.
+- Enter on a focused link needed nothing: the host already makes it a
+  click (`activated_by` in `document.rs`). Now tested.
+- The add-on's config template (`vite/sv.js`): `open: true,` first in
+  `permissions`, with its comment.
+
+**Tests** (QuickJS and V8): `tests/forms.rs`, three tests on new links in
+`examples/forms` (no DOM layer): what is asked of the host and what is
+said, for a click, Enter after Tab, a click with Meta held, the middle
+button, `target="_blank"`, `mailto:`, `tel:`, a cancelled click, links
+inside the app, `javascript:`, `download`. `tests/router_dom.rs`: a link
+out of a SvelteKit app, and the router working after it.
+`doc.middle_click` is new in `testing.rs`. `sv.test.js`: the permission
+and its comment in both projects' config, and a config that took it out
+is left alone by a second run. The template test: the starter's manifest
+has `{"open":true}` and nothing else. **No test opens anything:** the
+fixtures have no `permissions.open`, so the host refuses, and the tests
+read the request and the refusal.
+
+**In a real window** (13 Dec 2026, macOS arm64, an app from `create-sepal`
+on this branch, dev's bundle with `--watch`, the click sent on stdin at
+the link's position): without the permission the terminal printed
+`[js warn] sepal: a click on the link to https://svelte.dev/docs/kit did
+nothing: opening things in other apps is not allowed: add it to
+`permissions.open` in sepal.config`; with it, nothing was printed, which means the
+system's `open` took the address and exited 0 (a failure is a warning
+too). **Not seen:** the browser itself. The screen was locked during the
+run. Shivam's look is still owed: create an app, click the link.
+
+**Under `start`:** the warning prints there as under `dev`. Every
+`console.warn` is the host's `eprintln!` (`[js warn]`), and `sepal run`
+starts the host with its stderr inherited. From the code; the real-window
+run above was dev's.
+
+**Known, left:** after a click on a link out, SvelteKit believes a page
+unload is coming (`is_navigating`), so the next navigation skips its
+`beforeNavigate` callbacks, once. A middle click is the release alone,
+wherever the press was. `data-sveltekit-reload` links inside the app
+still do nothing.
+
 ## The CLI on sv (from 12 Dec 2026, branch `sv-addon`)
 
 Tracker item `sk-sv-addon`: the `sepal` command builds on `sv`, Svelte's

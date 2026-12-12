@@ -458,10 +458,24 @@ at the size when a change adds crates or features.
   cancelled it (`host_hooks.acted`, called from `deliver`): a click on a
   submit or reset button, the host's or a script's, and Enter from the
   keyboard (a `BlitzEvent`; a script's `KeyboardEvent` submits nothing, as
-  in a browser). For that, and to keep `value` and `checked` true, three
-  event types are always listened for: `input`, `click` and `keydown`
-  enter JavaScript in every app, whether or not it listens. They are the
-  user's events, not a timer (invariant 7).
+  in a browser). For that, to keep `value` and `checked` true, and for
+  links (below), four event types are always listened for: `input`,
+  `click`, `keydown` and `pointerup` enter JavaScript in every app,
+  whether or not it listens. They are the user's events, not a timer
+  (invariant 7).
+- **A link out of the app is followed in JavaScript too** (`follow` in
+  `forms.js`, from the same `host_hooks.acted`): Blitz's own default for a
+  click on `<a href>` ends in the same dummy navigation provider. An
+  `http:`, `https:` or `mailto:` address on another origin becomes the
+  host call `open()` makes (`open.open`, `permissions.open`), and a
+  refusal is a `console.warn`, once per address, since nobody awaits it.
+  Enter on a focused link is a click already (`activated_by` in
+  `document.rs`). Blitz sends no `click` for the middle button, so its
+  `pointerup` (`button === 1`) is taken as one. Addresses on the app's
+  origin are never followed: SvelteKit's router cancelled that click.
+  **Tests click links only in apps without `permissions.open`** (the
+  forms example, the router probe), so the call is refused and nothing
+  opens on the machine that runs them; never grant it to a fixture.
 - **A checkbox's `input` event says `"true"` or `"false"` as its value**
   (Blitz's), and a radio button's always `"true"`. `dispatch` turns that
   into `checked`, and unticks the rest of a radio group as Blitz did:

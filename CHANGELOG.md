@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Links out of the app open
+
+- **A click on a link to another origin or a mail address opens it** in
+  the default browser or mail app. Until now it did nothing, without a
+  word: the link on the page `sv create` writes, for one. It needs
+  `permissions.open`, as `open()` does; without it nothing opens, and the
+  terminal says why, once per address. Enter on a focused link, a click
+  with a key held and the middle button do the same as a click.
+- **New projects have `open: true`** in `sepal.config.ts`: the add-on
+  writes it, with a comment saying what it allows. A project that has a
+  `sepal.config` already is not touched, and stays as it was: without the
+  key, links open nothing.
+
 ### The CLI is built on sv, and Sepal is an sv add-on
 
 - **`npx sv add sepal`** makes a SvelteKit 3 project a Sepal app: the
