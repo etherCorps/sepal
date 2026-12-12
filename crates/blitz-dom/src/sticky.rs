@@ -231,9 +231,12 @@ impl BaseDocument {
             inset(&insets.top, port_y.1),
             inset(&insets.bottom, port_y.1),
         );
+        // Not rounded: stuck to the edge of a box scrolled by a fraction of a
+        // pixel (a thumb's drag does that), a rounded offset left up to half
+        // a pixel of what scrolls showing above the box.
         Some(Point {
-            x: (to_x - x).round(),
-            y: (to_y - y).round(),
+            x: to_x - x,
+            y: to_y - y,
         })
     }
 

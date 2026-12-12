@@ -665,7 +665,7 @@ at the size when a change adds crates or features.
   presented on its own, when AppKit says the drag ended
   (`watch_live_resize`). `SEPAL_TRACE=1` prints where each redraw came from. See its `PATCH.md`. Same rules as below.
 - **`crates/blitz-dom` is a patched copy**, wired in with `[patch.crates-io]`.
-  It differs from crates.io 0.3.0-beta.4 in seventeen places, all marked
+  It differs from crates.io 0.3.0-beta.4 in nineteen places, all marked
   `sepal patch` (as are the changes in the other patched copies) and
   described in `crates/blitz-dom/PATCH.md`. Do not
   edit anything else there, and do not run `cargo fmt` on it.
@@ -905,10 +905,12 @@ at the size when a change adds crates or features.
   `sticky.rs`): the offset is added to a box's `final_layout.location` after
   every layout and on every scroll write, against the nearest box that clips
   its overflow or the viewport. Not table parts, inline boxes or
-  pseudo-elements; the change goes when Blitz merges its own. A box with a
-  `z-index` in a scroll box (sticky or not) is painted over that box's
-  scrollbar and takes presses on its thumb: Blitz paints and hit-tests it in
-  the enclosing stacking context (`compare/results/sticky.md`).
+  pseudo-elements; the change goes when Blitz merges its own. A scroll box
+  (`overflow: scroll` or `auto`) is a stacking context (change 18), so its
+  overlay scrollbar is drawn over a z-indexed box inside it, and a press on
+  the thumb is the scroll box's (change 19). Not as in CSS: nothing inside a
+  scroll box rises above what lies over the box from outside it, whatever
+  its `z-index`; overlays belong at the page level (`tests/sticky.rs`).
 
 ## Looking at a real window without eyes
 

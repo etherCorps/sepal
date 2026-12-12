@@ -1638,9 +1638,16 @@ each refresh is also printed to stderr.
   inside the nearest box that scrolls or clips, or the window when the page
   itself scrolls, and stays within its containing block; clicks and
   `getBoundingClientRect` follow it, and the scroll box's scrollbar is drawn
-  over it, unless it has a `z-index`: then, as any z-indexed box in a scroll
-  box, it covers the scrollbar's thumb and takes presses on it. Not for table parts (`<thead>`), inline elements or
+  over it. Not for table parts (`<thead>`), inline elements or
   pseudo-elements, and `scrollIntoView` does not allow for a stuck header.
+- A scroll box (`overflow: scroll` or `auto`) is a stacking context, which
+  in a browser it is not, so that its scrollbar is drawn over everything
+  inside it, a `z-index` included. So nothing inside a scroll box rises
+  above what lies over the box from outside it: a menu opened inside a
+  list, with any `z-index`, goes under a header from outside the list
+  that overlaps it. Put menus, popovers and dialogs at the page level, as
+  shadcn's Dialog, Select and Tooltip do through their portal; a
+  `position: fixed` one is not affected.
 - `backdrop-filter` is drawn in a window for a blur only (the first
   function of the list), by Sepal's renderer. A backdrop layer inside a group
   with an opacity below 1, a `filter` or a blend mode, or inside another

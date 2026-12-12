@@ -116,6 +116,18 @@ impl SvelteDocument {
         self.resolve();
     }
 
+    /// Press the primary mouse button at `from`, move to `to` with it held,
+    /// and release it there.
+    pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let scroll = self.page_scroll();
+        let at = |(x, y), buttons| pointer(x, y, scroll, buttons, Modifiers::empty());
+        self.handle_ui_event(UiEvent::PointerMove(at(from, MouseEventButtons::None)));
+        self.handle_ui_event(UiEvent::PointerDown(at(from, MouseEventButtons::Primary)));
+        self.handle_ui_event(UiEvent::PointerMove(at(to, MouseEventButtons::Primary)));
+        self.handle_ui_event(UiEvent::PointerUp(at(to, MouseEventButtons::None)));
+        self.resolve();
+    }
+
     /// How far the page itself is scrolled.
     fn page_scroll(&self) -> (f32, f32) {
         let scroll = self.base().viewport_scroll();

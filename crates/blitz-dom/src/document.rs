@@ -1888,6 +1888,19 @@ impl BaseDocument {
         }
         self.hovered_scrollbar = hovered_scrollbar;
 
+        // sepal patch: over a thumb that shows, the pointer is over the
+        // thumb's scroll box, as in Chromium: its events, hover and cursor
+        // are the scroll box's, and the box under the thumb hears nothing
+        // (upstream sent it the `pointerdown` that starts the thumb's drag).
+        let hit = match hovered_scrollbar {
+            Some(scrollbar) => Some(HitResult {
+                node_id: scrollbar.node_id,
+                x,
+                y,
+                is_text: false,
+            }),
+            None => hit,
+        };
         // Store both the precise layout node that was hit (transient: used for
         // cursor/style queries) and its canonical DOM target (persistent: must
         // not reference layout-generated nodes, whose ids die on box-tree

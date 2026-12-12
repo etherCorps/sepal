@@ -18,22 +18,29 @@ content. blitz-dom change 17 (`sticky.rs`) adds the offset to
 `final_layout.location` after every layout and on every scroll write,
 against the nearest box that clips its overflow or the viewport; paint and
 hit testing follow unpatched, client rectangles through
-`physical_unrounded_geometry`. `tests/sticky.rs` has six tests; the test
+`physical_unrounded_geometry`. The test
 pointer now adds the page's scroll to page coordinates, as blitz-shell does.
 
 **Checked in a window on 11 Dec** (`compare/results/sticky.md`), the
 Tracker's frosted header as a sticky child of the list
 (`compare/harness/sticky-header.patch`, `compare/builds/make-sticky.sh`):
 it stays at the top and still blurs the rows under it, it draws exactly what
-the overlay drew, and scenario 9 is the overlay's within noise. **Open,
-Shivam's call:** with the header's `z-10` the list's scrollbar thumb is drawn
-under it and a press there goes to the header (scenario 25: the list
-scrolled in 0 of 5 runs). Blitz lifts a z-indexed box out of a scroll box
-that is not a stacking context and paints and hit-tests it after that box's
-scrollbar; any z-indexed box in a scroll box does the same. Without `z-10`
-(`st-sticky-z0`) the thumb is on top and drags the list. Either way the box
-under a thumb hears `pointerdown` before the drag starts (Blitz's driver;
-Chromium sends it to the scroll box). Not covered by the change: sticky table parts, inline boxes
+the overlay drew, and scenario 9 is the overlay's within noise. With the
+header's `z-10` the list's scrollbar thumb was drawn under it and a press
+there went to the header (scenario 25: the list scrolled in 0 of 5 runs):
+Blitz lifted a z-indexed box out of a scroll box into the enclosing
+stacking context, painted and hit-tested after the box's scrollbar.
+**Shivam's decision (12 Dec): every scroll box (`overflow: scroll` or
+`auto`) is a stacking context** (blitz-dom change 18), whether or not it
+overflows, and over a shown thumb the pointer is over its scroll box
+(change 19: the box under the thumb heard the drag's `pointerdown`). The
+cost, in README's Limitations: nothing inside a scroll box rises above what
+lies over it from outside; overlays belong at the page level.
+Change 17's offset is no longer rounded: after a thumb's drag (a fractional
+scroll) a stuck box sat up to half a pixel off the edge. `tests/sticky.rs`
+has nine tests. **Owed, on Shivam's "go":** scenario 25 and the window shots
+again with the new build.
+Not covered by the change: sticky table parts, inline boxes
 and pseudo-elements, `scrollIntoView` under a stuck header.
 
 ## backdrop-filter, drawn by composition (3 Dec 2026, branch `backdrop-filter`, PR #38)
@@ -1001,7 +1008,7 @@ always `crates/host`, so the patches always applied.
 
 With per-app builds, the top level is the app's `native/` crate. Without the
 patch lines, it compiles against the stock crates and quietly loses what each
-`PATCH.md` lists: the seventeen changes to `blitz-dom`, the thirteen to
+`PATCH.md` lists: the nineteen changes to `blitz-dom`, the thirteen to
 `anyrender_vello_hybrid` (the glyph atlas, damage tracking), the GPU
 memory fixes in `vello_gpu` (two) and `wgpu-hal` (three; without them the
 first blit costs about 80 MB of driver memory), and the Map and Set hash in

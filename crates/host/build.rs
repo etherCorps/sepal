@@ -17,7 +17,7 @@
 /// its build script in the same commit: a change added, dropped or edited,
 /// or all of them carried over to a new upstream version.
 const PATCHED: [(&str, &str, u32, Option<&str>); 5] = [
-    ("blitz-dom", "sepal-blitz-dom", 17, None),
+    ("blitz-dom", "sepal-blitz-dom", 18, None),
     ("rquickjs-sys", "sepal-rquickjs-sys", 3, None),
     (
         "anyrender_vello_hybrid",

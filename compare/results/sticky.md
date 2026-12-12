@@ -60,6 +60,12 @@ box under the pointer before the drag starts (blitz-dom
 In Chromium the event goes to the scroll box, so a child does not hear it.
 No `click` reaches the header either way.
 
+**Since, 12 Dec:** a scroll box is a stacking context (blitz-dom change 18),
+so the `z-10` header is painted and hit-tested inside the list, under its
+thumb, and over a shown thumb the pointer is over the list (change 19), so
+the header hears no `pointerdown`. `crates/host/tests/sticky.rs` checks
+both headless; scenario 25 has not been run again yet.
+
 ## Scenario 9: show all, then scroll top to bottom
 
 3 runs after a warm-up each, interleaved. "Frame" is the trace's
