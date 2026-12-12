@@ -76,7 +76,7 @@ pnpm dev               # the same, reloading on every save
 ## Start a project
 
 ```sh
-pnpm create sepal my-app   # TypeScript, Tailwind, file-based routes, icon, manifest, static/
+pnpm create sepal my-app   # a SvelteKit app in TypeScript: file-based routes, manifest, static/
 cd my-app
 pnpm install
 pnpm dev                   # opens the app, reloads on save
@@ -87,6 +87,49 @@ pnpm check                 # svelte-check
 
 The starter is a SvelteKit app: pages are files in `src/routes`, and
 SvelteKit's router runs them as a single-page app. See "Routing".
+
+### sv, and its add-ons
+
+The project is the one [sv](https://svelte.dev/docs/cli/overview), Svelte's
+CLI, creates (its minimal template, in TypeScript), made a Sepal app by
+Sepal's add-on for sv. A SvelteKit 3 project you already have becomes one
+the same way:
+
+```sh
+npx sv add sepal                             # in the project
+pnpm create sepal my-app --add tailwindcss   # a new one, with sv's add-ons
+pnpm sepal add mdsvex                        # later: sv's add-ons, and Sepal's plugins
+```
+
+- **What the add-on changes:**
+  - the options `sveltekit()` is given go through `withSepal()`, the
+    adapter's import points at `sepal/adapter`, and `sepal()` follows;
+  - `sepal` is added, with `sepal.config.ts`, `export const ssr = false`
+    in the root layout file, and `dist` and `bundle` in `.gitignore`;
+  - `dev`, `build`, `start` and `bundle` are Sepal's scripts.
+- **What it says after:** anything of the project's own it replaced, with
+  the reason. That is a `dev` script, an adapter's options, and a
+  SvelteKit or Svelte range that lets in versions sepal is not tested
+  with, which becomes one inside sepal's peer range.
+- **What it refuses, leaving the project as it was:** SvelteKit 2, options
+  in a `svelte.config.js`, and options that are not an object written
+  inside `sveltekit( … )`.
+- **sv's official add-ons that work in an app:** tailwindcss, mdsvex,
+  enhanced-img, prettier, eslint, vitest (its unit tests; its component
+  tests need a browser) and ai-tools. Not yet: playwright and storybook
+  (they need a browser), better-auth and drizzle (server code), paraglide
+  (it needs `Intl`), sveltekit-adapter (an app's is `sepal/adapter`).
+  `sepal add` and `create sepal --add` refuse those, and say when one has
+  not been tried (devtools, experimental).
+- **Add them with `sepal add`, not `npx sv add`.** sv's add-ons that edit
+  SvelteKit's options (experimental, and others' may) replace what
+  `sveltekit()` is given when it is not a plain object, which takes
+  `withSepal()` and your options inside it out of `vite.config.ts`. `sepal
+  add` takes `withSepal()` off for sv and puts it back after. If it is
+  gone, the build stops and says so.
+- **Which sv:** `create sepal` and `sepal add` use one exact version, the
+  one sepal is tested with (1.9.0). `npx sv add sepal` runs on the sv you
+  have.
 
 The packages are on npm as `0.1.0-alpha.1`, an alpha: expect rough edges and
 changes between versions. Prebuilt hosts exist for macOS (arm64, x64) and
@@ -1189,8 +1232,8 @@ pnpm create sepal --plugin my-plugin   # start one of your own
   create sepal --plugin`.
 - **`sepal add <name>`:** `watch` is Sepal's own (`sepal-watch`); short names
   come from that fixed list only. Any other plugin is added by its package
-  name; anything that is not a plugin goes to `sv add`, so sv's add-ons
-  work as they do on any SvelteKit app. For a plugin, `sepal add`:
+  name; anything that is not a plugin goes to `sv add` (see "sv, and its
+  add-ons"). For a plugin, `sepal add`:
   1. installs the package;
   2. writes `native/` if there is none;
   3. adds the crate to `native/Cargo.toml`;

@@ -103,16 +103,38 @@ it as npm and pnpm both place it). A real `npx sv add sepal` needs sepal
 on npm: run it against the next published pre-release, on a fresh `sv
 create` and on an existing project, with npm and with pnpm.
 
-**Left:** `create-sepal` on sv (`create()` minimal and TypeScript, then
-`add()` with the add-ons picked and Sepal's, imported from `sepal`), with
-the download at create time measured (sepal brings calyx's platform
-binary; if it is bad, report the number and propose copying the add-on
-file into `create-sepal` at `prepack`, with a test that the two are the
-same; do not fix it in this job); then the template goes. `sepal add`'s
-refusals for the add-ons that cannot work yet. The compatibility list,
-verified one by one: tailwindcss, eslint, prettier, vitest, mdsvex, then
-enhanced-img, devtools, ai-tools, experimental. README, CHANGELOG,
-CLAUDE.md.
+6. **`create-sepal` on sv.** `create()` (minimal, TypeScript), then
+   `add()` with the add-ons given to `--add` and Sepal's, imported from
+   `sepal/sv`. `packages/create/template/` is gone. Its `static/logo.svg`
+   did not feed the app icon (`static/icon.png` does, else sepal's).
+   **What create installs first, measured:** 46 packages, 64 MB on disk on
+   darwin-arm64 with a warm store: the host 19 MB, Vite's toolchain 29 MB
+   (rolldown's and lightningcss's binaries, which sepal's peers bring when
+   peers are installed automatically, pnpm's default), svelte 4 MB, sv and
+   sv-utils 3 MB. The project's own install takes all but sv from the
+   store. **Not fixed here, proposed:** copy `vite/sv.js` and
+   `vite/addons.js` into `create-sepal` at `prepack`, with a test that the
+   copies are the same files, so `create-sepal` depends on sv alone (3 MB).
+7. **The compatibility list** (`vite/addons.js`): `WORKS`, `NOT_YET` with
+   the reasons, `TRIED_WITH`. `create-sepal --add` and `sepal add` read it.
+   The run is by hand: `SEPAL_ADDONS=<names> pnpm run test:template`
+   creates a project per add-on, checks, builds and renders it
+   (`SEPAL_KEEP=<dir>` keeps the screenshots). On sv 1.9.0, 12 Dec 2026,
+   all nine tried passed that. Listed, each used once for what it is for:
+   tailwindcss, mdsvex, enhanced-img, prettier, eslint, vitest (unit tests
+   only), ai-tools. Left out: devtools and experimental, which were not
+   used for anything in an app. `sv.test.js` fails when the pin leaves
+   `TRIED_WITH`.
+
+**Not done, known:**
+
+- sv's README.md in a new project still talks about `npm run dev --
+  --open` and deploying: it is sv's file, and the add-on leaves it.
+- `create-sepal --add` gives each add-on its defaults. sv's
+  `name=option:value` is only understood by `sepal add`, which hands it
+  to sv.
+- With eslint and vitest together, `lint` finds one error in the test
+  file sv's vitest add-on writes (`no-floating-promises`). It is sv's.
 
 ## position: sticky, in Sepal's blitz-dom (8 Dec 2026)
 
