@@ -44,8 +44,7 @@ for places without SVG. The colour is `#111714`, or white on dark. Use the
 files as they are: do not redraw, recolour or re-export them.
 `packages/sepal/vite/icon.png` is a byte copy of `sepal-app-icon-1024.png`
 (the icon for apps without one; `test/icon.test.js` checks the copy), and
-the starter's and `examples/sveltekit`'s `static/logo.svg` are copies of
-the mark.
+`examples/sveltekit`'s `static/logo.svg` is a copy of the mark.
 
 ## Commands
 
@@ -126,16 +125,25 @@ at the size when a change adds crates or features.
   interface plugins add their keys to through `sepal/permissions`: an alias
   emitted from JSDoc cannot be augmented), `head.js` and `bindings.js` (preprocessors for
   what Svelte refuses), `sveltekit.js` (`sepalKit()`, a stub that throws the
-  new setup; goes a release after 0.2.0-alpha.0). All of it runs in Node.
+  new setup; goes a release after 0.2.0-alpha.0), `sv.js` (`sepal/sv`:
+  Sepal's add-on for sv, Svelte's CLI, which `npx sv add sepal` and
+  `create-sepal` run; sv loads it with nothing of sepal's installed, so it
+  imports `sv`, `@sveltejs/sv-utils` and Node's modules only, which
+  `test/sv.test.js` checks). All of it runs in Node.
   `icon.png` is the Sepal icon for apps without one. Pages in `src/routes`
   are always a SvelteKit app: Sepal has no router of its own.
 - `packages/sepal/cli.js` — the `sepal` command. `packages/create/` —
-  `create-sepal`: the starter (`template/`, a SvelteKit app), the plugin
+  `create-sepal`: the starter is the project sv creates (`create()`,
+  minimal and TypeScript) with Sepal's add-on applied (`add()`, the add-on
+  imported from `sepal/sv`): sv at one exact version and this release's
+  sepal are its dependencies, and there is no template of ours. The plugin
   template (`plugin/`, `--plugin`: a crate and its npm package, sepal from
   crates.io by a caret, with the patch lines and calyx's dev profiles, and
-  a `cargo test` on `App::invoke`) and the script that copies them. `pnpm
-  run test:template` creates, checks, builds and renders the starter, and
-  creates a plugin. The plugin's manifest is `Cargo.template.toml` here.
+  a `cargo test` on `App::invoke`) is copied by the same script. `pnpm
+  run test:template` installs the packed `create-sepal`, creates, checks,
+  builds and renders the starter, runs the add-on on a project that
+  exists (below), and creates a plugin. The plugin's manifest is
+  `Cargo.template.toml` here.
 - `plugins/watch/` — `sepal-watch`, the first plugin: the crate (notify
   pinned at 8.2.2: 9.0's FSEvents backend wakes twice a second while a watch
   is open) and its npm package (`watch()`), released together, by hand, at
@@ -554,6 +562,25 @@ at the size when a change adds crates or features.
   `tests/tracker/main.rs`), not `doc.wait`: under load the answer comes
   after the virtual time has passed. The same holds for anything else that
   waits on a host call.
+- **sv's add-ons replace what `sveltekit()` is given when it is not an
+  object written there** (sv-utils' `svelteConfig.edit`, sv 1.9.0): on
+  `sveltekit(withSepal({ … }))` that is `withSepal()` and the app's options
+  inside it, gone without a word (`sv add experimental` does it; so do
+  `sveltekit-adapter`, `drizzle` and any community add-on that uses the
+  helper). Three things stand against it. Sepal's own add-on runs after
+  the official ones of the same run. `sepal add` writes the config as
+  `sveltekit({ … })` for sv and puts `withSepal()` back after it, also when
+  sv fails, and restores its copy when it cannot (`forward` in
+  `vite/add.js`). And a config without `withSepal()` stops the build with
+  one message that says so (`kit_setup_problems`), which is what someone
+  gets who ran `npx sv add` directly.
+- **sv is pinned in two places and a range in a third.** `create-sepal`
+  depends on one exact sv, and `sepal add` runs `npx sv@<the same>` (`SV`
+  in `vite/add.js`; `add.test.js` keeps them and sepal's devDependency
+  equal). sepal's peer range on sv is a caret, because `npx sv add sepal`
+  runs on whatever sv someone has; the nightly job runs the add-on on the
+  newest (`SEPAL_SV`). Moving the pin means running the compatibility
+  list again (HANDOVER, "The CLI on sv").
 - **Server code stops a SvelteKit build** (`server_files` in
   `adapter.js`): `+page.server.*`, `+layout.server.*`, `+server.*`,
   `hooks.server.*`, `*.remote.*`, saying they are not supported yet. The

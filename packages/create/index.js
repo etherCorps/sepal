@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Start a Sepal project: `pnpm create sepal my-app`.
-// Copies the starter in ./template, a SvelteKit app with pages in
-// `src/routes`, and fills in the project's name.
+// The project is the one sv, Svelte's CLI, creates (its minimal template,
+// in TypeScript), made a Sepal app by Sepal's add-on for sv: the same
+// add-on `npx sv add sepal` runs on a project that exists. Both come from
+// this package's dependencies, sv at one exact version and the add-on out
+// of this release's sepal, so nothing is downloaded here and they fit.
 //
 // `pnpm create sepal --plugin my-plugin` starts a plugin instead, from
 // ./plugin: a Rust crate and its npm package in one folder.
 
-import { cpSync, existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -80,25 +83,14 @@ if (plugin) {
 	process.exit(0);
 }
 
-cpSync(join(package_root, 'template'), target, { recursive: true });
-// npm leaves `.gitignore` out of published packages, so it ships under another name.
-renameSync(join(target, 'gitignore'), join(target, '.gitignore'));
+// sv's own functions, not its command: no prompts, and no sv to find.
+const { add, create } = await import('sv');
+const { default: sepal } = await import('sepal/sv');
+const manager = /** @type {'npm' | 'pnpm' | 'yarn' | 'bun'} */ (['pnpm', 'yarn', 'bun'].find((name) => process.env.npm_config_user_agent?.startsWith(name)) ?? 'npm');
 
-const pkg_path = join(target, 'package.json');
-const pkg = JSON.parse(readFileSync(pkg_path, 'utf8'));
-pkg.name = slug;
-// The sepal package is released together with this one, under one version.
-for (const group of [pkg.dependencies, pkg.devDependencies]) {
-	for (const dependency of Object.keys(group)) {
-		if (dependency === 'sepal') group[dependency] = `^${own.version}`;
-	}
-}
-writeFileSync(pkg_path, JSON.stringify(pkg, null, '\t') + '\n');
+mkdirSync(target, { recursive: true });
+create({ cwd: target, name: slug, template: 'minimal', types: 'typescript' });
+const { status } = await add({ addons: { sepal }, cwd: target, options: { sepal: { name } }, packageManager: manager });
+if (status.sepal !== 'success') fail(`Sepal's add-on did not run on the project sv created:\n${status.sepal.join('\n')}`);
 
-const config_path = join(target, 'sepal.config.ts');
-const config = readFileSync(config_path, 'utf8')
-	.replace("'__NAME__'", JSON.stringify(name))
-	.replace("'__ID__'", JSON.stringify(`com.example.${slug}`));
-writeFileSync(config_path, config);
-
-console.log(`Created ${directory}.\n\n  cd ${directory}\n  pnpm install\n  pnpm dev\n`);
+console.log(`Created ${directory}.\n\n  cd ${directory}\n  ${manager} install\n  ${manager} run dev\n`);

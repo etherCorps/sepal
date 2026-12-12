@@ -1,11 +1,13 @@
-// The starter template, the way a user gets it: pack every package, run the
-// packed `create-sepal`, install from the tarballs, type-check and build.
+// The starter, the way a user gets it: pack every package, install the
+// packed `create-sepal` with what it depends on (sv, and sepal for its
+// add-on), run it, install the project from the tarballs, type-check and
+// build.
 //
 // When this platform's host binary has been built (`pnpm run build:host`), the
 // app is also rendered through the CLI with no `SEPAL_HOST`: the whole
 // path a user without Rust takes.
 //
-// Needs the npm registry, or a warm pnpm store, for the template's dependencies.
+// Needs the npm registry, or a warm pnpm store, for the project's dependencies.
 //
 // Then Sepal's add-on for sv, out of the packed sepal and loaded the way sv
 // loads a community add-on (`npx sv add sepal`): on the project `sv create`
@@ -18,7 +20,7 @@
 // sepal is developed with (the same job: the newest).
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,12 +71,13 @@ try {
 	}
 
 	/**
-	 * Install a project's dependencies. What is tested is this checkout, not
-	 * what is published: the overrides stand in for the registry. Its own
-	 * workspace file also keeps the project out of this repository's workspace.
-	 * @param {string} app
+	 * Install a project's dependencies, or add one to it. What is tested is
+	 * this checkout, not what is published: the overrides stand in for the
+	 * registry. Its own workspace file also keeps the project out of this
+	 * repository's workspace.
+	 * @param {string} app @param {string} [adding] a package to add
 	 */
-	const install = (app) => {
+	const install = (app, adding) => {
 		const overrides = Object.entries(tarballs)
 			.filter(([name]) => name !== 'create-sepal')
 			// `/` on Windows too: a backslash in a quoted YAML string starts an escape.
@@ -82,18 +85,36 @@ try {
 		// Outside sepal's peer range on purpose: this is how a new SvelteKit gets tried.
 		if (process.env.SEPAL_KIT) overrides.push(`  "@sveltejs/kit": "${process.env.SEPAL_KIT}"\n`);
 		writeFileSync(join(app, 'pnpm-workspace.yaml'), `packages: []\noverrides:\n${overrides.join('')}`);
-		run('pnpm', ['install', '--prefer-offline'], app);
+		run('pnpm', adding ? ['add', adding, '--prefer-offline'] : ['install', '--prefer-offline'], app);
 	};
 	const host_built = existsSync(join(packages, `calyx-${platform()}`, 'bin'));
 
-	// Run the create script out of its tarball, so a file missing from the package shows up here.
+	// The create script out of its tarball, so a file missing from the package shows up here.
 	const create = join(scratch, 'create');
 	mkdirSync(create);
 	run('tar', ['-xzf', tarballs['create-sepal'], '-C', create], scratch);
 	{
+		// What `pnpm create sepal` does first: install create-sepal, with sv
+		// and this release's sepal, which brings the host.
+		const creator = join(scratch, 'creator');
+		mkdirSync(creator);
+		writeFileSync(join(creator, 'package.json'), '{ "private": true }\n');
+		const started = Date.now();
+		install(creator, `create-sepal@file:${tarballs['create-sepal'].replaceAll('\\', '/')}`);
+		const seconds = (Date.now() - started) / 1000;
+		// Each package once: pnpm's folder of them, without the links between them.
+		/** @param {string} dir @returns {number} */
+		const bytes = (dir) =>
+			readdirSync(dir, { withFileTypes: true }).reduce((sum, entry) => sum + (entry.isDirectory() ? bytes(join(dir, entry.name)) : entry.isFile() ? statSync(join(dir, entry.name)).size : 0), 0);
+		const packages_installed = readdirSync(join(creator, 'node_modules/.pnpm')).filter((entry) => entry.includes('@'));
+		console.log(
+			`template: create-sepal and what it depends on: ${packages_installed.length} packages, ${(bytes(join(creator, 'node_modules/.pnpm')) / 1e6).toFixed(0)} MB on disk, installed in ${seconds.toFixed(1)} s with a warm store`
+		);
+
 		const app = join(scratch, 'My App');
-		run('node', [join(create, 'package/index.js'), app], scratch);
-		assert(existsSync(join(app, '.gitignore')), '.gitignore was not restored');
+		const said = run('node', [join(creator, 'node_modules/create-sepal/index.js'), app], scratch);
+		assert(said.includes('Created ') && said.includes('install'), `create-sepal said:\n${said}`);
+		assert(existsSync(join(app, '.gitignore')), 'the project has no .gitignore');
 
 		const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'));
 		assert(pkg.name === 'my-app', `package name is ${pkg.name}`);
@@ -119,7 +140,7 @@ try {
 		run('pnpm', ['run', 'check'], app);
 		run('pnpm', ['run', 'build'], app);
 		const manifest = JSON.parse(readFileSync(join(app, 'dist/app.json'), 'utf8'));
-		assert(manifest.name === 'My App' && manifest.id === 'com.example.my-app', 'manifest not written from the template');
+		assert(manifest.name === 'My App' && manifest.id === 'com.example.my-app', 'manifest not written from the project’s name');
 		// A web build: SvelteKit's shell, its chunks and the version file, as SvelteKit writes them.
 		const dist = join(app, 'dist');
 		const page = readFileSync(join(dist, 'index.html'), 'utf8');
@@ -132,10 +153,9 @@ try {
 		// The starter has no icon of its own, so the packed package has to supply one.
 		const sepal_icon = readFileSync(join(packages, 'sepal/vite/icon.png'));
 		assert(readFileSync(join(app, 'dist/icon.png')).equals(sepal_icon), 'the build does not have the Sepal icon');
-		assert(existsSync(join(app, 'dist/logo.svg')), 'static/ was not copied into the build');
-		// The template is file-routed: the About page only exists in the build if src/routes was read.
-		assert(all('.js').includes('back home'), 'routes were not built');
-		assert(all('.css').includes('.bg-indigo-600'), 'Tailwind classes are missing from the stylesheets');
+		assert(existsSync(join(app, 'dist/robots.txt')), 'static/ was not copied into the build');
+		// sv's page is in the build only if src/routes was read.
+		assert(all('.js').includes('Welcome to SvelteKit'), 'routes were not built');
 
 		if (host_built) {
 			const shot = join(scratch, 'template.png');
