@@ -61,14 +61,24 @@ assert.throws(() => withSepal({ adapter: adapter(), version: { pollInterval: 60_
 	assert.ok(!code.includes('bind:value') && !code.includes('<svelte:head'), code);
 }
 
-// Without withSepal(), sepal() and the adapter say what is missing, naming it.
+// With part of what withSepal() adds missing, sepal() and the adapter say which part, naming it.
 {
-	const missing = kit_setup_problems({ adapter: adapter() });
-	assert.equal(missing.length, 3);
-	for (const [message, what] of [[missing[0], /customRenderer/], [missing[1], /pollInterval: 0/], [missing[2], /sepalPreprocess\(\)/]]) {
+	const missing = kit_setup_problems({ adapter: adapter(), version: { pollInterval: 0 } });
+	assert.equal(missing.length, 2);
+	for (const [message, what] of [[missing[0], /customRenderer/], [missing[1], /sepalPreprocess\(\)/]]) {
 		assert.match(message, /withSepal\(\) from sepal\/vite: `sveltekit\(withSepal\(\{ adapter: adapter\(\) \}\)\)`/);
 		assert.match(message, what);
 	}
+}
+// With all of it missing, withSepal() is: one message, which names it and
+// the adapter. It is what is left after an sv add-on has edited SvelteKit's
+// options (`sv add experimental` on sv 1.9.0 leaves exactly these).
+{
+	const wiped = kit_setup_problems({ compilerOptions: { experimental: { async: true } } });
+	assert.equal(wiped.length, 1);
+	assert.match(wiped[0], /do not go through withSepal\(\)[\s\S]*The adapter is gone too\.[\s\S]*`withSepal\(\{ adapter: adapter\(\), … \}\)`[\s\S]*`import adapter from 'sepal\/adapter'`[\s\S]*`sepal add` puts it back/);
+	assert.match(kit_setup_problems({ adapter: { name: '@sveltejs/adapter-static' } })[0], /The adapter is @sveltejs\/adapter-static, not sepal\/adapter\./);
+	assert.doesNotMatch(kit_setup_problems({ adapter: adapter() })[0], /The adapter is/);
 }
 console.log('withSepal: ok');
 

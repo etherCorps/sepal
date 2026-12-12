@@ -449,6 +449,17 @@ export function kit_setup_problems(config) {
 	if (![config.preprocess ?? []].flat().some((group) => group?.name === 'sepal')) {
 		found.push(`Sepal's rewrites of \`bind:\` and \`<svelte:head>\` are not among the preprocessors. ${fix} (by hand: \`sepalPreprocess()\` from sepal/vite, last in \`preprocess\`).`);
 	}
+	// All of it missing is withSepal() missing. It was never added, or
+	// something took it out: sv's add-ons that edit SvelteKit's options
+	// (`sv add experimental`) replace an argument of sveltekit() that is not
+	// an object written there, withSepal() and what was inside it, by a new
+	// object. One message for that, which says so.
+	if (found.length === 3) {
+		const adapter = config.adapter?.name === 'sepal' ? '' : ` The adapter is ${config.adapter?.name ? `${config.adapter.name}, not sepal/adapter` : 'gone too'}.`;
+		return [
+			`SvelteKit's options do not go through withSepal(): the Sepal renderer, no version polling and Sepal's rewrites are all missing.${adapter} In vite.config.ts, sveltekit() takes \`withSepal({ adapter: adapter(), … })\`, with \`import adapter from 'sepal/adapter'\` and \`import { sepal, withSepal } from 'sepal/vite'\`, around the options that are there now. If it was there before, an add-on that edits SvelteKit's options replaced it (\`npx sv add\` does; \`sepal add\` puts it back): the options that were inside are in the file's history.`
+		];
+	}
 	return found;
 }
 
