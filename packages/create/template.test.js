@@ -169,6 +169,8 @@ try {
 		run('pnpm', ['run', 'build'], app);
 		const manifest = JSON.parse(readFileSync(join(app, 'dist/app.json'), 'utf8'));
 		assert(manifest.name === 'My App' && manifest.id === 'com.example.my-app', 'manifest not written from the project’s name');
+		// The link on sv's page opens: a new app may hand links to the system, and nothing else.
+		assert(JSON.stringify(manifest.permissions) === '{"open":true}', `a new app's permissions: ${JSON.stringify(manifest.permissions)}`);
 		// A web build: SvelteKit's shell, its chunks and the version file, as SvelteKit writes them.
 		const dist = join(app, 'dist');
 		const page = readFileSync(join(dist, 'index.html'), 'utf8');

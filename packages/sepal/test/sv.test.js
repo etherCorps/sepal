@@ -98,6 +98,9 @@ try {
 		assert.match(pkg.scripts.check, /^svelte-kit sync && svelte-check/, 'the check script is sv’s own');
 
 		assert.match(read(dir, 'sepal.config.ts'), /name: "My App",[\s\S]*id: "com\.example\.fresh"/);
+		// The one permission a new app has, and what it is for: a link out of
+		// the app, sv's own page has one, opens instead of doing nothing.
+		assert.match(read(dir, 'sepal.config.ts'), /permissions: \{\n\t\t\/\/ A click on an http, https or mailto link opens it in the default browser or mail app\.\n\t\topen: true,\n/);
 		assert.match(read(dir, 'src/routes/+layout.ts'), /^export const ssr = false;$/m);
 		assert.ok(JSON.parse(read(dir, 'tsconfig.json')).include.includes('sepal.config.ts'));
 		assert.match(read(dir, '.gitignore'), /^dist\nbundle$/m);
@@ -105,6 +108,13 @@ try {
 		const first = snapshot(dir);
 		assert.equal((await apply(dir, 'My App')).refused, undefined);
 		assert.deepEqual(snapshot(dir), first, 'a second run changed the fresh project');
+
+		// An app that took `open` out stays without it: the config is its owner's.
+		const without = read(dir, 'sepal.config.ts').replace(/\t\t\/\/ A click[^\n]*\n\t\topen: true,\n/, '');
+		assert.doesNotMatch(without, /^\t\topen:/m);
+		writeFileSync(join(dir, 'sepal.config.ts'), without);
+		assert.equal((await apply(dir, 'My App')).refused, undefined);
+		assert.equal(read(dir, 'sepal.config.ts'), without, 'a second run gave the app a permission it had taken out');
 	}
 
 	// A project someone already had.
@@ -127,7 +137,7 @@ try {
 		// Already inside sepal's range: left as it was.
 		assert.equal(pkg.devDependencies.svelte, '^5.60.0');
 		assert.equal(pkg.scripts.dev, 'vite build --watch');
-		assert.match(read(dir, 'sepal.config.js'), /name: "@acme\/field-notes",[\s\S]*id: "com\.example\.field-notes"/);
+		assert.match(read(dir, 'sepal.config.js'), /name: "@acme\/field-notes",[\s\S]*id: "com\.example\.field-notes"[\s\S]*\n\t\topen: true,\n/);
 		// Their layout file, with what it had.
 		assert.equal(read(dir, 'src/routes/+layout.js'), 'export const prerender = true;\n\n// An app in a window has no server: every page is rendered here.\nexport const ssr = false;\n');
 		assert.match(read(dir, '.gitignore'), /^\/build\n\n# Sepal.*\ndist\nbundle\n$/m);

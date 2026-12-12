@@ -73,11 +73,12 @@ export default defineConfig({
 
 	// What the app may do outside its window. Everything is off until listed.
 	permissions: {
+		// A click on an http, https or mailto link opens it in the default browser or mail app.
+		open: true,
 		// http: ['https://api.example.com'],
 		// fs: ['data'],
 		// dialog: true,
 		// clipboard: true,
-		// open: true,
 		// window: true
 	}
 });
