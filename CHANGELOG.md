@@ -28,6 +28,33 @@
   mode or another backdrop layer, and nothing in screenshots. Sepal's copy
   of anyrender_vello_hybrid, change 14.
 
+### `position: sticky`
+
+- A sticky box now sticks: inside the nearest ancestor that scrolls or
+  clips its overflow, or the window when the page itself scrolls, as far as
+  its containing block reaches. It scrolled away with everything else
+  before (Blitz lays one out and applies no offset). What is drawn, what a
+  click hits and what `getBoundingClientRect` says all follow, and a scroll
+  box's scrollbar is drawn over its sticky children, so a header can be
+  `sticky top-0 z-10` inside its list instead of an overlay on top of it. Not
+  yet: sticky table parts (`<thead>`), inline elements and pseudo-elements,
+  and `scrollIntoView` does not allow for a stuck header. Sepal's copy of
+  blitz-dom, change 17, until Blitz has its own.
+
+### Scroll boxes and their scrollbars
+
+- A scroll box (`overflow: scroll` or `auto`) is a stacking context, so its
+  scrollbar is drawn over what has a `z-index` inside it, and a press on the
+  thumb drags it. Before, a `z-10` header or row covered the thumb, took the
+  press, and was drawn outside the list once scrolled out of it. Not as in a
+  browser: nothing inside a scroll box rises above what lies over the box
+  from outside it, whatever its `z-index`; put menus and popovers at the
+  page level (shadcn's Dialog, Select and Tooltip do). Sepal's copy of
+  blitz-dom, change 18.
+- Over a scrollbar's thumb the pointer is over its scroll box: the box under
+  the thumb no longer hears the `pointerdown` that starts a drag, and its
+  hover and cursor stop at the thumb. Change 19.
+
 ### Resizing a window by hand no longer flickers
 
 - While a window's edge or corner is dragged, each frame now reaches the

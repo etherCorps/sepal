@@ -1318,6 +1318,22 @@ impl Node {
             return true;
         }
 
+        // sepal patch: a scroll box is a stacking context, whether or not
+        // its content overflows it, so the stacking order does not change
+        // when the content grows. Its z-indexed descendants are then painted
+        // and hit-tested inside it, under its overlay scrollbar, which
+        // blitz-paint draws after the box's content. Lifted to the enclosing
+        // stacking context, as CSS has it, they covered the thumb and took
+        // presses on it. Not CSS: they no longer rise above what lies over
+        // the scroll box from outside it.
+        {
+            use style::values::computed::Overflow;
+            let scrolls = |overflow| matches!(overflow, Overflow::Scroll | Overflow::Auto);
+            if scrolls(box_style.overflow_x) || scrolls(box_style.overflow_y) {
+                return true;
+            }
+        }
+
         // TODO: mix-blend-mode
         // TODO: contain
 

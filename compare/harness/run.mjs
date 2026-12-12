@@ -120,6 +120,13 @@ const COLUMNS = {
 	// (`CATransaction.flush()`, behind SEPAL_PRESENT_FLUSH=1 in wgpu-hal): a trial, measured in
 	// `one-frame-flush-13` and `-24` and not kept. No build has it now.
 	'com.compare.tracker.rfoneflush': { name: 'rf-one-flush', kind: 'blitz', env: { SEPAL_PRESENT_FLUSH: '1' } },
+	// position: sticky (blitz-dom change 17, compare/builds/make-sticky.sh): the frosted header as
+	// a sticky child of the list (compare/harness/sticky-header.patch), with the blur and
+	// without, against the overlay of frosted-header.patch on the same host.
+	'com.compare.tracker.ststicky': { name: 'st-sticky', kind: 'blitz' },
+	'com.compare.tracker.ststickyoff': { name: 'st-sticky-off', kind: 'blitz', env: { SEPAL_BACKDROP: '0' } },
+	'com.compare.tracker.stoverlay': { name: 'st-overlay', kind: 'blitz' },
+	'com.compare.tracker.ststickyz0': { name: 'st-sticky-z0', kind: 'blitz' },
 	// Diagnostic only (blitz-dom's log-phase-times): never measured.
 	'com.compare.tracker.blitzdiag': { name: 'blitzdiag', kind: 'blitz' },
 	'com.compare.tracker.blitzv8diag': { name: 'blitzv8diag', kind: 'blitz' }
@@ -953,6 +960,9 @@ const SCENARIOS = {
 	21: { name: 'list scrolled 400 px, never resized: the window', run: (run) => settled_shot(run, { scroll: true }) },
 	22: { name: 'list scrolled 400 px and the dialog open, the corner dragged in, out and back: the window then', run: (run) => settled_shot(run, { scroll: true, dialog: true, drag: true }) },
 	23: { name: 'list scrolled 400 px and the dialog open, never resized: the window', run: (run) => settled_shot(run, { scroll: true, dialog: true }) },
+	// position: sticky's check (blitz-dom change 17), on the st-sticky column only: its header
+	// says on stdout when a press or click reaches it (compare/harness/sticky-header.patch).
+	25: { name: 'list scrolled 400 px, the scrollbar thumb pressed where it lies over the sticky header and dragged 100 px down', run: (run) => thumb_drag(run) },
 	// Not one of PLAN.md's: the New issue dialog's animation (100 ms in, 100 ms out) and
 	// nothing else, so that the counters (CPU, GPU, frames) over the span are what it costs.
 	12: { name: 'open and close the New issue dialog ten times', async run(run) {
@@ -1231,6 +1241,53 @@ async function paused_drags(run, stops) {
  * resize leaves behind (a texture of another size, a strip at an edge) shows against a window
  * that was never resized.
  */
+/**
+ * The list's scrollbar thumb, pressed where it lies over the stuck header and dragged 100 px
+ * down. The list must scroll (the app hears it and mounts other rows) and the header must get
+ * neither the press nor a click. Then one click on the header itself, to show it would say so.
+ * The thumb takes a press only while it shows: for 0.7 s after a scroll, or while the pointer
+ * rests on it (blitz-dom's `scrollbar_opacity`), so the pointer goes onto it right after the
+ * wheel. Where it is: 1,000 issues in groups, 200 shown, at 400 px of about 6,700 the thumb is
+ * some 85 px long from about 42 px down the list; 65 px down is in it and in the 92 px header.
+ */
+async function thumb_drag(run) {
+	const { app, win } = run;
+	await ensure_front(app);
+	await run.check_window();
+	const display = (await drive.cmd('machine')).displays.find((d) => d.main);
+	const hz = display?.refresh_hz || 60;
+	const list = run.rect('list');
+	await run.post('wheel 400 px', 'wheel', run.origin.x + list.x + list.w / 2, run.origin.y + list.y + list.h / 2, plan.wheel.down_sign * 100, 4, plan.wheel.hz);
+	// The thumb is 10 px wide, 2 px in from the list's right edge.
+	const x = (run.origin.x + list.x + list.w - 7).toFixed(1);
+	const y = run.origin.y + list.y + 65;
+	await run.post('the pointer onto the thumb', 'move', x, y.toFixed(1));
+	await sleep(600);
+	fs.mkdirSync(run.resize_dir, { recursive: true });
+	const shot = (name) => path.join(run.resize_dir, `${run.run_key}-${name}.png`);
+	await window_shot(win.id, shot('before'));
+	const from = app.lines.length;
+	const points = [`${x},${y.toFixed(1)}`];
+	for (let k = 1; k <= 20; k++) points.push(`${x},${(y + 5 * k).toFixed(1)}`);
+	const r = await drive.cmd('as', app.pid, 'drag', hz, ...points, 'hold:400', `shot:${win.id}:${shot('held')}`);
+	if (r.refused) throw new Abort(`input refused (drag): ${r.refused}`);
+	run.inputs.push({ what: 'the thumb dragged 100 px down', t: r.down, down: r.down, up: r.up });
+	await sleep(1000);
+	await window_shot(win.id, shot('after'));
+	const after = app.lines.slice(from);
+	const out = {
+		header_got: after.filter((e) => /\[check\] frosted header/.test(e.s)).map((e) => e.s),
+		page_changes: after.filter((e) => /the app changed the page/.test(e.s)).length,
+		shots: ['before', 'held', 'after'].map((n) => path.relative(RESULTS, shot(n)))
+	};
+	// The control: a click on the header, left of its title, away from the thumb.
+	const control = app.lines.length;
+	await run.post('click the header', 'click', (run.origin.x + list.x + 8).toFixed(1), (run.origin.y + list.y + 20).toFixed(1));
+	await sleep(500);
+	out.control_header_got = app.lines.slice(control).filter((e) => /\[check\] frosted header/.test(e.s)).map((e) => e.s);
+	return out;
+}
+
 async function settled_shot(run, { dialog, scroll, drag }) {
 	const cfg = plan.live_resize;
 	const { app, win } = run;

@@ -74,6 +74,10 @@ impl BaseDocument {
                 return RestyleDamage::empty();
             }
         }
+        // sepal patch: a restyled node may have become sticky (`sticky.rs`).
+        if !own_damage.is_empty() {
+            self.note_sticky(node_id);
+        }
 
         let mut damage_from_children = RestyleDamage::empty();
         let children = std::mem::take(&mut self.nodes[node_id].children);

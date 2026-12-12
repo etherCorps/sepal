@@ -1,7 +1,7 @@
 # Patched copy of blitz-dom 0.3.0-beta.4
 
 This is the crates.io source of `blitz-dom` 0.3.0-beta.4 (MIT OR Apache-2.0,
-https://github.com/DioxusLabs/blitz) with sixteen changes. `crates/host/Cargo.toml`
+https://github.com/DioxusLabs/blitz) with nineteen changes. `crates/host/Cargo.toml`
 swaps it in through `[patch.crates-io]`.
 
 ## The changes
@@ -232,10 +232,102 @@ from 1, not from the animation's last frame (0.933 before this change).
 Neither Stylo main nor Blitz main had changed this on 3 Dec 2026, and Servo's
 own driver (`animation_manager.rs`) finishes animations the same way.
 
+**17. `position: sticky`.** `src/sticky.rs`, new, and five calls into it.
+Taffy 0.15 lays a sticky box out in normal flow and leaves its insets alone
+("applying the sticky offset is the responsibility of the caller once it
+knows the scroll position"), blitz-dom already paints one as positioned and
+gives it a stacking context, and upstream applied no offset: a sticky box
+scrolled away with everything else.
+
+`BaseDocument::update_sticky` works the offset out and adds it to the box's
+`final_layout.location`, which paint and hit testing read, so both follow
+with no change of their own (blitz-paint is not patched); `unrounded_layout`
+keeps the position in flow, and `physical_unrounded_geometry` (in
+`src/document.rs` and `src/layout/writing_mode.rs`), which client rectangles
+come from, adds the offset of every sticky box on the way up. The scrollport
+is the nearest ancestor whose `overflow` is `hidden`, `scroll` or `auto`, or
+the viewport at the page's scroll when there is none (the root element
+scrolls the viewport). Each inset that is not `auto` keeps that border edge
+inside the scrollport, as far as the margin box stays in the containing
+block's content box; for a child of the scroll box itself that is everything
+the box scrolls. With both insets of an axis and no room, the start wins.
+Offsets are not rounded: a box stuck to the edge of a box scrolled by a
+fraction of a pixel (a thumb's drag) stays on the edge.
+
+It runs after every layout (`resolve_layout` in `src/resolve.rs`: rounding
+has just written every box where it is in flow) and on every scroll write
+(`write_scroll_offset` in `src/scrolling.rs` for a box,
+`BaseDocument::set_viewport_scroll` for the page), over the boxes
+`propagate_damage_flags` (`src/layout/damage.rs`) found sticky when they were
+restyled: `BaseDocument::sticky`, node to offset, checked each time, so a
+node that is gone or no longer sticky drops out. A page with no sticky box
+pays one empty-map check per layout and per scroll.
+
+A scroll box's scrollbar is drawn over its sticky children, and a press on
+the thumb drags it: blitz-paint draws it after the box's content, and
+change 18 keeps a sticky child with a `z-index` (`sticky top-0 z-10`) inside
+the box, under the scrollbar. `compare/results/sticky.md` has the window
+check.
+
+Not covered: sticky table parts (`<thead>`), sticky inline boxes and
+pseudo-elements, vertical writing modes and transforms; `scrollIntoView`
+does not allow for a stuck header, so a row can end up under one; a box
+sticks to one scrollport, the nearest, as in CSS. `crates/host/tests/sticky.rs`
+has the tests: a scroll box, the containing block's end, clicks and measured
+rectangles, a box that stops being sticky or is removed, the window when the
+page scrolls, and the pixels with the scrollbar over the box.
+
+**This change goes when Blitz merges its own.** Blitz main had none on 8 Dec
+2026; DioxusLabs/blitz#887 and its follow-up #960 were open, and touch
+blitz-paint and stylo_taffy as well. When a Blitz release has sticky
+positioning, drop this change rather than carry it over.
+
+**18. A scroll box is a stacking context.** `src/node/node.rs`, in
+`is_stacking_context_root`: a box whose `overflow-x` or `overflow-y` is
+`scroll` or `auto` is one, whether or not its content overflows it, so the
+order does not change when a list grows long enough to scroll. CSS makes
+none. Upstream lifted a box with a `z-index` other than 0 out of a scroll box
+into the enclosing stacking context (`src/layout/paint_tree.rs`), which
+paints it after the scroll box and its overlay scrollbar (blitz-paint draws
+the scrollbar after the box's own children, the lifted box in an ancestor's
+pass) and hit-tests it first: a `sticky top-0 z-10` header covered the thumb
+and took presses on it, so the list could not be dragged from there
+(`compare/results/sticky.md`, scenario 25). Chromium draws an overlay
+scrollbar over such boxes. Now they are painted and hit-tested inside the
+scroll box, in the order of their `z-index`, under its scrollbar, and
+clipped by it: lifted, a z-indexed row scrolled out of a list was drawn, and
+hit, outside the list.
+
+The cost, not as in a browser: nothing inside a scroll box rises above what
+lies over the box from outside it, whatever its `z-index`. A menu opened
+inside a list, rather than at the page level, goes under a header or bar
+from outside the list that overlaps it. shadcn's Dialog, Select and Tooltip
+put their content at the page level (Bits UI's portal). A box whose
+containing block is outside the scroll box (`position: fixed`, or
+`absolute` against a positioned ancestor of the scroll box) is not inside it
+in Blitz's paint tree, and is not affected. A negative `z-index` inside a
+scroll box is painted over the box's own background, not under it.
+`overflow: hidden` boxes are left as they are: they show no scrollbar.
+`crates/host/tests/sticky.rs` has the tests: the thumb over a `z-index: 10`
+sticky box, z-indexes inside one scroll box stacking by their numbers, and
+the menu inside a list under a bar from outside it (and at the page level,
+or fixed, over it).
+
+**19. Over a scrollbar's thumb the pointer is over its scroll box.**
+`src/document.rs`, in `set_hover_to`: while a thumb shows under the pointer
+(the thumb a press there would drag), the hovered node is the thumb's scroll
+box, not the box under the thumb, as in Chromium. Upstream started a thumb's
+drag in the default action of a `pointerdown` it had first dispatched to the
+box under the thumb: that box heard the `pointerdown` and `mousedown` of
+every drag of a thumb over it, and its `:hover` and cursor applied over the
+thumb. Now the scroll box gets the pointer's events there, and hover and
+cursor are its own. A faded thumb takes nothing, as upstream: the box under
+it gets the press. The test is the thumb's in `crates/host/tests/sticky.rs`.
+
 ## The marker
 
 A `sepal patch` of its own, not counted among the changes above. `build.rs`, new (upstream has no build script), prints:
-`cargo:patched=16`, the revision of the patches above. `Cargo.toml`
+`cargo:patched=18`, the revision of the patches above. `Cargo.toml`
 gives the crate that build script and `links = "sepal-blitz-dom"`, so the line
 reaches the `sepal` crate's build script as `DEP_SEPAL_BLITZ_DOM_PATCHED`.
 `crates/host/build.rs` (`PATCHED`) checks it: a build against the stock
@@ -258,5 +350,5 @@ code without a word. The first revision, 15, was the count of changes on
 ## Updating
 
 Do not edit anything else here. To move to a new blitz-dom version, replace the
-directory with that version's source and reapply the sixteen changes (search for
+directory with that version's source and reapply the nineteen changes (search for
 `sepal patch`).

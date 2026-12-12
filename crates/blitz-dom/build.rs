@@ -3,6 +3,6 @@
 //! revision of its patches: a number raised whenever anything in them
 //! changes. Upstream has no build script; this is all this one does.
 fn main() {
-    println!("cargo:patched=16");
+    println!("cargo:patched=18");
     println!("cargo:rerun-if-changed=build.rs");
 }
