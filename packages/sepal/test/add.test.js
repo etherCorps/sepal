@@ -4,11 +4,14 @@
 // add`), and what `check` finds. Commands are recorded, not run.
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { add, add_permission, check, FIRST_PARTY, plugins_rs } from '../vite/add.js';
+import { add as sv_add, create } from 'sv';
+import { add, add_permission, check, FIRST_PARTY, package_manager, plugins_rs, SV, unwrap, wrap } from '../vite/add.js';
+import sepal_addon from '../vite/sv.js';
 import { manifest, process_warnings } from '../vite/app.js';
 import { caret_accepts } from '../vite/native.js';
 
@@ -129,7 +132,16 @@ export default defineConfig({
 	const viewed = [];
 	add(app, ['tailwindcss'], { run, view: (name) => (viewed.push(name), false), crate_name: 'app-notes', log: () => {} });
 	assert.deepEqual(viewed, ['tailwindcss']);
-	assert.deepEqual(ran, [['npx', 'sv', 'add', 'tailwindcss']]);
+	// To the pinned sv, the one sepal is tested with and `create-sepal` creates with.
+	assert.deepEqual(ran, [['npx', `sv@${SV}`, 'add', 'tailwindcss', '--install', package_manager(app)]]);
+	const sepal_package = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+	assert.equal(sepal_package.devDependencies.sv, SV, 'sepal is not developed with the sv it hands add-ons to');
+	// `create-sepal` creates with that sv too, and with the sv-utils it ships,
+	// which sepal's add-on is developed with.
+	const create_package = JSON.parse(readFileSync(new URL('../../create/package.json', import.meta.url), 'utf8'));
+	assert.equal(create_package.dependencies.sv, SV, 'create-sepal creates with another sv than `sepal add` hands add-ons to');
+	assert.equal(create_package.dependencies['@sveltejs/sv-utils'], sepal_package.devDependencies['@sveltejs/sv-utils']);
+	assert.equal(create_package.dependencies.sepal, 'workspace:*', 'create-sepal does not take the add-on from this release’s sepal');
 
 	// One of ours, not installed yet: the package manager installs it.
 	const fresh = join(scratch, 'fresh');
@@ -151,6 +163,91 @@ export default defineConfig({
 	assert.match(shells[0], /lists `bash`: bash runs whatever it is given/);
 	assert.match(shells[1], /lists `\/usr\/bin\/python3\.12`: python runs/);
 	assert.equal(manifest({ app: { name: 'Notes', icon: undefined }, permissions: { process: ['sh'] } }, scratch, '')?.warnings.length, 1);
+
+	// withSepal() around SvelteKit's options, off and on, in place.
+	{
+		const wrapped = `import { sveltekit } from '@sveltejs/kit/vite';
+import adapter from 'sepal/adapter';
+import { sepal, withSepal } from 'sepal/vite';
+import { defineConfig, type UserConfig } from 'vite';
+
+export default defineConfig({
+	plugins: [
+		sveltekit(
+			withSepal({
+				// kept
+				compilerOptions: { runes: true },
+				adapter: adapter()
+			})
+		),
+		sepal()
+	]
+} satisfies UserConfig);
+`;
+		const bare = unwrap(wrapped);
+		assert.ok(bare?.includes('sveltekit(\n\t\t\t{\n\t\t\t\t// kept\n\t\t\t\tcompilerOptions: { runes: true },\n\t\t\t\tadapter: adapter()\n\t\t\t}\n\t\t),'), String(bare));
+		assert.equal(wrap(/** @type {string} */ (bare)), wrapped, 'off and on again is the file as it was');
+		assert.equal(wrap(wrapped), wrapped, 'a config that has it stays as it is');
+		assert.equal(unwrap(/** @type {string} */ (bare)), null);
+		// Options that are not an object written there cannot be wrapped, or unwrapped.
+		assert.equal(wrap('export default { plugins: [sveltekit(options), sepal()] };'), null);
+		assert.equal(wrap('export default { plugins: [sveltekit()] };'), null);
+		assert.equal(unwrap('export default { plugins: [sveltekit(withSepal(options))] };'), null);
+		assert.equal(wrap('export default { plugins: [] };'), null);
+	}
+
+	// An add-on that edits SvelteKit's options, through `sepal add`, on the
+	// project `sv create` writes with Sepal's add-on applied. sv's own
+	// `experimental` replaces what sveltekit() is given when that is not an
+	// object written there; the real one runs here (the workspace's sv, the
+	// pinned one), with nothing installed.
+	{
+		const dir = join(scratch, 'kit');
+		mkdirSync(dir);
+		create({ cwd: dir, name: 'kit', template: 'minimal', types: 'typescript' });
+		await sv_add({ addons: { sepal: sepal_addon }, cwd: dir, options: { sepal: { name: '' } }, packageManager: 'pnpm' });
+		const config = () => readFileSync(join(dir, 'vite.config.ts'), 'utf8');
+		const before = config();
+		assert.match(before, /sveltekit\(withSepal\(\{/);
+
+		const sv = fileURLToPath(new URL('../node_modules/sv/dist/bin.mjs', import.meta.url));
+		/** @type {string[]} */
+		const seen = [];
+		/** The command `sepal add` runs, with the workspace's sv and no install. @type {import('../vite/add.js').Run} */
+		const real = (command, args, cwd) => {
+			assert.deepEqual([command, args[0], args[1]], ['npx', `sv@${SV}`, 'add']);
+			seen.push(readFileSync(join(cwd, 'vite.config.ts'), 'utf8'));
+			return spawnSync(process.execPath, [sv, 'add', args[2], '--no-install', '--no-git-check'], { cwd, stdio: 'ignore' });
+		};
+		add(dir, ['experimental=features:async'], { run: real, view: () => false, crate_name: 'kit', log: () => {} });
+		// sv saw the options as it expects them, and they are wrapped again, with what it added inside.
+		assert.match(seen[0], /sveltekit\(\{/);
+		assert.match(config(), /sveltekit\(withSepal\(\{[\s\S]*experimental: \{\s*async: true\s*\}[\s\S]*adapter: adapter\(\)[\s\S]*\}\)\),\s*sepal\(\)/, config());
+		assert.match(config(), /runes: \(\{ filename \}\)/, 'the app’s own options are gone');
+
+		// sv fails: withSepal() is back all the same.
+		const added = config();
+		assert.throws(() => add(dir, ['nothing'], { run: () => ({ status: 1 }), view: () => false, crate_name: 'kit', log: () => {} }), /sv add nothing failed/);
+		assert.equal(config(), added);
+
+		// An add-on that leaves no object there: the file goes back to what it was, and that is said.
+		/** @type {import('../vite/add.js').Run} */
+		const breaks = (_command, _args, cwd) => {
+			writeFileSync(join(cwd, 'vite.config.ts'), readFileSync(join(cwd, 'vite.config.ts'), 'utf8').replace(/sveltekit\(\{[\s\S]*\}\),/, 'sveltekit(options),'));
+			return { status: 0 };
+		};
+		assert.throws(() => add(dir, ['breaks'], { run: breaks, view: () => false, crate_name: 'kit', log: () => {} }), /breaks left sveltekit\(\) in vite\.config\.ts without withSepal\(\)[\s\S]*as it was before/);
+		assert.equal(config(), added);
+
+		// A config sv's add-ons cannot be shown bare (its options by name) is
+		// forwarded as it is, and restored when withSepal() is gone after.
+		const by_name = "const options = withSepal({ adapter: adapter() });\nexport default { plugins: [sveltekit(options), sepal()] };\n";
+		writeFileSync(join(dir, 'vite.config.ts'), by_name);
+		/** @type {import('../vite/add.js').Run} */
+		const wipes = (_command, _args, cwd) => (writeFileSync(join(cwd, 'vite.config.ts'), 'export default { plugins: [sveltekit({}), sepal()] };\n'), { status: 0 });
+		assert.throws(() => add(dir, ['wipes'], { run: wipes, view: () => false, crate_name: 'kit', log: () => {} }), /wipes left sveltekit\(\)/);
+		assert.equal(config(), by_name);
+	}
 
 	console.log('add: ok');
 } finally {

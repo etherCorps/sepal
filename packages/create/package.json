@@ -25,6 +25,11 @@
   "scripts": {
     "check": "tsc"
   },
+  "dependencies": {
+    "@sveltejs/sv-utils": "1.2.0",
+    "sepal": "workspace:*",
+    "sv": "1.9.0"
+  },
   "devDependencies": {
     "@types/node": "^26.6.6",
     "typescript": "^6.0.3"

@@ -652,6 +652,16 @@ importers:
   packages/calyx-linux-x64-gnu: {}
 
   packages/create:
+    dependencies:
+      '@sveltejs/sv-utils':
+        specifier: 1.2.0
+        version: 1.2.0
+      sepal:
+        specifier: workspace:*
+        version: link:../sepal
+      sv:
+        specifier: 1.9.0
+        version: 1.9.0
     devDependencies:
       '@types/node':
         specifier: ^26.6.6
