@@ -135,8 +135,13 @@ at the size when a change adds crates or features.
 - `packages/sepal/cli.js` — the `sepal` command. `packages/create/` —
   `create-sepal`: the starter is the project sv creates (`create()`,
   minimal and TypeScript) with Sepal's add-on applied (`add()`, the add-on
-  imported from `sepal/sv`): sv at one exact version and this release's
-  sepal are its dependencies, and there is no template of ours. The plugin
+  out of `sepal/sv`): sv at one exact version is its dependency, sepal is
+  not (the host and Vite's toolchain, 64 MB before a project exists):
+  packed, it carries `vite/sv.js`, `vite/addons.js` and what they read of
+  sepal's manifest as `./sepal`, copied by `prepack`, removed by `postpack`
+  and git-ignored; a checkout has no copy and imports the workspace's
+  sepal. It also writes the project's `README.md`, which the add-on never
+  does. There is no template of ours. The plugin
   template (`plugin/`, `--plugin`: a crate and its npm package, sepal from
   crates.io by a caret, with the patch lines and calyx's dev profiles, and
   a `cargo test` on `App::invoke`) is copied by the same script. `pnpm

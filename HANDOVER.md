@@ -97,6 +97,15 @@ sepal from inside a copy of sv's folder, builds and renders both projects
 and runs it a second time, which changes nothing. `SEPAL_SV=<version>`
 runs that on another sv; the nightly job does, on the newest.
 
+**The nightly job, run once by hand after #42 merged** (12 Dec 2026, run
+48976532338, on main at d95507d): sv 1.10.0 was out, the lockfile's is
+1.9.0, so its sv step ran: `SEPAL_KIT=3.5.2 SEPAL_SV=1.10.0 pnpm run
+test:template` passed, the add-on on what sv 1.10.0 creates and on the
+existing project, both built (no render there: the job builds no host).
+The pin is still 1.9.0: moving it to 1.10.0 means the compatibility run
+again (7, below), and `sepal add`'s unwrapping has not been tried on
+1.10.0's add-ons.
+
 **Open check, before this item is done:** the template test's load is a
 stand-in (the packed sepal unpacked next to a copy of sv, sv-utils beside
 it as npm and pnpm both place it). A real `npx sv add sepal` needs sepal
@@ -118,9 +127,20 @@ sepal@alpha`.
    (rolldown's and lightningcss's binaries, which sepal's peers bring when
    peers are installed automatically, pnpm's default), svelte 4 MB, sv and
    sv-utils 3 MB. The project's own install takes all but sv from the
-   store. **Not fixed here, proposed:** copy `vite/sv.js` and
-   `vite/addons.js` into `create-sepal` at `prepack`, with a test that the
-   copies are the same files, so `create-sepal` depends on sv alone (3 MB).
+   store. **Fixed after it (branch `create-own-addon`, Shivam's yes on 12
+   Dec 2026):** `create-sepal`'s `prepack` copies `vite/sv.js`,
+   `vite/addons.js` and what the add-on reads of sepal's manifest
+   (`version`, `homepage`, `peerDependencies`, with `type: module`) into
+   `packages/create/sepal/`, `postpack` removes it, and it is git-ignored.
+   sepal is a devDependency of `create-sepal` now: `index.js` imports the
+   copy when there is one and the workspace's `sepal/sv` in a checkout.
+   The template test compares the packed copies with the files the packed
+   sepal ships, byte for byte, and fails when creating installs sepal, the
+   host, Vite or Svelte. **Measured after: 3 packages (`create-sepal`, sv,
+   sv-utils), 3 MB on disk.** `create-sepal` also writes the new project's
+   `README.md` (the commands, `sepal.config.ts`, `sepal add`) over sv's;
+   the add-on never does, on a project that exists the README is its
+   owner's (the template test checks both).
 7. **The compatibility list** (`vite/addons.js`): `WORKS`, `NOT_YET` with
    the reasons, `TRIED_WITH`. `create-sepal --add` and `sepal add` read it.
    The run is by hand: `SEPAL_ADDONS=<names> pnpm run test:template`
@@ -134,8 +154,6 @@ sepal@alpha`.
 
 **Not done, known:**
 
-- sv's README.md in a new project still talks about `npm run dev --
-  --open` and deploying: it is sv's file, and the add-on leaves it.
 - `create-sepal --add` gives each add-on its defaults. sv's
   `name=option:value` is only understood by `sepal add`, which hands it
   to sv.

@@ -1,7 +1,7 @@
 // The starter, the way a user gets it: pack every package, install the
-// packed `create-sepal` with what it depends on (sv, and sepal for its
-// add-on), run it, install the project from the tarballs, type-check and
-// build.
+// packed `create-sepal` with what it depends on (sv; Sepal's add-on is a
+// copy inside it, and sepal is not installed), run it, install the project
+// from the tarballs, type-check and build.
 //
 // When this platform's host binary has been built (`pnpm run build:host`), the
 // app is also rendered through the CLI with no `SEPAL_HOST`: the whole
@@ -75,6 +75,23 @@ try {
 		assert(!existsSync(join(packages, 'sepal/vite/Cargo.lock')), 'packing left the host’s lock in packages/sepal/vite');
 	}
 
+	// `create-sepal` carries the add-on as a copy, made while it is packed,
+	// so that creating installs no sepal: the files sepal itself ships, and
+	// what the add-on reads of sepal's manifest.
+	{
+		/** @param {string} tarball @param {string} file */
+		const packed = (tarball, file) => execFileSync('tar', ['-xzOf', tarball, `package/${file}`]);
+		for (const file of ['vite/sv.js', 'vite/addons.js']) {
+			assert(packed(tarballs['create-sepal'], `sepal/${file}`).equals(packed(tarballs.sepal, file)), `create-sepal's copy of sepal's ${file} is not the file sepal ships`);
+		}
+		const copy = JSON.parse(packed(tarballs['create-sepal'], 'sepal/package.json').toString());
+		const whole = JSON.parse(packed(tarballs.sepal, 'package.json').toString());
+		for (const key of ['version', 'homepage', 'peerDependencies']) {
+			assert(JSON.stringify(copy[key]) === JSON.stringify(whole[key]), `create-sepal's copy of sepal's manifest has another ${key}`);
+		}
+		assert(!existsSync(join(packages, 'create/sepal')), 'packing left the copy of the add-on in packages/create');
+	}
+
 	/**
 	 * Install a project's dependencies, or add one to it. What is tested is
 	 * this checkout, not what is published: the overrides stand in for the
@@ -99,8 +116,7 @@ try {
 	mkdirSync(create);
 	run('tar', ['-xzf', tarballs['create-sepal'], '-C', create], scratch);
 	{
-		// What `pnpm create sepal` does first: install create-sepal, with sv
-		// and this release's sepal, which brings the host.
+		// What `pnpm create sepal` does first: install create-sepal, with sv.
 		const creator = join(scratch, 'creator');
 		mkdirSync(creator);
 		writeFileSync(join(creator, 'package.json'), '{ "private": true }\n');
@@ -116,6 +132,10 @@ try {
 			`template: create-sepal and what it depends on: ${packages_installed.length} packages, ${(bytes(join(creator, 'node_modules/.pnpm')) / 1e6).toFixed(0)} MB on disk, installed in ${seconds.toFixed(1)} s with a warm store`
 		);
 
+		// No sepal, and so no host and no Vite: they come with the project's install.
+		const early = packages_installed.filter((entry) => /^(sepal|@ethercorps\+calyx|vite|rolldown|svelte)[@-]/.test(entry));
+		assert(early.length === 0 && !existsSync(join(creator, 'node_modules/create-sepal/node_modules/sepal')), `creating installs ${early.join(', ') || 'sepal'}`);
+
 		const app = join(scratch, 'My App');
 		const said = run('node', [join(creator, 'node_modules/create-sepal/index.js'), app], scratch);
 		assert(said.includes('Created ') && said.includes('install'), `create-sepal said:\n${said}`);
@@ -130,6 +150,9 @@ try {
 		// svelte-check reads the tsconfig `svelte-kit sync` writes.
 		assert(pkg.scripts.check.startsWith('svelte-kit sync && svelte-check'), `check does not sync first: ${pkg.scripts.check}`);
 		assert(readFileSync(join(app, 'sepal.config.ts'), 'utf8').includes('name: "My App"'), 'app name not filled in');
+		// The README is Sepal's, not sv's, which is a web app's.
+		const readme = readFileSync(join(app, 'README.md'), 'utf8');
+		assert(readme.startsWith('# My App\n') && readme.includes('run bundle') && !readme.includes('--open'), `the starter's README:\n${readme}`);
 
 		install(app);
 		const kit = JSON.parse(readFileSync(join(app, 'node_modules/@sveltejs/kit/package.json'), 'utf8')).version;
@@ -250,6 +273,8 @@ console.log(sepal.nextSteps({ packageManager: 'pnpm' }).join('\\n'));
 		for (const app of [fresh, existing]) {
 			const said = run('node', [apply, app, ...(app === fresh ? ['create'] : [])], scratch);
 			// A project on a newer SvelteKit than sepal's range is told why it was moved.
+			// The README is the project's own: only `create-sepal` writes one.
+			if (app === fresh) assert(!readFileSync(join(app, 'README.md'), 'utf8').includes('Sepal'), 'the add-on wrote the project’s README');
 			if (app === existing) assert(/@sveltejs\/kit was \^3\.5\.0 and is now /.test(said), `the add-on did not say that it moved SvelteKit:\n${said}`);
 			install(app);
 			if (app === fresh) run('pnpm', ['run', 'check'], app);
