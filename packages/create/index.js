@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Start a Sepal project: `pnpm create sepal my-app`.
-// Copies the starter in ./template, a SvelteKit app with pages in
-// `src/routes`, and fills in the project's name.
+// The project is the one sv, Svelte's CLI, creates (its minimal template,
+// in TypeScript), made a Sepal app by Sepal's add-on for sv: the same
+// add-on `npx sv add sepal` runs on a project that exists. Both come from
+// this package's dependencies, sv at one exact version and the add-on out
+// of this release's sepal, so nothing is downloaded here and they fit.
 //
 // `pnpm create sepal --plugin my-plugin` starts a plugin instead, from
 // ./plugin: a Rust crate and its npm package in one folder.
 
-import { cpSync, existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,18 +19,24 @@ function fail(message) {
 	process.exit(1);
 }
 
-const USAGE = 'usage: create-sepal [--plugin] <directory>';
+const USAGE = 'usage: create-sepal [--add <add-on>[,<add-on>…]] <directory>\n       create-sepal --plugin <directory>';
 
 /** @type {string | undefined} */
 let directory;
 let plugin = false;
-for (const arg of process.argv.slice(2)) {
+/** sv's official add-ons to create the project with. @type {string[]} */
+const picked = [];
+const args = process.argv.slice(2);
+for (let index = 0; index < args.length; index++) {
+	const arg = args[index];
 	if (arg === '--plugin') plugin = true;
+	else if (arg === '--add') picked.push(...(args[++index] ?? fail(`--add takes the names of add-ons\n${USAGE}`)).split(',').filter(Boolean));
 	else if (arg.startsWith('-')) fail(`unknown option ${arg}\n${USAGE}`);
 	else if (directory === undefined) directory = arg;
 	else fail(USAGE);
 }
 if (!directory) fail(USAGE);
+if (plugin && picked.length > 0) fail(`--add is for an app, not for a plugin\n${USAGE}`);
 
 const target = resolve(directory);
 if (existsSync(target) && readdirSync(target).length > 0) {
@@ -80,25 +89,28 @@ if (plugin) {
 	process.exit(0);
 }
 
-cpSync(join(package_root, 'template'), target, { recursive: true });
-// npm leaves `.gitignore` out of published packages, so it ships under another name.
-renameSync(join(target, 'gitignore'), join(target, '.gitignore'));
-
-const pkg_path = join(target, 'package.json');
-const pkg = JSON.parse(readFileSync(pkg_path, 'utf8'));
-pkg.name = slug;
-// The sepal package is released together with this one, under one version.
-for (const group of [pkg.dependencies, pkg.devDependencies]) {
-	for (const dependency of Object.keys(group)) {
-		if (dependency === 'sepal') group[dependency] = `^${own.version}`;
-	}
+// sv's own functions, not its command: no prompts, and no sv to find.
+const { add, create, officialAddons } = await import('sv');
+const { default: sepal, NOT_YET, WORKS } = await import('sepal/sv');
+const official = /** @type {Record<string, any>} */ (officialAddons);
+for (const name of picked) {
+	if (!(name in official)) fail(`${name} is not one of sv's official add-ons (${WORKS.join(', ')}). Others are added to the project once it exists: sepal add <name>`);
+	if (NOT_YET[name]) fail(`${name} does not work in a Sepal app yet: ${NOT_YET[name]}`);
+	if (!WORKS.includes(name)) console.warn(`${name}: what it is for has not been tried in a Sepal app.`);
 }
-writeFileSync(pkg_path, JSON.stringify(pkg, null, '\t') + '\n');
+const manager = /** @type {'npm' | 'pnpm' | 'yarn' | 'bun'} */ (['pnpm', 'yarn', 'bun'].find((name) => process.env.npm_config_user_agent?.startsWith(name)) ?? 'npm');
 
-const config_path = join(target, 'sepal.config.ts');
-const config = readFileSync(config_path, 'utf8')
-	.replace("'__NAME__'", JSON.stringify(name))
-	.replace("'__ID__'", JSON.stringify(`com.example.${slug}`));
-writeFileSync(config_path, config);
+mkdirSync(target, { recursive: true });
+create({ cwd: target, name: slug, template: 'minimal', types: 'typescript' });
+// Each add-on with its defaults; Sepal's own runs after them (its `setup` says so).
+const { status } = await add({
+	addons: { ...Object.fromEntries(picked.map((picked_name) => [picked_name, official[picked_name]])), sepal },
+	cwd: target,
+	options: /** @type {any} */ ({ ...Object.fromEntries(picked.map((picked_name) => [picked_name, {}])), sepal: { name } }),
+	packageManager: manager
+});
+for (const [id, result] of Object.entries(status)) {
+	if (result !== 'success') fail(`The add-on ${id} did not run on the project sv created:\n${result.join('\n')}`);
+}
 
-console.log(`Created ${directory}.\n\n  cd ${directory}\n  pnpm install\n  pnpm dev\n`);
+console.log(`Created ${directory}.\n\n  cd ${directory}\n  ${manager} install\n  ${manager} run dev\n`);

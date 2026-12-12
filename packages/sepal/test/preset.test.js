@@ -115,7 +115,11 @@ try {
 		try {
 			const plugins = /** @type {any[]} */ (sepal());
 			const setup = { name: 'vite-plugin-sveltekit-setup', api: { options: { compilerOptions: {}, version: {}, preprocess: [] } } };
-			await assert.rejects(build({ root: project, configFile: false, logLevel: 'silent', plugins: [setup, ...plugins] }), /not compiled for the Sepal renderer\. Pass SvelteKit's options through withSepal\(\)[\s\S]*pollInterval[\s\S]*sepalPreprocess/);
+			// Nothing of what withSepal() adds: one stop, which names it and the adapter.
+			await assert.rejects(
+				build({ root: project, configFile: false, logLevel: 'silent', plugins: [setup, ...plugins] }),
+				/SvelteKit's options do not go through withSepal\(\)[\s\S]*The adapter is gone too\.[\s\S]*`withSepal\(\{ adapter: adapter\(\), … \}\)`/
+			);
 			const edits = plugins.find((plugin) => plugin.name === 'sepal:sveltekit');
 			assert.equal(edits.transform('<input bind:value={text} />', join(project, 'src/routes/+page.svelte')), undefined);
 		} finally {

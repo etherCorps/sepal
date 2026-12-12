@@ -10,10 +10,11 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { tsPlugin } from '@sveltejs/acorn-typescript';
 import { Parser } from 'acorn';
 import MagicString from 'magic-string';
+import { NOT_YET } from './addons.js';
 import { caret_accepts, init, native_manifest, tag_problem, VERSION } from './native.js';
 
 /**
@@ -22,6 +23,13 @@ import { caret_accepts, init, native_manifest, tag_problem, VERSION } from './na
  * then be installed as if it were ours, crate and all.
  */
 export const FIRST_PARTY = /** @type {Record<string, string>} */ ({ watch: 'sepal-watch' });
+
+/**
+ * The sv add-ons are handed to: the one sepal is developed and tested
+ * with, exactly, and the one `create-sepal` creates with (`add.test.js`
+ * keeps the three the same).
+ */
+export const SV = '1.9.0';
 
 /** The keys the host reads itself (`BUILT_IN` in crates/host/src/api/mod.rs). */
 const BUILT_IN = ['http', 'fs', 'dialog', 'clipboard', 'open', 'window', 'os', 'settings', 'process', 'secrets', 'notifications'];
@@ -133,6 +141,93 @@ export function add_permission(code, key, value) {
 	return { code: edited.toString(), changed: true };
 }
 
+/**
+ * The options `sveltekit()` is given in a Vite config, and `withSepal()`
+ * around them when it is there.
+ * ponytail: by the names everyone writes, `sveltekit` and `withSepal`; an
+ * import under another name is not followed, and such a config is
+ * forwarded as it is.
+ * @param {string} code
+ * @returns {{ wrapper: any, options: any } | null} null without a `sveltekit()` call
+ */
+function kit_options(code) {
+	/** @type {any} */
+	let ast;
+	try {
+		ast = Parser.extend(/** @type {any} */ (tsPlugin())).parse(code, { sourceType: 'module', ecmaVersion: 'latest' });
+	} catch {
+		return null;
+	}
+	/** @param {any} node @returns {any} */
+	const find = (node) => {
+		if (node === null || typeof node !== 'object') return undefined;
+		if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'sveltekit') return node;
+		for (const value of Array.isArray(node) ? node : Object.values(node)) {
+			const found = find(value);
+			if (found) return found;
+		}
+	};
+	const call = find(ast.body);
+	if (!call) return null;
+	const given = call.arguments[0];
+	const wrapped = given?.type === 'CallExpression' && given.callee.type === 'Identifier' && given.callee.name === 'withSepal' && given.arguments.length === 1;
+	return wrapped ? { wrapper: given, options: given.arguments[0] } : { wrapper: null, options: given };
+}
+
+/**
+ * `sveltekit(withSepal({ … }))` as `sveltekit({ … })`, in place: what sv's
+ * add-ons expect to find. Null when the config is not written that way.
+ * @param {string} code
+ */
+export function unwrap(code) {
+	const found = kit_options(code);
+	if (!found?.wrapper || found.options.type !== 'ObjectExpression') return null;
+	return code.slice(0, found.wrapper.start) + code.slice(found.options.start, found.options.end) + code.slice(found.wrapper.end);
+}
+
+/**
+ * `sveltekit({ … })` as `sveltekit(withSepal({ … }))`, in place; a config
+ * that has it stays as it is. Null when `sveltekit()` is not given its
+ * options as an object written there.
+ * @param {string} code
+ */
+export function wrap(code) {
+	const found = kit_options(code);
+	if (found?.wrapper) return code;
+	if (found?.options?.type !== 'ObjectExpression') return null;
+	return `${code.slice(0, found.options.start)}withSepal(${code.slice(found.options.start, found.options.end)})${code.slice(found.options.end)}`;
+}
+
+/**
+ * Hand an add-on to sv. sv's add-ons that edit SvelteKit's options look
+ * for an object passed to `sveltekit()`, and replace anything else there
+ * by a new, empty one: `withSepal()` and the app's options inside it (sv
+ * 1.9.0's `experimental` does). So `withSepal()` is taken off for sv and
+ * put back after it, whether or not sv succeeded.
+ * @param {string} root @param {string} name @param {Run} run
+ */
+function forward(root, name, run) {
+	const file = ['ts', 'js', 'mts', 'mjs'].map((extension) => join(root, `vite.config.${extension}`)).find(existsSync);
+	const before = file ? readFileSync(file, 'utf8') : '';
+	const bare = unwrap(before);
+	if (file && bare !== null) writeFileSync(file, bare);
+	const { status } = run('npx', [`sv@${SV}`, 'add', name, '--install', package_manager(root)], root);
+	if (file) {
+		const after = readFileSync(file, 'utf8');
+		const again = bare !== null ? wrap(after) : after;
+		// Not an object any more, or `withSepal()` gone from a config that was
+		// not unwrapped: nothing here can put the app's options back but the copy.
+		if (again === null || (before.includes('withSepal(') && !again.includes('withSepal('))) {
+			writeFileSync(file, before);
+			throw new Error(
+				`${name} left sveltekit() in ${basename(file)} without withSepal() around its options, and it could not be put back. ${basename(file)} is as it was before; what else ${name} changed is still there, and what it meant to add to SvelteKit's options has to go into withSepal({ … }) by hand.`
+			);
+		}
+		if (again !== after) writeFileSync(file, again);
+	}
+	if (status !== 0) throw new Error(`sv add ${name} failed`);
+}
+
 /** @typedef {(command: string, args: string[], cwd: string) => { status: number | null }} Run */
 
 /** @type {Run} */
@@ -146,13 +241,16 @@ const run_inheriting = (command, args, cwd) => spawnSync(command, args, { cwd, s
  *   `view` says whether a package that is not one of ours is a plugin (by default, the registry's word)
  */
 export function add(root, names, { run = run_inheriting, view = registry_says_plugin, crate_name, log = console.log }) {
-	for (const name of names) {
+	for (const given of names) {
+		// sv's way of giving an add-on its options: `name=option:value`.
+		const name = given.split('=')[0];
 		const pkg = FIRST_PARTY[name] ?? name;
 		let plugin = dependencies(root).includes(pkg) ? installed_plugin(root, pkg) : null;
 		if (!plugin && !FIRST_PARTY[name] && !view(name)) {
+			if (NOT_YET[name]) throw new Error(`${name} is an sv add-on that does not work in a Sepal app yet: ${NOT_YET[name]}`);
 			// Not a Sepal plugin: sv's add-ons work on a Sepal app as they are.
 			log(`sepal: ${name} is not a Sepal plugin; handing it to sv add`);
-			if (run('npx', ['sv', 'add', name], root).status !== 0) throw new Error(`sv add ${name} failed`);
+			forward(root, given, run);
 			continue;
 		}
 		if (!plugin) {

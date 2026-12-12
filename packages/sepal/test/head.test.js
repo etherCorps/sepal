@@ -28,9 +28,23 @@ assert.equal(dynamic.split('\n').length, 5, 'the same number of lines as before'
 assert.equal(warnings.length, 0);
 
 // Other head content goes, with a warning that names it.
-const meta = await rewrite('<svelte:head><title>T</title><meta name="description" content="x"><link rel="icon" href="/i.png"></svelte:head>');
+const meta = await rewrite('<svelte:head><title>T</title><meta name="description" content="x"><link rel="stylesheet" href="/i.css"></svelte:head>');
 assert.equal(meta, "{(globalThis.document && (globalThis.document.title = `T`), '')}");
 assert.match(warnings[0], /<meta>, <link> in <svelte:head> is ignored.*Page\.svelte/);
+
+// A favicon goes without a warning: `sv create` writes one into the root
+// layout, and a project may keep a web build. Any other link still warns.
+{
+	const before = warnings.length;
+	const favicon = await rewrite('<script>import favicon from "./favicon.svg";</script>\n<svelte:head>\n\t<link rel="icon" href={favicon} />\n</svelte:head>\n<p>hi</p>');
+	assert.ok(!favicon.includes('<link') && !favicon.includes('svelte:head'), favicon);
+	assert.equal(warnings.length, before, warnings.at(-1));
+	await rewrite('<svelte:head><link rel="icon" href="/a.svg" /><link rel="stylesheet" href="/a.css" /></svelte:head>');
+	await rewrite('<svelte:head><link rel="apple-touch-icon" href="/a.png" /></svelte:head>');
+	await rewrite('<svelte:head><link rel={kind} href="/a.png" /></svelte:head>');
+	assert.equal(warnings.length, before + 3);
+	for (const warning of warnings.slice(before)) assert.match(warning, /^sepal: <link> in <svelte:head> is ignored/);
+}
 
 // No title: the block just goes.
 assert.equal(await rewrite('<svelte:head><meta charset="utf-8"></svelte:head><p>x</p>'), '<p>x</p>');

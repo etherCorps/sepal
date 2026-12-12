@@ -11,8 +11,17 @@ pnpm dev        # opens the app, reloads on save
 pnpm bundle     # my-app.app
 ```
 
-A SvelteKit app, as a single-page app in a native window: TypeScript,
-Tailwind, pages as files in `src/routes`, and a `static/` directory.
+The project is the one [sv](https://svelte.dev/docs/cli/overview), Svelte's
+CLI, creates (a SvelteKit app in TypeScript, pages as files in
+`src/routes`), made a Sepal app by Sepal's add-on for sv. On a SvelteKit
+project that exists, the same add-on does it:
+
+```sh
+npx sv add sepal
+```
+
+`pnpm create sepal --plugin my-plugin` starts a plugin instead: a Rust
+crate and its npm package.
 
 [Documentation](https://github.com/etherCorps/sepal#readme).
 

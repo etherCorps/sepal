@@ -7,6 +7,141 @@ standing rules and `README.md` the architecture; this file is the work.
 what was published before the rename, and under which names, is in
 `CHANGELOG.md`.
 
+## The CLI on sv (from 12 Dec 2026, branch `sv-addon`)
+
+Tracker item `sk-sv-addon`: the `sepal` command builds on `sv`, Svelte's
+CLI, and Sepal is an sv add-on (`npx sv add sepal`). After it: 0.3.0.
+
+**Decided (Shivam, 25 and 27 Nov, 12 Dec):**
+
+- sv is pinned exactly where Sepal runs it: 1.9.0, in `create-sepal`'s
+  dependencies and in `sepal add` (`npx sv@1.9.0`, `SV` in `vite/add.js`).
+  `add.test.js` keeps those and sepal's own devDependency the same.
+- The add-on ships inside `sepal`, as its `./sv` export (sv looks for that
+  first), with `sv ^1.9.0` and `@sveltejs/sv-utils ^1.2.0` as optional
+  peers: `npx sv add sepal` runs whatever sv someone has. No separate
+  package.
+- `sveltekit(withSepal({ … }))` stays as it is (25 Nov). What sv does to
+  it is guarded, below, not designed around.
+- `sepal check` keeps running the project's own `svelte-check` and Sepal's
+  checks. `sv check` only wraps `svelte-check`, and would be a download.
+- The compatibility run (which official add-ons work in an app) is not in
+  per-PR CI: locally, and when the sv pin changes, with the results in the
+  list.
+- No `demo` option on the add-on. `packages/create/template/` goes once
+  `create-sepal` on sv passes.
+
+**sv 1.9.0, as found:**
+
+- `sv create --template minimal --types ts` writes a SvelteKit 3 project:
+  `@sveltejs/kit ^3.2.0`, `#lib` in package.json's `imports`, the options
+  inside `sveltekit({ … })` in `vite.config.ts`, no `svelte.config.js`.
+- A community add-on is an npm package with `sv` among its peers (sv
+  refuses one without), whose `./sv` export, or else its root, has the
+  add-on as default export. sv unpacks the tarball inside its own
+  `node_modules` and imports it there, with nothing installed for it: the
+  add-on can import `sv` and `@sveltejs/sv-utils`, which sv ships, and
+  nothing of its own package's dependencies.
+- `sv` exports `create()` and `add()`. `add()` does not stop at what an
+  add-on's `setup` calls unsupported; only the command does. Sepal's
+  add-on checks again in `run`.
+- **sv-utils' `svelteConfig.edit` replaces an argument of `sveltekit()`
+  that is not an object literal by `{}`**, without a word. On a Sepal app,
+  `sv add experimental` turned `sveltekit(withSepal({ adapter: adapter() }))`
+  into `sveltekit({ compilerOptions: { experimental: { async: true } } })`.
+  In 1.9.0 the add-ons that use it are `experimental`, `sveltekit-adapter`
+  and `drizzle`; tailwindcss, eslint and mdsvex do not touch the options.
+  The same happens without Sepal to `sveltekit(options)` with a variable.
+  An issue for sveltejs/cli is drafted for Shivam to file (in the pull
+  request).
+
+**Built:**
+
+1. **SvelteKit 3.5** (its own commit): sepal's peer range is `>=3.4 <3.6`.
+   On 3.5.2 the starter from tarballs checks, builds, renders and
+   navigates, and `tests/sveltekit.rs`, `tests/router_dom.rs` and the
+   Tracker's tests pass on both engines. The examples are on 3.5.
+2. **The add-on** (`packages/sepal/vite/sv.js`, `sepal/sv`). It:
+   - wraps the options `sveltekit()` is given in `withSepal()` and adds
+     `sepal()`;
+   - points the project's adapter import at `sepal/adapter`, under the
+     name it has there, and removes the old adapter's package;
+   - adds the sepal dependency, `sepal.config.ts` (or `.js`), `ssr = false`
+     in the root layout file, the scripts, the `.gitignore` lines;
+   - moves a SvelteKit or Svelte range that lets in versions outside
+     sepal's peer ranges into them (`~3.5.0` for `>=3.4 <3.6`), and says so
+     with the reason, as it says anything else of the project's own it
+     replaces (an adapter's options, a `dev` script);
+   - refuses, with the project as it was: options that are not an object
+     written in the Vite config, a `svelte.config.js`, SvelteKit 2.
+   - runs after every official add-on of the same run (`runsAfter`), so
+     they find the options as they expect.
+3. **A config without `withSepal()` stops the build with one message**
+   (`kit_setup_problems`): it was three, about what `withSepal()` adds.
+   That is what a direct `npx sv add experimental` leaves. Dev is
+   `vite build --watch`, the same stop.
+4. **`sepal add <add-on>`** takes `withSepal()` off for sv and puts it
+   back after, also when sv fails (`unwrap`, `wrap`, `forward` in
+   `vite/add.js`, in place with acorn). When it cannot go back, the config
+   is restored from the copy and the error says so. sv's real
+   `experimental` goes through it in `add.test.js`.
+5. **`<link rel="icon">` in `<svelte:head>` is dropped without a warning**
+   (`head.js`): `sv create` writes one into the root layout. Other links
+   warn as before.
+
+**Tests:** `test/sv.test.js` (the add-on through sv's `add()` on what `sv
+create` writes and on `test/sv-existing/`, a project someone already had:
+adapter-static under a name of its own with options, an option of its own,
+a `vite.config.js`); the template test loads the add-on out of the packed
+sepal from inside a copy of sv's folder, builds and renders both projects
+and runs it a second time, which changes nothing. `SEPAL_SV=<version>`
+runs that on another sv; the nightly job does, on the newest.
+
+**Open check, before this item is done:** the template test's load is a
+stand-in (the packed sepal unpacked next to a copy of sv, sv-utils beside
+it as npm and pnpm both place it). A real `npx sv add sepal` needs sepal
+on npm: run it against the next published pre-release, on a fresh `sv
+create` and on an existing project, with npm and with pnpm. No version in
+the command: sv asks the registry for `sepal/latest` (sv 1.9.0,
+`parseNpmSpecifier`), and until sepal has a stable release every
+pre-release moves `latest` as well as its own tag (`dist_tags` in
+`scripts/publish.js`; 12 Dec 2026: `latest` and `alpha` are both
+0.3.0-alpha.1). Once a stable release exists, a pre-release is `npx sv add
+sepal@alpha`.
+
+6. **`create-sepal` on sv.** `create()` (minimal, TypeScript), then
+   `add()` with the add-ons given to `--add` and Sepal's, imported from
+   `sepal/sv`. `packages/create/template/` is gone. Its `static/logo.svg`
+   did not feed the app icon (`static/icon.png` does, else sepal's).
+   **What create installs first, measured:** 46 packages, 64 MB on disk on
+   darwin-arm64 with a warm store: the host 19 MB, Vite's toolchain 29 MB
+   (rolldown's and lightningcss's binaries, which sepal's peers bring when
+   peers are installed automatically, pnpm's default), svelte 4 MB, sv and
+   sv-utils 3 MB. The project's own install takes all but sv from the
+   store. **Not fixed here, proposed:** copy `vite/sv.js` and
+   `vite/addons.js` into `create-sepal` at `prepack`, with a test that the
+   copies are the same files, so `create-sepal` depends on sv alone (3 MB).
+7. **The compatibility list** (`vite/addons.js`): `WORKS`, `NOT_YET` with
+   the reasons, `TRIED_WITH`. `create-sepal --add` and `sepal add` read it.
+   The run is by hand: `SEPAL_ADDONS=<names> pnpm run test:template`
+   creates a project per add-on, checks, builds and renders it
+   (`SEPAL_KEEP=<dir>` keeps the screenshots). On sv 1.9.0, 12 Dec 2026,
+   all nine tried passed that. Listed, each used once for what it is for:
+   tailwindcss, mdsvex, enhanced-img, prettier, eslint, vitest (unit tests
+   only), ai-tools. Left out: devtools and experimental, which were not
+   used for anything in an app. `sv.test.js` fails when the pin leaves
+   `TRIED_WITH`.
+
+**Not done, known:**
+
+- sv's README.md in a new project still talks about `npm run dev --
+  --open` and deploying: it is sv's file, and the add-on leaves it.
+- `create-sepal --add` gives each add-on its defaults. sv's
+  `name=option:value` is only understood by `sepal add`, which hands it
+  to sv.
+- With eslint and vitest together, `lint` finds one error in the test
+  file sv's vitest add-on writes (`no-floating-promises`). It is sv's.
+
 ## position: sticky, in Sepal's blitz-dom (8 Dec 2026)
 
 Branch `sticky`. Blitz main has no sticky positioning (DioxusLabs/blitz#887

@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### The CLI is built on sv, and Sepal is an sv add-on
+
+- **`npx sv add sepal`** makes a SvelteKit 3 project a Sepal app: the
+  add-on is in the `sepal` package (`sepal/sv`). It says what it replaced
+  of the project's own, and refuses SvelteKit 2, a `svelte.config.js` and
+  options it cannot edit, leaving the project as it was.
+- **`pnpm create sepal` creates what `sv create` creates** (minimal,
+  TypeScript) and applies that add-on. The starter's own template is gone:
+  no Tailwind, About page or logo in a new project. `pnpm create sepal
+  my-app --add tailwindcss` brings Tailwind back; `--add` takes sv's
+  official add-ons that work in an app.
+- **`sepal add <add-on>` runs a pinned sv** (1.9.0) instead of whichever
+  `npx sv` finds, refuses the add-ons that cannot work in an app yet
+  (playwright, storybook, better-auth, drizzle, paraglide,
+  sveltekit-adapter), and keeps `withSepal()` around SvelteKit's options:
+  sv's add-ons that edit them replace it otherwise.
+- **A `vite.config.ts` without `withSepal()` stops the build with one
+  message** instead of three. It is what `npx sv add experimental` leaves.
+- **SvelteKit 3.5.** sepal's peer range is `>=3.4 <3.6`.
+- `<link rel="icon">` in `<svelte:head>` no longer warns; sv's root layout
+  has one.
+- sepal has two new optional peers, `sv` and `@sveltejs/sv-utils`, which
+  only the add-on uses.
+
 ### `backdrop-filter: blur()` in a window
 
 - **Frosted glass is drawn, and apps that use it start paying for it.**

@@ -22,7 +22,8 @@
     "gui",
     "vite",
     "vite-plugin",
-    "svelte-blitz"
+    "svelte-blitz",
+    "sv-add"
   ],
   "type": "module",
   "bin": {
@@ -112,6 +113,10 @@
       "types": "./types/vite/adapter.d.ts",
       "default": "./vite/adapter.js"
     },
+    "./sv": {
+      "types": "./types/vite/sv.d.ts",
+      "default": "./vite/sv.js"
+    },
     "./sveltekit": {
       "types": "./types/vite/sveltekit.d.ts",
       "default": "./vite/sveltekit.js"
@@ -141,17 +146,27 @@
     "svelte": "^5.59.0",
     "@sveltejs/vite-plugin-svelte": ">=7",
     "vite": ">=8",
-    "@sveltejs/kit": ">=3.4 <3.5"
+    "@sveltejs/kit": ">=3.4 <3.6",
+    "sv": "^1.9.0",
+    "@sveltejs/sv-utils": "^1.2.0"
   },
   "peerDependenciesMeta": {
     "@sveltejs/kit": {
       "optional": true
+    },
+    "sv": {
+      "optional": true
+    },
+    "@sveltejs/sv-utils": {
+      "optional": true
     }
   },
   "devDependencies": {
-    "@sveltejs/kit": "^3.4.0",
+    "@sveltejs/kit": "^3.5.2",
+    "@sveltejs/sv-utils": "1.2.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/node": "^26.6.6",
+    "sv": "1.9.0",
     "svelte": "^5.59.1",
     "typescript": "^6.0.3",
     "vite": "^8.3.8"
