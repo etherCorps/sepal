@@ -101,7 +101,13 @@ runs that on another sv; the nightly job does, on the newest.
 stand-in (the packed sepal unpacked next to a copy of sv, sv-utils beside
 it as npm and pnpm both place it). A real `npx sv add sepal` needs sepal
 on npm: run it against the next published pre-release, on a fresh `sv
-create` and on an existing project, with npm and with pnpm.
+create` and on an existing project, with npm and with pnpm. No version in
+the command: sv asks the registry for `sepal/latest` (sv 1.9.0,
+`parseNpmSpecifier`), and until sepal has a stable release every
+pre-release moves `latest` as well as its own tag (`dist_tags` in
+`scripts/publish.js`; 12 Dec 2026: `latest` and `alpha` are both
+0.3.0-alpha.1). Once a stable release exists, a pre-release is `npx sv add
+sepal@alpha`.
 
 6. **`create-sepal` on sv.** `create()` (minimal, TypeScript), then
    `add()` with the add-ons given to `--add` and Sepal's, imported from

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { add, create } from 'sv';
+import { unwrap, wrap } from '../vite/add.js';
 import addon, { tidy } from '../vite/sv.js';
 
 /** @param {string} path */
@@ -50,6 +51,17 @@ function existing(name) {
 /** @param {string} dir @param {string} file */
 const read = (dir, file) => readFileSync(join(dir, file), 'utf8');
 
+/**
+ * What `sepal add` does to the config around an add-on of sv's that leaves
+ * it alone: withSepal() off, and on again. Byte for byte the file it was.
+ * @param {string} config
+ */
+function off_and_on(config) {
+	const bare = unwrap(config);
+	assert.ok(bare && !bare.includes('withSepal('), `withSepal() did not come off:\n${bare}`);
+	assert.equal(wrap(bare), config, 'withSepal() off and on again changed the config');
+}
+
 try {
 	assert.equal(tidy('>=3.4 <3.5'), '~3.4.0');
 	assert.equal(tidy('>=3.4 <3.6'), '~3.5.0');
@@ -73,6 +85,7 @@ try {
 		// The project's own options are still the ones passed on.
 		assert.match(config, /runes: \(\{ filename \}\)/);
 		assert.doesNotMatch(config, /adapter-auto/, 'the note about adapter-auto is left');
+		off_and_on(config);
 
 		const pkg = JSON.parse(read(dir, 'package.json'));
 		assert.equal(pkg.dependencies.sepal, `^${own.version}`);
@@ -106,6 +119,7 @@ try {
 		assert.doesNotMatch(config, /adapter-static/);
 		assert.match(config, /sveltekit\(withSepal\(\{[\s\S]*version: \{ name: 'field-notes-1' \},[\s\S]*adapter: staticAdapter\(\)\s*\}\)\),\s*sepal\(\)/, config);
 		assert.match(config, /build: \{ target: 'es2022' \}/);
+		off_and_on(config);
 
 		const pkg = JSON.parse(read(dir, 'package.json'));
 		assert.equal(pkg.devDependencies['@sveltejs/adapter-static'], undefined);
