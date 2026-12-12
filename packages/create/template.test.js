@@ -7,13 +7,20 @@
 //
 // Needs the npm registry, or a warm pnpm store, for the template's dependencies.
 //
-// SEPAL_KIT=<version or tag> builds the starter against another
-// @sveltejs/kit than the one it pins (CI's `kit-latest` job: the newest).
+// Then Sepal's add-on for sv, out of the packed sepal and loaded the way sv
+// loads a community add-on (`npx sv add sepal`): on the project `sv create`
+// writes and on one someone already had. Each is built, rendered, and given
+// the add-on a second time, which changes nothing.
+//
+// SEPAL_KIT=<version or tag> builds everything against another
+// @sveltejs/kit than the one pinned (CI's `kit-latest` job: the newest).
+// SEPAL_SV=<version or tag> runs the add-on on another sv than the one
+// sepal is developed with (the same job: the newest).
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { platform } from '../host/index.js';
 
@@ -61,6 +68,24 @@ try {
 		assert(!existsSync(join(packages, 'sepal/vite/Cargo.lock')), 'packing left the host’s lock in packages/sepal/vite');
 	}
 
+	/**
+	 * Install a project's dependencies. What is tested is this checkout, not
+	 * what is published: the overrides stand in for the registry. Its own
+	 * workspace file also keeps the project out of this repository's workspace.
+	 * @param {string} app
+	 */
+	const install = (app) => {
+		const overrides = Object.entries(tarballs)
+			.filter(([name]) => name !== 'create-sepal')
+			// `/` on Windows too: a backslash in a quoted YAML string starts an escape.
+			.map(([name, tarball]) => `  "${name}": "file:${tarball.replaceAll('\\', '/')}"\n`);
+		// Outside sepal's peer range on purpose: this is how a new SvelteKit gets tried.
+		if (process.env.SEPAL_KIT) overrides.push(`  "@sveltejs/kit": "${process.env.SEPAL_KIT}"\n`);
+		writeFileSync(join(app, 'pnpm-workspace.yaml'), `packages: []\noverrides:\n${overrides.join('')}`);
+		run('pnpm', ['install', '--prefer-offline'], app);
+	};
+	const host_built = existsSync(join(packages, `calyx-${platform()}`, 'bin'));
+
 	// Run the create script out of its tarball, so a file missing from the package shows up here.
 	const create = join(scratch, 'create');
 	mkdirSync(create);
@@ -80,16 +105,7 @@ try {
 		assert(pkg.scripts.check.startsWith('svelte-kit sync && svelte-check'), `check does not sync first: ${pkg.scripts.check}`);
 		assert(readFileSync(join(app, 'sepal.config.ts'), 'utf8').includes('name: "My App"'), 'app name not filled in');
 
-		// What is tested is this checkout, not what is published: the overrides stand in for the registry. Its own
-		// workspace file also keeps the project out of this repository's workspace.
-		const overrides = Object.entries(tarballs)
-			.filter(([name]) => name !== 'create-sepal')
-			// `/` on Windows too: a backslash in a quoted YAML string starts an escape.
-			.map(([name, tarball]) => `  "${name}": "file:${tarball.replaceAll('\\', '/')}"\n`);
-		// Outside sepal's peer range on purpose: this is how a new SvelteKit gets tried.
-		if (process.env.SEPAL_KIT) overrides.push(`  "@sveltejs/kit": "${process.env.SEPAL_KIT}"\n`);
-		writeFileSync(join(app, 'pnpm-workspace.yaml'), `packages: []\noverrides:\n${overrides.join('')}`);
-		run('pnpm', ['install', '--prefer-offline'], app);
+		install(app);
 		const kit = JSON.parse(readFileSync(join(app, 'node_modules/@sveltejs/kit/package.json'), 'utf8')).version;
 		console.log(`template: @sveltejs/kit ${kit}`);
 
@@ -121,7 +137,7 @@ try {
 		assert(all('.js').includes('back home'), 'routes were not built');
 		assert(all('.css').includes('.bg-indigo-600'), 'Tailwind classes are missing from the stylesheets');
 
-		if (existsSync(join(packages, `calyx-${platform()}`, 'bin'))) {
+		if (host_built) {
 			const shot = join(scratch, 'template.png');
 			run('pnpm', ['exec', 'sepal', 'screenshot', shot], app);
 			assert(existsSync(shot), 'the CLI did not render a screenshot');
@@ -130,6 +146,83 @@ try {
 			console.log(`template: no built host for ${platform()}; skipped the render`);
 		}
 	}
+	// Sepal's add-on, as `npx sv add sepal` gets it: sv unpacks sepal's
+	// tarball inside its own node_modules and imports `sepal/sv` from
+	// there, with nothing installed for it. npm and pnpm both put what sv
+	// depends on next to sv, so one layout stands for both.
+	{
+		let sv = realpathSync(join(packages, 'sepal/node_modules/sv'));
+		if (process.env.SEPAL_SV) {
+			const other = join(scratch, 'other-sv');
+			mkdirSync(other);
+			writeFileSync(join(other, 'package.json'), '{ "private": true }\n');
+			writeFileSync(join(other, 'pnpm-workspace.yaml'), 'packages: []\n');
+			run('pnpm', ['add', `sv@${process.env.SEPAL_SV}`], other);
+			sv = realpathSync(join(other, 'node_modules/sv'));
+		}
+		const layout = join(scratch, 'sv/node_modules');
+		// Not what an earlier `sv add` left inside sv: the add-ons it loaded.
+		for (const name of ['sv', '@sveltejs/sv-utils']) {
+			cpSync(join(dirname(sv), name), join(layout, name), { recursive: true, dereference: true, filter: (from) => from !== join(sv, 'node_modules') });
+		}
+		const loaded = join(layout, 'sv/node_modules/sepal');
+		mkdirSync(loaded, { recursive: true });
+		run('tar', ['-xzf', tarballs.sepal, '-C', loaded, '--strip-components', '1'], scratch);
+		console.log(`template: sv ${JSON.parse(readFileSync(join(layout, 'sv/package.json'), 'utf8')).version}`);
+		// What `create-sepal` does: sv's own `create()` and `add()`, with the add-on handed to it.
+		const apply = join(layout, 'sv/apply.mjs');
+		writeFileSync(
+			apply,
+			`import { add, create } from 'sv';
+const [cwd, fresh] = process.argv.slice(2);
+if (fresh) create({ cwd, name: 'fresh', template: 'minimal', types: 'typescript' });
+const { default: sepal } = await import('sepal/sv');
+const { status } = await add({ addons: { sepal }, cwd, options: { sepal: { name: 'From sv' } }, packageManager: 'pnpm' });
+if (status.sepal !== 'success') throw new Error(status.sepal.join('\\n'));
+console.log(sepal.nextSteps({ packageManager: 'pnpm' }).join('\\n'));
+`
+		);
+
+		/** A project's own files and their text. @param {string} dir */
+		const snapshot = (dir) =>
+			readdirSync(dir, { recursive: true })
+				.map(String)
+				.filter((file) => !/(^|[\\/])(node_modules|dist|\.svelte-kit)([\\/]|$)|^pnpm-(lock|workspace)\.yaml$/.test(file) && !existsSync(join(dir, file, '.')))
+				.sort()
+				.map((file) => `${file}\n${readFileSync(join(dir, file), 'utf8')}`)
+				.join('\n');
+
+		const fresh = join(scratch, 'fresh');
+		mkdirSync(fresh);
+		const existing = join(scratch, 'existing');
+		cpSync(join(packages, 'sepal/test/sv-existing'), existing, { recursive: true });
+		renameSync(join(existing, 'gitignore'), join(existing, '.gitignore'));
+
+		for (const app of [fresh, existing]) {
+			const said = run('node', [apply, app, ...(app === fresh ? ['create'] : [])], scratch);
+			// A project on a newer SvelteKit than sepal's range is told why it was moved.
+			if (app === existing) assert(/@sveltejs\/kit was \^3\.5\.0 and is now /.test(said), `the add-on did not say that it moved SvelteKit:\n${said}`);
+			install(app);
+			if (app === fresh) run('pnpm', ['run', 'check'], app);
+			run('pnpm', ['run', 'build'], app);
+			const manifest = JSON.parse(readFileSync(join(app, 'dist/app.json'), 'utf8'));
+			assert(manifest.name === 'From sv', `the add-on's project is called ${manifest.name}`);
+			assert(readFileSync(join(app, 'dist/index.html'), 'utf8').includes('__sveltekit'), 'the add-on’s project was not built with SvelteKit');
+			const text = readdirSync(join(app, 'dist'), { recursive: true }).map(String).filter((file) => file.endsWith('.js')).map((file) => readFileSync(join(app, 'dist', file), 'utf8')).join('\n');
+			assert(text.includes(app === fresh ? 'Welcome to SvelteKit' : 'Field notes'), 'the project’s page is not in the build');
+			if (host_built) {
+				const shot = join(scratch, 'addon.png');
+				rmSync(shot, { force: true });
+				run('pnpm', ['exec', 'sepal', 'screenshot', shot], app);
+				assert(existsSync(shot), 'the CLI did not render the add-on’s project');
+			}
+			const first = snapshot(app);
+			run('node', [apply, app], scratch);
+			assert(snapshot(app) === first, `a second run of the add-on changed the ${app === fresh ? 'fresh' : 'existing'} project`);
+			console.log(`template: the add-on on ${app === fresh ? 'what sv creates' : 'an existing project'}: built${host_built ? ' and rendered' : ''}`);
+		}
+	}
+
 	// The plugin template, as someone outside this repository gets it: sepal
 	// from crates.io by a caret, in the crate and in the package's peer range,
 	// and the patched crates from the release's tag. Not built here: its

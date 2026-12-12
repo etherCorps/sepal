@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
     paths-ignore: ['**/*.md', 'compare/results/**', 'docs/**']
-  # kit-latest, once a day.
+  # kit-latest (the newest SvelteKit and sv), once a day.
   schedule:
     - cron: '17 4 * * *'
   # By hand: kit-latest, or the Windows job, which runs no other way.
@@ -69,31 +69,36 @@ jobs:
   # sepal's peer range stops at the SvelteKit it was tested with, because
   # sepal() edits SvelteKit's client source. This builds the starter on
   # the newest SvelteKit, so a release that breaks those edits shows up here
-  # within a day. It does nothing while the newest is the lockfile's, which
-  # every other job tests. It may fail: the range is raised by hand, after a
-  # look.
+  # within a day. The same for sv: `npx sv add sepal` runs Sepal's add-on on
+  # whatever sv someone has, so it is run here on the newest. It does
+  # nothing while the newest of both is the lockfile's, which every other
+  # job tests. It may fail: the ranges are raised by hand, after a look.
   kit-latest:
-    name: starter on the newest SvelteKit
+    name: starter and add-on on the newest SvelteKit and sv
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.job == 'kit-latest')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
     steps:
       - uses: actions/checkout@v5
-      - name: Is there a newer SvelteKit than the lockfile's?
-        id: kit
+      - name: Is there a newer SvelteKit or sv than the lockfile's?
+        id: newest
         run: |
-          locked=$(grep -oE "^  '@sveltejs/kit@[0-9][^'(]*" pnpm-lock.yaml | sed 's/.*@//' | sort -uV | tail -1)
-          newest=$(npm view @sveltejs/kit version)
-          echo "@sveltejs/kit: lockfile $locked, newest $newest" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "newest=$newest" >> "$GITHUB_OUTPUT"
-          if [ "$locked" != "$newest" ]; then echo "newer=true" >> "$GITHUB_OUTPUT"; else echo "Nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"; fi
-      - if: steps.kit.outputs.newer == 'true'
+          kit_locked=$(grep -oE "^  '@sveltejs/kit@[0-9][^'(]*" pnpm-lock.yaml | sed 's/.*@//' | sort -uV | tail -1)
+          kit=$(npm view @sveltejs/kit version)
+          sv_locked=$(grep -oE "^  sv@[0-9][^:(]*" pnpm-lock.yaml | sed 's/.*@//' | sort -uV | tail -1)
+          sv=$(npm view sv version)
+          echo "@sveltejs/kit: lockfile $kit_locked, newest $kit" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "sv: lockfile $sv_locked, newest $sv" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "kit=$kit" >> "$GITHUB_OUTPUT"
+          echo "sv=$sv" >> "$GITHUB_OUTPUT"
+          if [ "$kit_locked" != "$kit" ] || [ "$sv_locked" != "$sv" ]; then echo "newer=true" >> "$GITHUB_OUTPUT"; else echo "Nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"; fi
+      - if: steps.newest.outputs.newer == 'true'
         uses: ./.github/actions/setup
-      - if: steps.kit.outputs.newer == 'true'
+      - if: steps.newest.outputs.newer == 'true'
         run: pnpm install --frozen-lockfile
-      - if: steps.kit.outputs.newer == 'true'
-        run: SEPAL_KIT=${{ steps.kit.outputs.newest }} pnpm run test:template
+      - if: steps.newest.outputs.newer == 'true'
+        run: SEPAL_KIT=${{ steps.newest.outputs.kit }} SEPAL_SV=${{ steps.newest.outputs.sv }} pnpm run test:template
 
   # Windows is on hold (23 Nov 2026): the host builds and most of its tests
   # pass, see HANDOVER.md for what is left. Twenty minutes on every push is
