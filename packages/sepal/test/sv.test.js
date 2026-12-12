@@ -52,7 +52,8 @@ const read = (dir, file) => readFileSync(join(dir, file), 'utf8');
 
 try {
 	assert.equal(tidy('>=3.4 <3.5'), '~3.4.0');
-	assert.equal(tidy('>=3.4 <3.6'), '>=3.4 <3.6');
+	assert.equal(tidy('>=3.4 <3.6'), '~3.5.0');
+	assert.equal(tidy('>=3.4 <4.0'), '>=3.4 <4.0');
 	assert.equal(tidy('^5.59.0'), '^5.59.0');
 	const kit_range = tidy(own.peerDependencies['@sveltejs/kit']);
 
@@ -117,8 +118,9 @@ try {
 		assert.equal(read(dir, 'src/routes/+layout.js'), 'export const prerender = true;\n\n// An app in a window has no server: every page is rendered here.\nexport const ssr = false;\n');
 		assert.match(read(dir, '.gitignore'), /^\/build\n\n# Sepal.*\ndist\nbundle\n$/m);
 
-		// Nothing of theirs is changed without a word: the SvelteKit range
-		// lowered, with the reason, the adapter's options, the dev script.
+		// Nothing of theirs is changed without a word: the SvelteKit range,
+		// which let in releases sepal is not tested with, the adapter's
+		// options, the dev script.
 		const all = said.join('\n');
 		assert.match(all, new RegExp(`@sveltejs/kit was \\^3\\.5\\.0 and is now ${kit_range.replace('.', '\\.')}: Sepal edits SvelteKit's client`), all);
 		assert.match(all, /the options @sveltejs\/adapter-static was given are gone/, all);

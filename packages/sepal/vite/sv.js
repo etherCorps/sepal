@@ -23,13 +23,14 @@ const SCRIPTS = {
 const BY_HAND = `sveltekit(withSepal({ adapter: adapter() })), then sepal(), with \`import adapter from 'sepal/adapter'\` and \`import { sepal, withSepal } from 'sepal/vite'\``;
 
 /**
- * What a project's package.json gets for one of sepal's peer ranges:
- * `>=3.4 <3.5` reads better there as `~3.4.0`.
+ * What a project's package.json gets for one of sepal's peer ranges. For
+ * `>=3.4 <3.6` that is `~3.5.0`: the newest minor sepal is tested with,
+ * and no further, which is what the range says.
  * @param {string} range
  */
 export function tidy(range) {
-	const one_minor = /^>=(\d+)\.(\d+) <(\d+)\.(\d+)$/.exec(range);
-	if (one_minor && one_minor[1] === one_minor[3] && Number(one_minor[4]) === Number(one_minor[2]) + 1) return `~${one_minor[1]}.${one_minor[2]}.0`;
+	const minors = /^>=(\d+)\.(\d+) <(\d+)\.(\d+)$/.exec(range);
+	if (minors && minors[1] === minors[3] && Number(minors[4]) > Number(minors[2])) return `~${minors[1]}.${Number(minors[4]) - 1}.0`;
 	return range;
 }
 
