@@ -123,20 +123,31 @@ try {
 			const edits = plugins.find((plugin) => plugin.name === 'sepal:sveltekit');
 			assert.equal(edits.transform('<input bind:value={text} />', join(project, 'src/routes/+page.svelte')), undefined);
 
-			// Both edits to SvelteKit's client.js, on the one installed: the root
-			// component is mounted with Sepal's renderer, and a click on a link
-			// out of the app no longer leaves `is_navigating` set.
-			const client = fileURLToPath(new URL('../node_modules/@sveltejs/kit/src/runtime/client/client.js', import.meta.url));
-			const theirs = readFileSync(client, 'utf8');
+			// The edits to SvelteKit's client, on the one installed. In client.js:
+			// the root component is mounted with Sepal's renderer, and a click on
+			// a link out of the app no longer leaves `is_navigating` set.
+			/** @param {string} name */
+			const theirs = (name) => fileURLToPath(new URL(`../node_modules/@sveltejs/kit/src/runtime/client/${name}`, import.meta.url));
 			const stop = { error: (/** @type {string} */ message) => { throw new Error(message); } };
-			const ours = edits.transform.call(stop, theirs, client).code;
+			const client = readFileSync(theirs('client.js'), 'utf8');
+			const ours = edits.transform.call(stop, client, theirs('client.js')).code;
 			assert.ok(ours.includes('renderer: __sepal_renderer,'));
 			const notes = (/** @type {string} */ code) => code.split('is_navigating = true;').length - 1;
-			assert.equal(notes(ours), notes(theirs) - 1, 'one place fewer sets is_navigating');
+			assert.equal(notes(ours), notes(client) - 1, 'one place fewer sets is_navigating');
 			assert.match(ours, /type: 'link', event \}\)\) \{\n\t+\/\/ sepal: [^\n]*\n\t+\} else \{\n\t+event\.preventDefault\(\);/);
-			// A SvelteKit that changed either place stops the build, saying which.
-			assert.throws(() => edits.transform.call(stop, theirs.replace('being called when the page unloads', 'called on unload'), client), /changed what it notes after a click on a link out of the app/);
-			assert.throws(() => edits.transform.call(stop, theirs.replace('render(Root, {', 'render(Root, target, {'), client), /changed how it mounts its root component/);
+			// Every anchor: the file as it is goes through, and with that one
+			// place changed, and nothing else, the build stops and names the edit.
+			for (const [name, there, changed, says] of /** @type {[string, string, string, RegExp][]} */ ([
+				['entry.js', 'export function init(payload) {', 'export function init(data) {', /changed how its client starts/],
+				['bundle.js', 'export function start(element, options) {', 'export function start(target, options) {', /changed how its single bundle starts/],
+				['client.js', 'render(Root, {', 'render(Root, target, {', /changed how it mounts its root component/],
+				['client.js', 'being called when the page unloads', 'called on unload', /changed what it notes after a click on a link out of the app/]
+			])) {
+				const code = readFileSync(theirs(name), 'utf8');
+				assert.ok(code.includes(there), `${name} no longer has "${there}"`);
+				assert.ok(edits.transform.call(stop, code, theirs(name)).code.length > code.length - 40);
+				assert.throws(() => edits.transform.call(stop, code.replace(there, changed), theirs(name)), says, `${name} with "${there}" changed`);
+			}
 		} finally {
 			process.chdir(here);
 		}
