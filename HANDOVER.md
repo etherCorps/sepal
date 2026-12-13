@@ -53,8 +53,8 @@ a click does. The middle button does nothing, as before (below).
 said, for a click, Enter after Tab, a click with Meta held,
 `target="_blank"`, `mailto:`, `tel:`, a cancelled click, links
 inside the app, `javascript:`, `download`. `tests/router_dom.rs`: a link
-out of a SvelteKit app, and the router working after it; and the known
-bug below, as a test that is expected to fail. `sv.test.js`: the permission
+out of a SvelteKit app, the router working after it, and the two
+`beforeNavigate` tests below. `sv.test.js`: the permission
 and its comment in both projects' config, and a config that took it out
 is left alone by a second run. The template test: the starter's manifest
 has `{"open":true}` and nothing else. **No test opens anything:** the
@@ -76,33 +76,46 @@ run. Shivam's look is still owed: create an app, click the link.
 starts the host with its stderr inherited. From the code; the real-window
 run above was dev's.
 
-**Known bug, not fixed: `beforeNavigate` is skipped once after a link
-out.** The case: an app guards unsaved changes in `beforeNavigate`. The
-user clicks a link out of the app, comes back, and clicks a link inside
-it: the guard does not run, and the changes are lost without a question.
-Why: for a click on another origin SvelteKit calls the guard (with
+**`beforeNavigate` after a link out: fixed with a third edit to
+SvelteKit's client** (Shivam, 13 Dec 2026; its own commit). The case: an
+app guards unsaved changes in `beforeNavigate`. The user clicks a link out
+of the app, comes back, and clicks a link inside it: the guard did not
+run. For a click on another origin SvelteKit asks the guard (with
 `willUnload: true`) and, when it does not cancel, sets its private
-`is_navigating`, so that the `beforeunload` that follows in a browser
-does not call the guard twice (`client.js`, the "Ignore the following but
-fire beforeNavigate" branch). Here nothing unloads. The flag stays set
-until a navigation has finished, and `_before_navigate` skips the
-callbacks while it is set: one navigation. It was so before this branch
-too; the link just did nothing visible then.
-`before_navigate_runs_for_the_navigation_after_a_link_out`
-(`tests/router_dom.rs`, both engines) shows it and is
-`#[should_panic]`: when it fails, the bug is fixed and the mark goes.
-What a fix would take, not decided:
+`is_navigating`, so that the `beforeunload` that follows in a browser does
+not ask the guard twice. Here nothing unloads; the flag stayed set until a
+navigation had finished, and `_before_navigate` skips the callbacks while
+it is set. It was so before this branch too.
 
-- A third edit in the `patch` table (`vite/vite.js`): that branch without
-  its `is_navigating = true`. Three lines of SvelteKit's, one more anchor
-  to carry across SvelteKit releases, and the guard keeps hearing of
-  links out as it does now.
-- Or on Sepal's side, no edit: follow links out from a `click` listener on
-  `<html>` added before SvelteKit's (the DOM layer loads first), which
-  cancels the click, so SvelteKit returns before that branch. Then the
-  guard is never called for a link out (today it is, with `willUnload`),
-  and a `preventDefault()` from a listener on `document` or `window`
-  comes too late to stop the open.
+- **The edit:** the fourth entry of `patch` in `vite/vite.js`, the second
+  for `client.js` (a file can have several now; each is looked for, and a
+  missing one stops the build naming it). It finds the four lines `if
+  (_before_navigate({ url, type: 'link', event })) {`, SvelteKit's two
+  comment lines and `is_navigating = true;`, and leaves the `if` with a
+  comment. So `sepal()` edits **three places** in SvelteKit's client now:
+  the entry (`entry.js`, or `bundle.js` for one bundle), the root
+  component's mount, and this. The same lines are in 3.4.0 and 3.5.2.
+- **What else reads the flag** (kit 3.5.2, all of `client.js`): the
+  `beforeunload` listener, which is what it was set for and which an app
+  never gets (nothing in `packages/sepal/src` sends that event);
+  `_before_navigate`, the bug; and `init_snapshots`, which hands out no
+  snapshot index while it is set, so it too was wrong until a navigation
+  finished. Nothing on the path needs it set. The same branch serves
+  `data-sveltekit-reload` links inside the app, which reload nothing here
+  either.
+- **Tests:** `before_navigate_runs_for_the_navigation_after_a_link_out`
+  is an ordinary test now, and
+  `a_guard_that_cancels_keeps_a_link_out_from_opening` is new: SvelteKit
+  cancels the click when a callback cancels, so nothing is asked of the
+  host (`tests/router_dom.rs`, both engines; the probe's layout has the
+  guard and a button for "unsaved"). `preset.test.js` runs the edits on
+  the installed `client.js`: one `is_navigating = true` fewer, and a
+  `client.js` with either anchor changed stops with that edit's message.
+- **The nightly job** (`kit-latest`) builds the starter on the newest
+  SvelteKit through `test:template`; that build bundles `client.js`
+  through these edits, so a release that changes the four lines fails
+  there, as for the other anchors. Not run on Actions with this edit
+  yet: it reaches main with this branch.
 
 **Known, left:** `data-sveltekit-reload` links inside the app still do
 nothing.

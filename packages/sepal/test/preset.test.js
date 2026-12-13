@@ -122,6 +122,21 @@ try {
 			);
 			const edits = plugins.find((plugin) => plugin.name === 'sepal:sveltekit');
 			assert.equal(edits.transform('<input bind:value={text} />', join(project, 'src/routes/+page.svelte')), undefined);
+
+			// Both edits to SvelteKit's client.js, on the one installed: the root
+			// component is mounted with Sepal's renderer, and a click on a link
+			// out of the app no longer leaves `is_navigating` set.
+			const client = fileURLToPath(new URL('../node_modules/@sveltejs/kit/src/runtime/client/client.js', import.meta.url));
+			const theirs = readFileSync(client, 'utf8');
+			const stop = { error: (/** @type {string} */ message) => { throw new Error(message); } };
+			const ours = edits.transform.call(stop, theirs, client).code;
+			assert.ok(ours.includes('renderer: __sepal_renderer,'));
+			const notes = (/** @type {string} */ code) => code.split('is_navigating = true;').length - 1;
+			assert.equal(notes(ours), notes(theirs) - 1, 'one place fewer sets is_navigating');
+			assert.match(ours, /type: 'link', event \}\)\) \{\n\t+\/\/ sepal: [^\n]*\n\t+\} else \{\n\t+event\.preventDefault\(\);/);
+			// A SvelteKit that changed either place stops the build, saying which.
+			assert.throws(() => edits.transform.call(stop, theirs.replace('being called when the page unloads', 'called on unload'), client), /changed what it notes after a click on a link out of the app/);
+			assert.throws(() => edits.transform.call(stop, theirs.replace('render(Root, {', 'render(Root, target, {'), client), /changed how it mounts its root component/);
 		} finally {
 			process.chdir(here);
 		}

@@ -481,10 +481,11 @@ What is different from SvelteKit on the web:
 - **No scroll restoration**, and whatever else needs a part of the browser
   that the DOM layer does not have (see "Component libraries").
 
-How it works, and what can break: `sepal()` edits two places in SvelteKit's
-own client code as it is bundled (to load the DOM layer first, and to mount
-SvelteKit's root component with this renderer), and the host loads the page
-SvelteKit wrote, as a browser would. Those edits follow SvelteKit's source. If a SvelteKit release changes
+How it works, and what can break: `sepal()` edits three places in SvelteKit's
+own client code as it is bundled (to load the DOM layer first, to mount
+SvelteKit's root component with this renderer, and to drop the note that a
+click on a link out of the app unloads the page, which it does not here),
+and the host loads the page SvelteKit wrote, as a browser would. Those edits follow SvelteKit's source. If a SvelteKit release changes
 those lines, the build stops and says so. Tested with 3.4 and 3.5.2, which is why
 the peer range stops before 3.6; CI builds the starter against the newest
 SvelteKit too (`kit-latest`, allowed to fail), and the range is raised by
@@ -512,8 +513,9 @@ and `start` alike):
   nothing, and says so.
 - `tel:`, `file:` and any other scheme are refused, as `open()` refuses
   them. A `download` link and a `javascript:` one do nothing.
-- Known bug: SvelteKit's `beforeNavigate` callbacks do not run for the
-  first navigation inside the app after a click on a link out of it.
+- SvelteKit's `beforeNavigate` callbacks are asked about a link out, as
+  in a browser (`willUnload` is true), and one that cancels keeps the
+  link from opening.
 
 ### Apps without routes
 

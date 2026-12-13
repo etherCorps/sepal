@@ -9,9 +9,12 @@
   word: the link on the page `sv create` writes, for one. It needs
   `permissions.open`, as `open()` does; without it nothing opens, and the
   terminal says why, once per address. Enter on a focused link and a
-  click with a key held do the same as a click. Known bug: the first
-  navigation inside a SvelteKit app after such a click skips its
-  `beforeNavigate` callbacks.
+  click with a key held do the same as a click.
+- **`beforeNavigate` runs for the navigation after a click on a link out
+  of the app.** SvelteKit skipped it once, expecting the page to unload:
+  an app's question about unsaved changes was not asked. A third edit to
+  SvelteKit's client takes that out. A guard that cancels keeps a link out
+  from opening.
 - **New projects have `open: true`** in `sepal.config.ts`: the add-on
   writes it, with a comment saying what it allows. A project that has a
   `sepal.config` already is not touched, and stays as it was: without the

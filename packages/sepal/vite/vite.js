@@ -465,8 +465,9 @@ export function kit_setup_problems(config) {
 
 /**
  * The edits to SvelteKit's client. Each names the file, what to find in it,
- * and what goes there instead. SvelteKit's peer range in package.json stops
- * at the versions these were checked against.
+ * and what goes there instead; a file may have more than one. SvelteKit's
+ * peer range in package.json stops at the versions these were checked
+ * against.
  * @type {{ file: string, find: string, replace: string, prepend: string, why: string }[]}
  */
 const patch = [
@@ -495,6 +496,25 @@ const patch = [
 		replace: 'render(Root, {\n\t\trenderer: __sepal_renderer,',
 		prepend: "import __sepal_renderer from 'sepal/renderer';\n",
 		why: 'how it mounts its root component'
+	},
+	{
+		// A click on a link out of the app. SvelteKit asks the `beforeNavigate`
+		// callbacks and then notes that it is navigating, so that the page's
+		// unload, which follows in a browser, does not ask them a second time.
+		// Here nothing unloads: the link opens in the browser (forms.js) and
+		// the app stays. The note stayed too, until a navigation had finished,
+		// and that navigation skipped the callbacks: an app's question about
+		// unsaved changes was not asked. Nothing else on this path reads it:
+		// only `beforeunload`, which an app never gets.
+		file: '/kit/src/runtime/client/client.js',
+		find:
+			"if (_before_navigate({ url, type: 'link', event })) {\n" +
+			'\t\t\t\t// set `navigating` to `true` to prevent `beforeNavigate` callbacks\n' +
+			'\t\t\t\t// being called when the page unloads\n' +
+			'\t\t\t\tis_navigating = true;\n',
+		replace: "if (_before_navigate({ url, type: 'link', event })) {\n\t\t\t\t// sepal: no page unloads here, so there is nothing to note\n",
+		prepend: '',
+		why: 'what it notes after a click on a link out of the app'
 	}
 ];
 
@@ -508,12 +528,15 @@ function sveltekit_edits() {
 		name: 'sepal:sveltekit',
 		enforce: 'pre',
 		transform(code, id) {
-			const edit = patch.find(({ file }) => id.endsWith(file));
-			if (edit === undefined) return;
-			if (!code.includes(edit.find)) {
-				this.error(`sepal: this version of SvelteKit changed ${edit.why}, which Sepal has to adjust. Use the SvelteKit version Sepal was tested with (see sepal's peer range for @sveltejs/kit), or update Sepal.`);
+			const edits = patch.filter(({ file }) => id.endsWith(file));
+			if (edits.length === 0) return;
+			for (const edit of edits) {
+				if (!code.includes(edit.find)) {
+					this.error(`sepal: this version of SvelteKit changed ${edit.why}, which Sepal has to adjust. Use the SvelteKit version Sepal was tested with (see sepal's peer range for @sveltejs/kit), or update Sepal.`);
+				}
+				code = edit.prepend + code.replace(edit.find, edit.replace);
 			}
-			return { code: edit.prepend + code.replace(edit.find, edit.replace), map: null };
+			return { code, map: null };
 		}
 	};
 }

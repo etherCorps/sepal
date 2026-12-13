@@ -475,10 +475,12 @@ at the size when a change adds crates or features.
   `document.rs`). The middle button does nothing: Blitz sends no `click`
   for it, and a browser sends `auxclick`, which an app's click handlers
   must not hear. Addresses on the app's origin are never followed:
-  SvelteKit's router cancelled that click. Known bug: after a click on a
-  link out, SvelteKit skips `beforeNavigate` for one navigation
-  (`before_navigate_runs_for_the_navigation_after_a_link_out` in
-  `tests/router_dom.rs`, `should_panic` until it is fixed).
+  SvelteKit's router cancelled that click. For a link out SvelteKit asks
+  the `beforeNavigate` callbacks and, in a browser, notes `is_navigating`
+  for the unload that follows; nothing unloads here, so the third edit in
+  `patch` (`vite/vite.js`) takes the note out, or the next navigation
+  skips the callbacks. A callback that cancels makes SvelteKit cancel the
+  click, and then nothing is opened.
   **Tests click links only in apps without `permissions.open`** (the
   forms example, the router probe), so the call is refused and nothing
   opens on the machine that runs them; never grant it to a fixture.

@@ -370,17 +370,7 @@ fn request_submit_and_reset_from_a_script() {
 #[test]
 fn a_link_out_of_the_app_is_handed_to_the_system() {
     let mut doc = load();
-    eval(
-        &doc,
-        "globalThis.warned = []; console.warn = (...said) => void warned.push(said.join(' '));
-         globalThis.opened = [];
-         const call = __sb_host.call;
-         __sb_host.call = (id, name, args) => {
-             if (name === 'open.open') opened.push(JSON.parse(args).target);
-             return call(id, name, args);
-         };
-         ''",
-    );
+    watch_links(&doc);
 
     click(&mut doc, "#nav-out");
     assert_eq!(eval(&doc, "opened.join()"), "https://svelte.dev/docs/kit");
@@ -398,17 +388,30 @@ fn a_link_out_of_the_app_is_handed_to_the_system() {
     assert_eq!(eval(&doc, "opened.length + ''"), "1");
 }
 
-/// KNOWN BUG, expected to fail (HANDOVER, "Links out of the app"). An app
-/// guards unsaved changes in `beforeNavigate`. The user clicks a link out
-/// of the app, comes back, and clicks a link inside it: the guard does not
-/// run for that navigation. SvelteKit takes a click on a link out as the
-/// page about to unload and sets its `is_navigating`, so that the unload
-/// does not call the guard twice; here nothing unloads, and the flag
-/// stays set until a navigation has finished.
-///
-/// When this starts failing, the bug is fixed: take `should_panic` off.
+/// The requests to open something that the page made of the host, and
+/// what it was told. Nothing opens: this app has no `permissions.open`.
+fn watch_links(doc: &SvelteDocument) {
+    eval(
+        doc,
+        "globalThis.warned = []; console.warn = (...said) => void warned.push(said.join(' '));
+         globalThis.opened = [];
+         const call = __sb_host.call;
+         __sb_host.call = (id, name, args) => {
+             if (name === 'open.open') opened.push(JSON.parse(args).target);
+             return call(id, name, args);
+         };
+         ''",
+    );
+}
+
+/// An app guards unsaved changes in `beforeNavigate`. The user clicks a
+/// link out of the app, comes back, and clicks a link inside it: the guard
+/// runs for that navigation too. SvelteKit takes a click on a link out as
+/// the page about to unload, and noted that it was navigating so that the
+/// unload would not ask the guard twice; here nothing unloads, and the note
+/// stayed until a navigation had finished, which skipped the guard. `sepal()`
+/// takes that note out of SvelteKit's client (the third edit in `patch`).
 #[test]
-#[should_panic(expected = "the guard did not run for the navigation after a link out")]
 fn before_navigate_runs_for_the_navigation_after_a_link_out() {
     let mut doc = load();
     // The guard runs for a navigation, and for the link out itself.
@@ -427,5 +430,33 @@ fn before_navigate_runs_for_the_navigation_after_a_link_out() {
         "3",
         "the guard did not run for the navigation after a link out"
     );
-    // The one after it is asked again.
+}
+
+/// A guard that cancels keeps the user in the app: for a link out, the
+/// host is not asked to open anything, as a browser would not leave the
+/// page. Once there is nothing unsaved, the link opens again.
+#[test]
+fn a_guard_that_cancels_keeps_a_link_out_from_opening() {
+    let mut doc = load();
+    watch_links(&doc);
+
+    click(&mut doc, "#unsaved");
+    click(&mut doc, "#nav-out");
+    assert_eq!(text(&doc, "#guards"), "1", "the guard was asked");
+    assert_eq!(
+        eval(&doc, "opened.length + ''"),
+        "0",
+        "and nothing was asked of the host"
+    );
+    assert_eq!(eval(&doc, "warned.join()"), "");
+    // It keeps a link inside the app from being followed too.
+    click(&mut doc, "#nav-b");
+    doc.wait(0.5);
+    assert_eq!(text(&doc, "#location"), "/");
+    assert_eq!(text(&doc, "#guards"), "2");
+
+    click(&mut doc, "#unsaved");
+    click(&mut doc, "#nav-out");
+    assert_eq!(eval(&doc, "opened.join()"), "https://svelte.dev/docs/kit");
+    assert_eq!(text(&doc, "#guards"), "3");
 }

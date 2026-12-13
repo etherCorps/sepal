@@ -6,10 +6,13 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	// Where an app would ask about unsaved changes: how often it was asked.
+	// An app's guard for unsaved changes: how often it was asked, and, while
+	// there are some, it keeps the user where they are.
 	let guards = $state(0);
-	beforeNavigate(() => {
+	let unsaved = $state(false);
+	beforeNavigate((navigation) => {
 		guards++;
+		if (unsaved) navigation.cancel();
 	});
 </script>
 
@@ -22,6 +25,7 @@
 		<a id="nav-out" href="https://svelte.dev/docs/kit">Docs</a>
 		<span id="location">{page.url.pathname}{page.url.search}</span>
 		<span id="guards">{guards}</span>
+		<button id="unsaved" onclick={() => (unsaved = !unsaved)}>{unsaved ? 'unsaved' : 'saved'}</button>
 	</nav>
 	<main class="p-6">{@render children()}</main>
 </div>
