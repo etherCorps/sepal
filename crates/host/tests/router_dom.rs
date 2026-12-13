@@ -397,3 +397,35 @@ fn a_link_out_of_the_app_is_handed_to_the_system() {
     assert_eq!(text(&doc, "#title"), "Page B");
     assert_eq!(eval(&doc, "opened.length + ''"), "1");
 }
+
+/// KNOWN BUG, expected to fail (HANDOVER, "Links out of the app"). An app
+/// guards unsaved changes in `beforeNavigate`. The user clicks a link out
+/// of the app, comes back, and clicks a link inside it: the guard does not
+/// run for that navigation. SvelteKit takes a click on a link out as the
+/// page about to unload and sets its `is_navigating`, so that the unload
+/// does not call the guard twice; here nothing unloads, and the flag
+/// stays set until a navigation has finished.
+///
+/// When this starts failing, the bug is fixed: take `should_panic` off.
+#[test]
+#[should_panic(expected = "the guard did not run for the navigation after a link out")]
+fn before_navigate_runs_for_the_navigation_after_a_link_out() {
+    let mut doc = load();
+    // The guard runs for a navigation, and for the link out itself.
+    click(&mut doc, "#nav-b");
+    doc.wait(0.5);
+    assert_eq!(text(&doc, "#guards"), "1", "an ordinary navigation");
+    click(&mut doc, "#nav-out");
+    assert_eq!(text(&doc, "#guards"), "2", "the link out");
+    assert_eq!(text(&doc, "#location"), "/b");
+
+    click(&mut doc, "#nav-a");
+    doc.wait(0.5);
+    assert_eq!(text(&doc, "#location"), "/", "the navigation itself");
+    assert_eq!(
+        text(&doc, "#guards"),
+        "3",
+        "the guard did not run for the navigation after a link out"
+    );
+    // The one after it is asked again.
+}

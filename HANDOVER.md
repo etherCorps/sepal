@@ -18,13 +18,13 @@ create` writes has one (`svelte.dev/docs/kit`).
 **Decided:** gated by the existing `permissions.open`, no new key. The
 add-on writes `open: true` into the `sepal.config` it creates, with one
 comment line; a project whose config exists is not edited, and an app
-without the key opens nothing. Enter, a click with a key held and the
-middle button do what a click does.
+without the key opens nothing. Enter and a click with a key held do what
+a click does. The middle button does nothing, as before (below).
 
 **Built:**
 
-- `follow` in `src/forms.js`, called from `host_hooks.acted` for a `click`
-  and for a `pointerup` of the middle button: the nearest `a` or `area`
+- `follow` in `src/forms.js`, called from `host_hooks.acted` for a
+  `click`: the nearest `a` or `area`
   with an `href`, resolved against `location.href` (or
   `http://app.localhost/` without the DOM layer). Another origin, or
   `mailto:`: `host_call('open.open', …)`, the call `open()` makes, so the
@@ -32,9 +32,17 @@ middle button do what a click does.
   origin: nothing, and a warning if `target` asks for another window.
   `javascript:` and `download`: nothing. A refusal or a failure is a
   `console.warn`, once per address (an `lru` of 64).
-- `pointerup` is the fourth event every app listens for (after `input`,
-  `click`, `keydown`): Blitz sends no `click` for the middle button. One
-  more entry into JavaScript per button release, not measured.
+- **The middle button: built, and taken out** (Shivam, 13 Dec 2026). It
+  was a `pointerup` listener in every app, taken as a click when
+  `button === 1`: an entry into JavaScript on every button release in
+  every app, unmeasured, and on the web the middle button fires
+  `auxclick`, not `click`, so an app's click handlers should not run for
+  it. A middle click on a link does nothing, as before this branch.
+  **Later, if wanted:** the host can turn a middle-button release on a
+  link into an open itself, the way it turns Enter on a focused link
+  into a click (`activated_by` in `document.rs`), with no listener in
+  JavaScript: it knows the node under the pointer and its `href`, and the
+  permission check is the host's anyway.
 - Enter on a focused link needed nothing: the host already makes it a
   click (`activated_by` in `document.rs`). Now tested.
 - The add-on's config template (`vite/sv.js`): `open: true,` first in
@@ -42,11 +50,11 @@ middle button do what a click does.
 
 **Tests** (QuickJS and V8): `tests/forms.rs`, three tests on new links in
 `examples/forms` (no DOM layer): what is asked of the host and what is
-said, for a click, Enter after Tab, a click with Meta held, the middle
-button, `target="_blank"`, `mailto:`, `tel:`, a cancelled click, links
+said, for a click, Enter after Tab, a click with Meta held,
+`target="_blank"`, `mailto:`, `tel:`, a cancelled click, links
 inside the app, `javascript:`, `download`. `tests/router_dom.rs`: a link
-out of a SvelteKit app, and the router working after it.
-`doc.middle_click` is new in `testing.rs`. `sv.test.js`: the permission
+out of a SvelteKit app, and the router working after it; and the known
+bug below, as a test that is expected to fail. `sv.test.js`: the permission
 and its comment in both projects' config, and a config that took it out
 is left alone by a second run. The template test: the starter's manifest
 has `{"open":true}` and nothing else. **No test opens anything:** the
@@ -68,11 +76,36 @@ run. Shivam's look is still owed: create an app, click the link.
 starts the host with its stderr inherited. From the code; the real-window
 run above was dev's.
 
-**Known, left:** after a click on a link out, SvelteKit believes a page
-unload is coming (`is_navigating`), so the next navigation skips its
-`beforeNavigate` callbacks, once. A middle click is the release alone,
-wherever the press was. `data-sveltekit-reload` links inside the app
-still do nothing.
+**Known bug, not fixed: `beforeNavigate` is skipped once after a link
+out.** The case: an app guards unsaved changes in `beforeNavigate`. The
+user clicks a link out of the app, comes back, and clicks a link inside
+it: the guard does not run, and the changes are lost without a question.
+Why: for a click on another origin SvelteKit calls the guard (with
+`willUnload: true`) and, when it does not cancel, sets its private
+`is_navigating`, so that the `beforeunload` that follows in a browser
+does not call the guard twice (`client.js`, the "Ignore the following but
+fire beforeNavigate" branch). Here nothing unloads. The flag stays set
+until a navigation has finished, and `_before_navigate` skips the
+callbacks while it is set: one navigation. It was so before this branch
+too; the link just did nothing visible then.
+`before_navigate_runs_for_the_navigation_after_a_link_out`
+(`tests/router_dom.rs`, both engines) shows it and is
+`#[should_panic]`: when it fails, the bug is fixed and the mark goes.
+What a fix would take, not decided:
+
+- A third edit in the `patch` table (`vite/vite.js`): that branch without
+  its `is_navigating = true`. Three lines of SvelteKit's, one more anchor
+  to carry across SvelteKit releases, and the guard keeps hearing of
+  links out as it does now.
+- Or on Sepal's side, no edit: follow links out from a `click` listener on
+  `<html>` added before SvelteKit's (the DOM layer loads first), which
+  cancels the click, so SvelteKit returns before that branch. Then the
+  guard is never called for a link out (today it is, with `willUnload`),
+  and a `preventDefault()` from a listener on `document` or `window`
+  comes too late to stop the open.
+
+**Known, left:** `data-sveltekit-reload` links inside the app still do
+nothing.
 
 ## The CLI on sv (from 12 Dec 2026, branch `sv-addon`)
 

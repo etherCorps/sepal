@@ -312,12 +312,9 @@ function follow(target) {
 // What a click or a key does once the page's listeners have run and none
 // cancelled it.
 host_hooks.acted = (target, event) => {
-	// Blitz sends no `click` for the middle button (a browser sends
-	// `auxclick`), and on a link it is one: there is no tab to open it in.
-	// Whatever keys are held, the same: Cmd+click has no tab either.
-	// ponytail: the release alone, wherever the press was.
-	if ((event.type === 'click' || (event.type === 'pointerup' && event.button === 1)) && follow(target)) return;
 	if (event.type === 'click') {
+		// Whatever keys are held: Cmd+click has no tab to open a link in.
+		if (follow(target)) return;
 		// What was clicked may be inside the button: its label, an icon.
 		/** @type {BlitzNode | null} */
 		let button = target;
@@ -335,11 +332,11 @@ host_hooks.acted = (target, event) => {
 	}
 };
 
-// The host sends only the events somebody listens for. These four are heard
+// The host sends only the events somebody listens for. These three are heard
 // whether or not the app listens: `input` is what keeps a control's `value`
-// and `checked` true, a click or Enter may submit, and a click or the
-// middle button's release (`pointerup`) may be on a link.
-for (const type of ['input', 'click', 'keydown', 'pointerup']) add_listener({ listeners: null }, type, () => {});
+// and `checked` true, a click or Enter may submit, and a click may be on a
+// link.
+for (const type of ['input', 'click', 'keydown']) add_listener({ listeners: null }, type, () => {});
 
 /** `FormData`, which can also be made from a form: `new FormData(form, submitter)`. */
 class FormData extends Entries {

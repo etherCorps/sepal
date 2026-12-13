@@ -503,14 +503,17 @@ and `start` alike):
 [js warn] sepal: a click on the link to https://svelte.dev/docs/kit did nothing: opening things in other apps is not allowed: add it to `permissions.open` in sepal.config
 ```
 
-- Enter on a link that has the focus, a click with a key held (Cmd, Ctrl,
-  Shift) and the middle button do the same: there is no tab or second
-  window to open a link in. `target="_blank"` changes nothing either.
+- Enter on a link that has the focus and a click with a key held (Cmd,
+  Ctrl, Shift) do the same: there is no tab or second window to open a
+  link in. `target="_blank"` changes nothing either. The middle button
+  does nothing.
 - A click that a listener cancelled (`preventDefault()`) opens nothing.
 - Links inside the app are SvelteKit's. One with `target="_blank"` does
   nothing, and says so.
 - `tel:`, `file:` and any other scheme are refused, as `open()` refuses
   them. A `download` link and a `javascript:` one do nothing.
+- Known bug: SvelteKit's `beforeNavigate` callbacks do not run for the
+  first navigation inside the app after a click on a link out of it.
 
 ### Apps without routes
 

@@ -459,10 +459,12 @@ at the size when a change adds crates or features.
   submit or reset button, the host's or a script's, and Enter from the
   keyboard (a `BlitzEvent`; a script's `KeyboardEvent` submits nothing, as
   in a browser). For that, to keep `value` and `checked` true, and for
-  links (below), four event types are always listened for: `input`,
-  `click`, `keydown` and `pointerup` enter JavaScript in every app,
-  whether or not it listens. They are the user's events, not a timer
-  (invariant 7).
+  links (below), three event types are always listened for: `input`,
+  `click` and `keydown` enter JavaScript in every app, whether or not it
+  listens. They are the user's events, not a timer (invariant 7). A
+  fourth costs every app an entry into JavaScript per event: a
+  `pointerup` listener for middle clicks on links was taken out for that
+  (Shivam, 13 Dec 2026).
 - **A link out of the app is followed in JavaScript too** (`follow` in
   `forms.js`, from the same `host_hooks.acted`): Blitz's own default for a
   click on `<a href>` ends in the same dummy navigation provider. An
@@ -470,9 +472,13 @@ at the size when a change adds crates or features.
   host call `open()` makes (`open.open`, `permissions.open`), and a
   refusal is a `console.warn`, once per address, since nobody awaits it.
   Enter on a focused link is a click already (`activated_by` in
-  `document.rs`). Blitz sends no `click` for the middle button, so its
-  `pointerup` (`button === 1`) is taken as one. Addresses on the app's
-  origin are never followed: SvelteKit's router cancelled that click.
+  `document.rs`). The middle button does nothing: Blitz sends no `click`
+  for it, and a browser sends `auxclick`, which an app's click handlers
+  must not hear. Addresses on the app's origin are never followed:
+  SvelteKit's router cancelled that click. Known bug: after a click on a
+  link out, SvelteKit skips `beforeNavigate` for one navigation
+  (`before_navigate_runs_for_the_navigation_after_a_link_out` in
+  `tests/router_dom.rs`, `should_panic` until it is fixed).
   **Tests click links only in apps without `permissions.open`** (the
   forms example, the router probe), so the call is refused and nothing
   opens on the machine that runs them; never grant it to a fixture.

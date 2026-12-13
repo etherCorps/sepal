@@ -322,10 +322,10 @@ fn a_click_on_a_link_out_of_the_app_asks_to_open_it() {
     assert!(said[3].contains("tel:+15550100"), "{said:?}");
 }
 
-/// Enter on a link that has the focus, a click with a key held and the
-/// middle button do what a click does: there is no tab to open a link in.
+/// Enter on a link that has the focus and a click with a key held do what
+/// a click does: there is no tab to open a link in.
 #[test]
-fn enter_a_held_key_and_the_middle_button_follow_a_link_too() {
+fn enter_and_a_click_with_a_key_held_follow_a_link_too() {
     let mut doc = load();
     doc.layout(900, 1200);
     watch_links(&doc);
@@ -354,21 +354,8 @@ fn enter_a_held_key_and_the_middle_button_follow_a_link_too() {
     doc.click_with(held, keyboard_types::Modifiers::META);
     doc.settle();
     doc.resolve();
-    let middle = doc.query("#middle").unwrap();
-    doc.middle_click(middle);
-    doc.settle();
-    doc.resolve();
-    assert_eq!(
-        list(&doc, "opened")[1..],
-        ["https://example.com/held", "https://example.com/middle"]
-    );
-    assert_eq!(list(&doc, "warned").len(), 3);
-
-    // The middle button on a button is nothing.
-    let submits = text(&doc, "#submits");
-    doc.middle_click(doc.query("#save").unwrap());
-    doc.settle();
-    assert_eq!(text(&doc, "#submits"), submits);
+    assert_eq!(list(&doc, "opened")[1..], ["https://example.com/held"]);
+    assert_eq!(list(&doc, "warned").len(), 2);
 }
 
 /// What a click on a link does not do: a cancelled one, one inside the

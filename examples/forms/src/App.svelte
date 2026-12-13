@@ -90,7 +90,6 @@
 	<a id="out" href="https://example.com/docs">out</a>
 	<a id="keyed" href="https://example.com/keyed">out, by Enter</a>
 	<a id="held" href="https://example.com/held">out, with a key held</a>
-	<a id="middle" href="https://example.com/middle">out, by the middle button</a>
 	<a id="blank" href="https://example.com/blank" target="_blank"><b id="blank-inner">out, in a new tab</b></a>
 	<a id="mail" href="mailto:someone@example.com">mail</a>
 	<a id="phone" href="tel:+15550100">phone</a>
