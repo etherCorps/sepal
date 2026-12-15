@@ -12,7 +12,10 @@
   TypeScript) and applies that add-on. The starter's own template is gone:
   no Tailwind, About page or logo in a new project. `pnpm create sepal
   my-app --add tailwindcss` brings Tailwind back; `--add` takes sv's
-  official add-ons that work in an app.
+  official add-ons that work in an app. Creating installs sv and nothing
+  else (3 MB): the add-on is a copy inside `create-sepal`, so sepal, the
+  host and Vite arrive once, with the project's own install. The new
+  project's `README.md` is Sepal's: its dev, build and bundle commands.
 - **`sepal add <add-on>` runs a pinned sv** (1.9.0) instead of whichever
   `npx sv` finds, refuses the add-ons that cannot work in an app yet
   (playwright, storybook, better-auth, drizzle, paraglide,
